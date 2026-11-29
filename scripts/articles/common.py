@@ -2503,6 +2503,11 @@ def _save_ytwatch_state(state_obj):
         last_w = globals().get("_last_weebo_trigger_ts", 0.0)
         if last_w > 0 and "last_weebo_trigger" not in (state_obj or {}):
             merged["last_weebo_trigger"] = last_w
+        active_pm = globals().get("_active_presence_machine")
+        if active_pm is not None and "presence" not in (state_obj or {}):
+            import time as _t
+            merged["presence"] = active_pm.to_dict()
+            merged["presence_saved_at"] = round(_t.time(), 3)
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         YTWATCH_STATE_FILE.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
     except OSError:
@@ -2989,6 +2994,29 @@ def _play_local_arrive_chime(enabled=True, spoken_text=None):
     return _play_local_wav_nonblocking(_ensure_quiet_arrive_wav(), enabled=enabled, spoken_text=spoken_text)
 
 
+try:
+    from yt_presence import ViewerPresenceMachine
+except ImportError:
+    from scripts.articles.yt_presence import ViewerPresenceMachine
+
+_active_presence_machine = None
+
+
+def _restore_presence_machine(persisted: dict, now_mono: float, clear_max=None, dwell=None, max_age: float = 180.0) -> ViewerPresenceMachine:
+    """Rehydrate ViewerPresenceMachine from ytwatch_state.json when fresh, else return a clean machine."""
+    import time
+    eff_cm = max(0, _resolve_yt_clear_max(clear_max))
+    eff_dw = _resolve_yt_dwell_secs(dwell)
+    base_dw = float(eff_dw if eff_dw > 0 else 60)
+    p_raw = (persisted or {}).get("presence")
+    saved_at = float((persisted or {}).get("presence_saved_at") or 0.0)
+    age = max(0.0, time.time() - saved_at) if saved_at > 0 else 999999.0
+    if isinstance(p_raw, dict) and p_raw.get("in_ground") in (True, False) and age <= max_age:
+        shifted = {**p_raw, "ground_floor": eff_cm, "base_dwell_sec": base_dw, "elapsed_sec": float(p_raw.get("elapsed_sec") or 0.0) + age}
+        return ViewerPresenceMachine.from_dict(shifted, now=now_mono)
+    return ViewerPresenceMachine(ground_floor=eff_cm, base_dwell_sec=base_dw)
+
+
 def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
     """Start, stop, or inspect the background tmux 'ytwatch' session on Prime."""
     import subprocess
@@ -3001,9 +3029,11 @@ def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
     )
     is_running = (has_res.returncode == 0)
     if action == "status":
+        import time
         eff_cm = _resolve_yt_clear_max(clear_max)
         cm_lbl = "off" if eff_cm < 0 else str(eff_cm)
-        print(f"📡 ytwatch daemon: {'RUNNING (tmux session: ytwatch)' if is_running else 'STOPPED'} | clear_max={cm_lbl} | {_format_ytwatch_fx_summary()}")
+        pres_s = _restore_presence_machine(_load_ytwatch_state(), time.monotonic(), clear_max=clear_max, max_age=3600.0).status_summary() if is_running else "IDLE"
+        print(f"📡 ytwatch daemon: {'RUNNING (tmux session: ytwatch)' if is_running else 'STOPPED'} | presence={pres_s} | clear_max={cm_lbl} | {_format_ytwatch_fx_summary()}")
         if log_path.is_file():
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
             if lines:
@@ -3923,32 +3953,34 @@ def run_youtube_watch(
     _sync_honeybot_viewers(state["concurrent_viewers"], running=True, video_id=state["video_id"], peak=peak_viewers, push_remote=True)
     for m in state["chat_messages"]:
         seen_ids.add(m["id"])
-    def _check_quiet_clear(prev_v, cur_v):
-        eff_cm = _resolve_yt_clear_max(clear_max)
-        if should_ring_quiet_clear(prev_v, cur_v, eff_cm):
-            prime_on = ding and _resolve_yt_prime_chime()
-            print(
-                f"[{_ytlog_ts()}] 🟢 [STUDIO CLEAR] Viewers dropped {prev_v} -> {cur_v} "
-                f"(<= clear_max={eff_cm}, prime_chime={'on' if prime_on else 'off'}) — quiet window open for live stream edits!",
-                flush=True,
-            )
-            _play_local_clear_chime(prime_on)
-            return True
-        return False
+    global _active_presence_machine
+    presence = _restore_presence_machine(persisted if same_video else {}, time.monotonic(), clear_max=clear_max, dwell=dwell)
+    _active_presence_machine = presence
 
-    def _check_quiet_arrive(prev_v, cur_v):
+    def _step_presence(cur_v: int, is_live_now: bool = True) -> bool:
+        if not is_live_now:
+            presence.reset()
+            return False
         eff_cm = _resolve_yt_clear_max(clear_max)
-        if should_ring_quiet_arrive(prev_v, cur_v, eff_cm):
-            eff_dw = _resolve_yt_dwell_secs(dwell)
-            prime_on = ding and _resolve_yt_prime_chime()
-            print(
-                f"[{_ytlog_ts()}] 🔵 [VIEWER ARRIVE] Viewers climbed {prev_v} -> {cur_v} "
-                f"(> clear_max={eff_cm}, prime_chime={'on' if prime_on else 'off'}) — soft C5->G5 chime (TTS after {eff_dw}s dwell)",
-                flush=True,
-            )
-            _play_local_arrive_chime(prime_on)
-            return True
-        return False
+        if eff_cm < 0:
+            return False
+        eff_dw = _resolve_yt_dwell_secs(dwell)
+        presence.ground_floor, presence.base_dwell_sec = eff_cm, float(eff_dw if eff_dw > 0 else 60)
+        now_m = time.monotonic()
+        evs = presence.observe(cur_v, now_m)
+        if not evs:
+            return False
+        p_on, summ = bool(ding and _resolve_yt_prime_chime()), presence.status_summary(now_m)
+        for ev in evs:
+            tag = {"ascent": "🔵 [VIEWER ARRIVE]", "ground_drop": "🟢 [GROUND STATE]", "milestone": f"🪚 [SAWTOOTH #{ev.step}]", "ground_tick": f"🧘 [GROUND #{ev.step}]"}[ev.kind]
+            print(f"[{_ytlog_ts()}] {tag} {ev.spoken} ({summ}; prime_audio={'on' if p_on else 'off'})", flush=True)
+            if ev.kind == "ascent":
+                _play_local_arrive_chime(p_on, spoken_text=ev.spoken)
+            elif ev.kind == "ground_drop":
+                _play_local_clear_chime(p_on, spoken_text=ev.spoken)
+            else:
+                _speak_local_alert(ev.spoken, enabled=p_on, delay=0.0)
+        return True
 
     if _resolve_yt_stream_chime():
         _ensure_honeybot_chime_wavs()
@@ -3958,12 +3990,11 @@ def run_youtube_watch(
         if not greet_res.get("chime"):
             _play_honeybot_stream_chime("up", enabled=ding)
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
-        _check_quiet_arrive(prev_viewers, state["concurrent_viewers"])
         _trigger_ytwatch_weebo()
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
         _play_honeybot_stream_chime("down", enabled=ding)
         print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - state['concurrent_viewers']}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
-        _check_quiet_clear(prev_viewers, state["concurrent_viewers"])
+    _step_presence(state["concurrent_viewers"], state["is_live"])
     prev_viewers = state["concurrent_viewers"]
     init_ts = time.time()
     last_ref_mono = 0.0
@@ -3993,47 +4024,7 @@ def run_youtube_watch(
     )
     print(f"[{_ytlog_ts()}] 💡 [HOW TO EXIT TMUX WITHOUT STOPPING]: Press 'q' OR press Ctrl+b, release, then press d")
 
-    def _check_dwell(v_now, ts_now):
-        nonlocal dwell_window, alerted_in_run, peak_viewers, last_viewer_alert
-        eff_min = _resolve_yt_alert_min(_resolve_yt_clear_max(clear_max))
-        eff_dwell = _resolve_yt_dwell_secs(dwell)
-        if v_now >= eff_min:
-            dwell_window.append((ts_now, v_now))
-            cutoff_ts = ts_now - max(eff_dwell * 3, int(interval) * 4)
-            dwell_window = [(ts, v) for ts, v in dwell_window if ts >= cutoff_ts]
-            if len(dwell_window) == 1 and eff_dwell > 0:
-                print(
-                    f"[{_ytlog_ts()}] ⏳ [VIEWER DWELL] {v_now} watching (min={eff_min}) — "
-                    f"holding {eff_dwell}s before Piper TTS speaks...",
-                    flush=True,
-                )
-            sustained = _sustained_viewer_count(dwell_window, ts_now, eff_dwell)
-            cooldown_ok = (ts_now - last_viewer_alert) > YT_VIEWER_ALERT_COOLDOWN
-            if sustained >= eff_min and (not alerted_in_run or sustained > peak_viewers) and cooldown_ok:
-                alerted_in_run = True
-                peak_viewers = max(peak_viewers, sustained)
-                last_viewer_alert = ts_now
-                dwell_elapsed = int(round(ts_now - dwell_window[0][0]))
-                alert_msg = (
-                    f"{v_now} watching now (sustained >={dwell_elapsed}s, min={eff_min}) — "
-                    f"{state['title']}"
-                )
-                prime_tts_on = ding and _resolve_yt_prime_chime()
-                print(f"[{_ytlog_ts()}] 🗣️ [VIEWER DWELL MET] {alert_msg} (prime_tts={'on' if prime_tts_on else 'off'}; viewer_ntfy=off)", flush=True)
-                spoken_v = SPOKEN_ALERT_TABLE["viewers_dwell"].format(
-                    dwell_secs=max(eff_dwell, dwell_elapsed), count=v_now
-                )
-                _speak_local_alert(spoken_v, enabled=prime_tts_on, delay=0.0)
-        else:
-            if dwell_window and not alerted_in_run and eff_dwell > 0:
-                dwell_elapsed = int(round(ts_now - dwell_window[0][0]))
-                print(
-                    f"[{_ytlog_ts()}] 💨 [QUICK BOUNCE] Dropped to {v_now} after {dwell_elapsed}s "
-                    f"(<{eff_dwell}s dwell) — Piper TTS suppressed.",
-                    flush=True,
-                )
-            dwell_window.clear()
-            alerted_in_run = False
+
 
     script_mtime = Path(__file__).stat().st_mtime
     active_peak_reset_at = int(persisted.get("peak_reset_at") or 0)
@@ -4114,17 +4105,15 @@ def run_youtube_watch(
                     if not greet_res.get("chime"):
                         _play_honeybot_stream_chime("up", enabled=ding)
                     print(f"[{_ytlog_ts()}] ⚡ [FAST VIEWER +{fast_v - prev_viewers}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
-                    _check_quiet_arrive(prev_viewers, fast_v)
                     _trigger_ytwatch_weebo()
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
                     _play_honeybot_stream_chime("down", enabled=ding)
                     print(f"[{_ytlog_ts()}] 📉 [FAST VIEWER -{prev_viewers - fast_v}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
-                    _check_quiet_clear(prev_viewers, fast_v)
                 if changed_fast or reset_fired:
                     _sync_honeybot_viewers(fast_v, running=True, video_id=poll_vid, peak=peak_viewers, push_remote=True)
                 prev_viewers = fast_v
-                _check_dwell(fast_v, fast_ts)
+                pres_fired = _step_presence(fast_v, True)
                 ref_advanced = False
                 if changed_fast or (time.monotonic() - last_ref_mono) >= 3.0:
                     last_ref_mono = time.monotonic()
@@ -4137,7 +4126,7 @@ def run_youtube_watch(
                             ref_advanced = True
                     except Exception:
                         pass
-                if changed_fast or ref_advanced:
+                if changed_fast or ref_advanced or pres_fired:
                     _save_ytwatch_state({
                         "video_id": state.get("video_id") or last_live_vid,
                         "title": state.get("title") or last_live_title,
@@ -4192,39 +4181,25 @@ def run_youtube_watch(
                 if state["is_live"] and not greet_res.get("chime"):
                     _play_honeybot_stream_chime("up", enabled=ding)
                 print(f"[{_ytlog_ts()}] 📈 [VIEWER +{viewers - prev_viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
-                if state["is_live"]:
-                    _check_quiet_arrive(prev_viewers, viewers)
                 _trigger_ytwatch_weebo()
             elif viewers < prev_viewers:
                 last_activity_ts = now
                 if state["is_live"]:
                     _play_honeybot_stream_chime("down", enabled=ding)
                 print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
-                if state["is_live"]:
-                    _check_quiet_clear(prev_viewers, viewers)
             else:
-                if dwell_window and not alerted_in_run:
-                    dwell_s = int(round(poll_ts - dwell_window[0][0]))
-                    cd_rem = max(0, int(round(YT_VIEWER_ALERT_COOLDOWN - (now - last_viewer_alert))))
-                    cd_str = f" · cooldown {cd_rem}s" if (cd_rem > 0 and dwell_s >= YT_VIEWER_ALERT_DWELL) else ""
-                    dwell_tag = f" · ⏳ {dwell_s}s/{YT_VIEWER_ALERT_DWELL}s{cd_str}"
-                else:
-                    dwell_tag = ""
+                pres_tag = f" · 🧭 {presence.status_summary()}" if state["is_live"] and presence.in_ground is not None else ""
                 api_v = state.get("api_viewers")
                 html_v = state.get("html_viewers")
                 src_note = f" · html={html_v}" if (api_v is not None and html_v is not None and api_v != html_v) else ""
                 disc_now = state.get("discord") or {}
-                disc_pulse = (
-                    f" · 🟣 {disc_now['member_count']}/{disc_now.get('goal', DISCORD_FOUNDING_GOAL)}"
-                    if disc_now.get("member_count") is not None
-                    else ""
-                )
+                disc_pulse = f" · 🟣 {disc_now['member_count']}/{disc_now.get('goal', DISCORD_FOUNDING_GOAL)}" if disc_now.get("member_count") is not None else ""
                 print(
-                    f"[{_ytlog_ts()}] 💓 {viewers} watching (peak {peak_viewers}{dwell_tag}{src_note}) · ⚙️ {cur_gear} {cur_delay:g}s ({rtt_ewma_ms:.0f}ms) · 💬 {len(state['chat_messages'])}{disc_pulse}",
+                    f"[{_ytlog_ts()}] 💓 {viewers} watching (peak {peak_viewers}{src_note}){pres_tag} · ⚙️ {cur_gear} {cur_delay:g}s ({rtt_ewma_ms:.0f}ms) · 💬 {len(state['chat_messages'])}{disc_pulse}",
                     flush=True,
                 )
             prev_viewers = viewers
-            _check_dwell(viewers, poll_ts)
+            _step_presence(viewers, state["is_live"])
             for msg in state["chat_messages"]:
                 if msg["id"] in seen_ids:
                     continue
@@ -4379,6 +4354,7 @@ def run_youtube_watch(
             })
             state_file_mtime = YTWATCH_STATE_FILE.stat().st_mtime if YTWATCH_STATE_FILE.is_file() else 0.0
     except KeyboardInterrupt:
+        _active_presence_machine = None
         _sync_honeybot_viewers(0, running=False, push_remote=True)
         print("\n🛑 Stopped YouTube Watch.")
         return 0

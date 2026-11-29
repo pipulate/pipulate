@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sawtooth viewer-presence state machine for `ytwatch` cybernetic audio cues.
+r"""Sawtooth viewer-presence state machine for `ytwatch` cybernetic audio cues.
 
   3+ |          .--.
   2  |      .--'    '--.          <- Active wave: 2<->3+ never resets stopwatch
