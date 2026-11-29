@@ -23,8 +23,8 @@ AI_PHOOEY_CHOP = r"""#
 # creator of) of Project Pipulate:
 
 # --- START STATS ---
-# There are 1,678 already-written articles about this repo at MikeLev.in (Public)
-# Velocity: 9 published in the last 7 days
+# There are 1,679 already-written articles about this repo at MikeLev.in (Public)
+# Velocity: 10 published in the last 7 days
 # Markdown negotiated: 6,758 reads (0.35% of all responses)
 # DOM hydration: 15254 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
 # Honeybot telemetry fetched 2026-11-29T21:13Z
@@ -2072,7 +2072,7 @@ apply.py
 # ============================================================================
 # Files tracked by git but not yet mixed into the palette above.
 # Move these into the active chapters to paint them onto the context canvas.
-# Coverage: 232/303 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
+# Coverage: 234/303 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
 
 # AGENTS.md  # [1,039 tokens | 4,223 bytes]
 # AUDIT.md  # [2,992 tokens | 13,897 bytes]
