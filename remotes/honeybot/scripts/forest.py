@@ -111,7 +111,7 @@ STATION_SEGMENTS = [
         "Live wire report: who actually asks for R F C 9110 Markdown?",
         ("WINDOW", f"forest.py:{REPORT_WINDOW_CAP_SECONDS}:overview"),
         [
-            "{LIVE_REPORT:overview} That busts the doorway-page myth: one canonical U R L serves H T M L and R F C 9110 Markdown from the C D N edge — Bam!",
+            "{LIVE_REPORT:overview} That busts the doorway-page myth: one canonical U R L serves H T M L and R F C 9110 Markdown from the C D N edge — Bam! Did ya screenshot that?",
         ],
     ),
     [
@@ -129,7 +129,7 @@ STATION_SEGMENTS = [
         "Live wire report: do A I bots execute JavaScript?",
         ("WINDOW", f"forest.py:{REPORT_WINDOW_CAP_SECONDS}:bimodal"),
         [
-            "{LIVE_REPORT:bimodal} This contradicts the common wisdom that A I bots don't execute JavaScript. Open A I's and Facebook Meta's do — Bam!",
+            "{LIVE_REPORT:bimodal} This contradicts the common wisdom that A I bots don't execute JavaScript. Open A I's and Facebook Meta's do — Bam! Did ya screenshot that?",
         ],
     ),
 ]
