@@ -44,6 +44,61 @@ STAGE_STATE_PATH = "/tmp/honeybot_stage.json"
 STAGE_STATE_TTL_SECONDS = 900.0
 BASE_APP_TITLE = "A.I. FISHTANK STORY-TIME — https://mikelev.in · https://sunpug.io"
 FOUNDING_COHORT_GOAL = 1000
+RICKROLL_TRIGGER_PATH = "/tmp/honeybot_rickroll.json"
+RICKROLL_BURST_WINDOW_SEC = 30.0
+RICKROLL_LONG_WINDOW_SEC = 300.0
+RICKROLL_MIN_BURST_HITS = 6
+RICKROLL_EVAL_DEBOUNCE_SEC = 45.0
+RICKROLL_COOLDOWN_SEC = 2700.0
+
+
+class PirateRickrollGate:
+    """Schmitt-trigger burst gate + threat-weighted Variable-Ratio (1/12 -> 1/3 -> 1/1) Skinner box."""
+
+    def __init__(self, burst_win=RICKROLL_BURST_WINDOW_SEC, long_win=RICKROLL_LONG_WINDOW_SEC,
+                 min_hits=RICKROLL_MIN_BURST_HITS, debounce_sec=RICKROLL_EVAL_DEBOUNCE_SEC,
+                 cooldown_sec=RICKROLL_COOLDOWN_SEC):
+        self.burst_win, self.long_win, self.min_hits = float(burst_win), float(long_win), int(min_hits)
+        self.debounce_sec, self.cooldown_sec = float(debounce_sec), float(cooldown_sec)
+        self.events = deque()
+        self.last_eval_at, self.last_eval_tier, self.last_triggered_at = None, 0, None
+
+    @staticmethod
+    def compute_probability(burst_hits: int, long_hits: int, min_hits: int = RICKROLL_MIN_BURST_HITS) -> float:
+        if int(burst_hits) < int(min_hits):
+            return 0.0
+        intensity = max(float(burst_hits) / 60.0, float(long_hits) / 120.0)
+        if intensity <= 0.10:
+            return 1.0 / 12.0
+        if intensity < 0.40:
+            return (1.0 / 12.0) + ((intensity - 0.10) / 0.30) * ((1.0 / 3.0) - (1.0 / 12.0))
+        if intensity < 1.00:
+            return (1.0 / 3.0) + ((intensity - 0.40) / 0.60) * (1.0 - (1.0 / 3.0))
+        return 1.0
+
+    def observe(self, ip: str, host: str, path: str, status: int, now: float = None, rng=None):
+        ts = time.time() if now is None else float(now)
+        self.events.append((ts, str(ip), str(host or "mikelev.in"), str(path or "/"), int(status or 0)))
+        while self.events and (ts - self.events[0][0]) > self.long_win:
+            self.events.popleft()
+        burst = [e for e in self.events if (ts - e[0]) <= self.burst_win]
+        prob = self.compute_probability(len(burst), len(self.events), self.min_hits)
+        if prob <= 0.0 or (self.last_triggered_at is not None and (ts - self.last_triggered_at) < self.cooldown_sec):
+            return None
+        tier = 3 if prob >= 1.0 else (2 if prob >= (1.0 / 3.0) else 1)
+        if self.last_eval_at is not None and (ts - self.last_eval_at) < self.debounce_sec and tier <= self.last_eval_tier:
+            return None
+        self.last_eval_at, self.last_eval_tier = ts, tier
+        if (rng or random).random() >= prob:
+            return None
+        self.last_triggered_at, self.last_eval_tier = ts, 0
+        top_ip = Counter(e[1] for e in burst).most_common(1)[0][0]
+        top_host = Counter(e[2] for e in burst).most_common(1)[0][0]
+        paths = list(dict.fromkeys(e[3].split("?", 1)[0] for e in burst))[:3]
+        return {"ts": round(ts, 3), "ip": top_ip, "host": top_host, "paths": paths,
+                "burst_hits": len(burst), "long_hits": len(self.events),
+                "teapot_hits": sum(1 for e in burst if e[4] == 418),
+                "probability": round(prob, 4), "odds": f"1-in-{max(1, round(1.0 / prob))}"}
 
 
 def _local_playable_jukebox_ids() -> tuple:
@@ -1025,6 +1080,7 @@ class SonarApp(App):
         self.refresh_chat_sliver()
         self.spoof_flip = False
         self.verified_tokens = {"ExaSearchBot", "AhrefsBot", "DesearchBot"}
+        self.rickroll_gate = PirateRickrollGate()
         self.stream_logs()
         
         # Setup Tables (Now with 3 columns!)
@@ -1464,12 +1520,24 @@ class SonarApp(App):
         return None, None
 
     def detect_pirate_probe(self, path_str, status_code=0, ua_str=""):
-        """True when a request probes exploit paths (.php, /wp-admin, /.env, /.git) or runs a vulnerability scanner."""
+        """True when a request probes exploit paths (.php, /wp-admin, /.env, /.git), hits 418, or runs a scanner."""
+        if int(status_code or 0) == 418:
+            return True
         p = (path_str or "").strip()
         u = (ua_str or "").strip()
         if _PIRATE_PATH_RE.search(p) or _PIRATE_UA_RE.search(u):
             return True
         return False
+
+    def _write_rickroll_trigger(self, payload: dict) -> None:
+        """Atomically drop /tmp/honeybot_rickroll.json for stream.py unless a fresh trigger is pending."""
+        import json as _json
+        if os.path.exists(RICKROLL_TRIGGER_PATH) and (time.time() - os.stat(RICKROLL_TRIGGER_PATH).st_mtime) < 180.0:
+            return
+        tmp = f"{RICKROLL_TRIGGER_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(_json.dumps(payload) + "\n")
+        os.replace(tmp, RICKROLL_TRIGGER_PATH)
 
     def detect_terminal_action(self, path_str, ua_str="", host_str="", md_flag="", status_code=200, is_pirate=False):
         """Return (ref_src, badge_label) for Stage-2 installs, Stage-1 airlock curls, or verified RFC 9110 MD tests."""
@@ -1988,6 +2056,12 @@ class SonarApp(App):
                         db.increment_counter("global_hits")
                         if not str(data['ip']).startswith(('127.', '10.', '192.168.')):
                             now_ts = time.time()
+                            if is_pirate_req and hasattr(self, "rickroll_gate"):
+                                rr_evt = self.rickroll_gate.observe(
+                                    data['ip'], data.get('host') or 'mikelev.in', clean_path, int(data['status']), now=now_ts
+                                )
+                                if rr_evt:
+                                    self._write_rickroll_trigger(rr_evt)
                             ref_src, bell_src = self.evaluate_live_alert(
                                 clean_path=clean_path,
                                 status_int=int(data['status']),
@@ -2109,6 +2183,8 @@ class SonarApp(App):
         text.append("  ") # Just space
         if is_pirate:
             text.append("[🏴‍☠️ PIRATE] ", style="bold bright_white on #b00020")
+        if status == 418:
+            text.append("[🫖 418:RICKROLLED] ", style="bold black on #ffb300")
         if data.get('md') == '1':
             text.append("[RFC9110:MD] ", style="bold black on green")
         if term_badge:

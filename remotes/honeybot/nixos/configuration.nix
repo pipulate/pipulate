@@ -4,6 +4,48 @@
 
 { config, pkgs, ... }:
 
+let
+  teapotBanner = builtins.concatStringsSep "\\n" [
+    "418 I'm a Teapot (RFC 9110 Section 15.5.19) -- HONEYBOT A.I. FISHTANK"
+    "====================================================================="
+    "   _...._     Never gonna give you shell,"
+    " .'      '.   Never gonna run PHP,"
+    "|  o    o  |  Never gonna leave .env lying around and desert you!"
+    " '.______.'==c"
+    ""
+    "YOU JUST GOT RICKROLLED ON LIVE YOUTUBE:"
+    "  Unmasked IP : $remote_addr"
+    "  Target Probe: $host$request_uri"
+    "  Timestamp   : $time_iso8601"
+    "  Live Stream : https://www.youtube.com/MikeLevin/live"
+    ""
+    "This is a declarative NixOS static appliance (zero PHP, WP, or SQL)."
+    "Your probe just flashed crimson on our 24/7 broadcast & VOD archive."
+    ""
+  ];
+
+  withTeapotNginx = nginxCfg: nginxCfg // {
+    virtualHosts = builtins.mapAttrs (_: vhost: vhost // {
+      extraConfig = (vhost.extraConfig or "") + ''
+        error_page 418 @teapot_rickroll;
+        if ($is_pirate_probe) {
+          return 418;
+        }
+      '';
+      locations = (vhost.locations or {}) // {
+        "@teapot_rickroll" = {
+          extraConfig = ''
+            default_type "text/plain; charset=utf-8";
+            add_header Cache-Control "no-store" always;
+            add_header X-Rickrolled "RFC-9110-418-Honeybot-Fishtank" always;
+            return 418 "${teapotBanner}";
+          '';
+        };
+      };
+    }) (nginxCfg.virtualHosts or {});
+  };
+in
+
 {
   imports =
     [ # Include the results of the hardware scan.
@@ -216,7 +258,7 @@
   };
 
   # Nginx System Service
-  services.nginx = {
+  services.nginx = withTeapotNginx {
     enable = true;
     recommendedGzipSettings = true;
     recommendedOptimisation = true;
@@ -274,6 +316,18 @@
       }
       map $redirect_key $new_uri {
           include /home/mike/www/mikelev.in/_site/redirects.map;
+      }
+
+      # 2b. THE TEAPOT RICKROLL SENSOR (RFC 9110 Section 15.5.19 HTTP 418):
+      map $uri $pirate_uri {
+          default 0;
+          "~*^/(?:wp-(?:admin|login|content|includes|json|config|blog|themes)|phpmyadmin|pma|myadmin|mysql|adminer|dbadmin|cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp|api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|login\.action|eval-stdin)(?:$|/|\.)" 1;
+          "~*^/\.(?:env|git|aws|ssh|DS_Store|htaccess|svn|hg|bzr|vscode|well-known/alfacgiapi)(?:$|/)" 1;
+          "~*(?:/xmlrpc\.php|\.\./|%2e%2e|\.(?:php[0-9]?|phtml|asp|aspx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini)(?:$|/))" 1;
+      }
+      map $http_user_agent $is_pirate_probe {
+          default $pirate_uri;
+          "~*\b(?:sqlmap|nikto|nmap|masscan|zgrab|nuclei|gobuster|dirbuster|feroxbuster|wpscan|acunetix|nessus)\b" 1;
       }
 
       # 3. The Log Format (which you already have, causing the error)
