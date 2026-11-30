@@ -70,27 +70,13 @@ _last_trigger = globals().get("_last_trigger", None)
 # The deploy stand-by bell. The post-receive hook writes a fresh epoch timestamp
 # here at the START of a deploy (before the long build), so the stream can announce
 # "stand by" and HOLD narration instead of thrashing through the whole build.
+_last_featured_id = globals().get("_last_featured_id", None)
 STANDBY_FILE = Path("/home/mike/www/mikelev.in/.deploy_standby")
 _last_standby = globals().get("_last_standby", "__UNINIT__")
 
 
 def check_standby():
-    """Fires once when a new deploy BEGINS (the standby bell changes).
-
-    Lets the stream gracefully announce incoming updates and pause narration
-    before the multi-second Jekyll build + dye pass would otherwise thrash the
-    Piper TTS engine."""
-    global _last_standby
-    try:
-        current = STANDBY_FILE.read_text().strip()
-    except FileNotFoundError:
-        current = None
-    if _last_standby == "__UNINIT__":
-        _last_standby = current
-        return False
-    if current is not None and current != _last_standby:
-        _last_standby = current
-        return True
+    """Retired: deploys build quietly in the background without UPDATING/tick.wav standby."""
     return False
 
 
@@ -155,7 +141,8 @@ _jb_catalog_cache = globals().get("_jb_catalog_cache", {})
 if "id_map" not in _jb_catalog_cache:
     _jb_catalog_cache = {"sig": None, "paths": [], "id_map": {}, "index_map": {}}
 ABSTRACTS_SUBDIR = "_abstracts"
-_PARENT_BACKFILL_KEYS = ("permalink", "sort_order", "image", "article_id", "storytime_featured", "storytime_order", "ticker_tag")
+_PARENT_BACKFILL_KEYS = ("permalink", "sort_order", "image", "article_id", "storytime", "aside", "storytime_featured", "storytime_order", "ticker_tag")
+_PARENT_AUTHORITATIVE_KEYS = ("storytime", "aside", "storytime_featured", "storytime_order")
 _TICKER_STOPWORDS = frozenset({
     "THE", "A", "AN", "AND", "OR", "BUT", "FOR", "NOR", "ON", "AT", "TO", "FROM",
     "BY", "WITH", "IN", "OF", "INTO", "OVER", "AFTER", "UNDER", "HOW", "WHY", "WHAT",
@@ -200,7 +187,9 @@ def resolve_storytime_dir(posts_dir: Path | None = None) -> Path:
     abs_dir = base / ABSTRACTS_SUBDIR
     try:
         if abs_dir.is_dir() and any(
-            e.is_file() and _DATED_JB_RE.match(e.name) and _is_storytime_enabled(_read_frontmatter_dict(Path(e.path)))
+            e.is_file()
+            and _DATED_JB_RE.match(e.name)
+            and _is_storytime_enabled(_with_parent_frontmatter(Path(e.path), _read_frontmatter_dict(Path(e.path)), posts_dir=base))
             for e in os.scandir(abs_dir)
         ):
             return abs_dir
@@ -211,7 +200,13 @@ def resolve_storytime_dir(posts_dir: Path | None = None) -> Path:
 def _with_parent_frontmatter(filepath: Path, fm: dict, posts_dir: Path | None = None) -> dict:
     base = Path(posts_dir) if posts_dir is not None else POSTS_DIR
     pfm = _read_frontmatter_dict(base / filepath.name) if filepath.parent != base else {}
-    return {**fm, **{k: pfm[k] for k in _PARENT_BACKFILL_KEYS if k in pfm and fm.get(k) in (None, "")}} if pfm else fm
+    if not pfm:
+        return fm
+    merged = {**fm, **{k: pfm[k] for k in _PARENT_BACKFILL_KEYS if k in pfm and fm.get(k) in (None, "")}}
+    for k in _PARENT_AUTHORITATIVE_KEYS:
+        if k in pfm and pfm[k] not in (None, ""):
+            merged[k] = pfm[k]
+    return merged
 
 def _resolve_canonical_slug(fm: dict, filename: str) -> str:
     perm = str(fm.get("permalink") or "").strip("/")
@@ -245,7 +240,8 @@ def get_jukebox_catalog(posts_dir: Path | None = None):
     fm_by_path = {}
     for p in dated:
         fm = _with_parent_frontmatter(p, _read_frontmatter_dict(p), posts_dir=base)
-        if not _is_storytime_enabled(fm):
+        jb_val = fm.get("jukebox", True)
+        if jb_val is False or str(jb_val).strip().lower() in ("false", "0", "no", "off"):
             continue
         raw_so = str(fm.get("sort_order") or "").strip()
         s_ord = int(raw_so) if raw_so.lstrip("-").isdigit() else 0
@@ -359,14 +355,8 @@ def check_jukebox_request():
 
 
 def has_pending_update():
-    """Non-consuming peek: True when .jukebox_request, .deploy_standby, or .reading_trigger changed."""
+    """Non-consuming peek: True when .jukebox_request exists or .reading_trigger changed."""
     if JUKEBOX_REQUEST_FILE.exists():
-        return True
-    try:
-        cur_standby = STANDBY_FILE.read_text().strip()
-    except FileNotFoundError:
-        cur_standby = None
-    if _last_standby != "__UNINIT__" and cur_standby is not None and cur_standby != _last_standby:
         return True
     if _last_scan_time == 0:
         return False
@@ -380,60 +370,35 @@ def has_pending_update():
 
 
 def check_for_updates():
-    """
-    Checks if the _posts directory has changed since the last playlist generation.
-    Returns True if updates are detected.
-    """
-    global _last_scan_time, _last_file_count, _last_trigger
-    
+    """Return True when .reading_trigger rang (or featured Storytime changed without a bell file)."""
+    global _last_scan_time, _last_file_count, _last_trigger, _last_featured_id
     try:
-        # Get directory stats
         active_dir = resolve_storytime_dir()
-        stat = active_dir.stat()
-        current_mtime = stat.st_mtime
-
-        # Also check file count (sometimes mtime on dir doesn't update on all FS)
-        current_files = list(active_dir.glob("*.md")) + list(active_dir.glob("*.markdown"))
-        current_count = len(current_files)
-
-        # Read the breaking-news bell rung by the post-receive hook on every push.
-        current_trigger = None
+        current_mtime = active_dir.stat().st_mtime
+        current_count = len(list(active_dir.glob("*.md")) + list(active_dir.glob("*.markdown")))
         try:
             current_trigger = TRIGGER_FILE.read_text().strip()
         except FileNotFoundError:
             current_trigger = None
-        
-        # First run logic
         if _last_scan_time == 0:
-            _last_scan_time = current_mtime
-            _last_file_count = current_count
-            _last_trigger = current_trigger
+            _last_scan_time, _last_file_count, _last_trigger = current_mtime, current_count, current_trigger
+            _last_featured_id = get_featured_article_id()
             return False
-
-        # Detection logic. When the trigger bell exists it is the SOLE authority:
-        # one push rings it exactly once, so detection fires exactly once per deploy.
-        # This kills the double-fire that made the narrator thrash -- the checkout
-        # bumps _posts mtime early while the bell rings late, so acting on both made
-        # the stream interrupt itself twice for a single push. We absorb the early
-        # mtime/count change (refresh the baselines, return False) and await the bell.
         if current_trigger is not None:
+            _last_scan_time, _last_file_count = current_mtime, current_count
             if current_trigger != _last_trigger:
-                _last_scan_time = current_mtime
-                _last_file_count = current_count
                 _last_trigger = current_trigger
+                _last_featured_id = get_featured_article_id()
                 print("🔔 Breaking-news bell rung. Resetting playlist.", file=sys.stderr)
                 return True
-            # Same deploy in progress (mtime moved, bell not yet rung): absorb it.
-            _last_scan_time = current_mtime
-            _last_file_count = current_count
             return False
-
-        # Legacy fallback (no bell present): watch raw filesystem changes directly.
         if current_mtime > _last_scan_time or current_count != _last_file_count:
-            _last_scan_time = current_mtime
-            _last_file_count = current_count
-            print("🚀 New content detected! Resetting playlist.", file=sys.stderr)
-            return True
+            _last_scan_time, _last_file_count = current_mtime, current_count
+            cur_featured = get_featured_article_id()
+            if cur_featured != _last_featured_id:
+                _last_featured_id = cur_featured
+                print("🚀 New featured Storytime detected! Resetting playlist.", file=sys.stderr)
+                return True
             
         return False
         
@@ -638,11 +603,12 @@ def get_playlist(recent_n=10, include_archive=True):
         # Shuffle the archive to keep it fresh
         random.shuffle(archive_articles)
         
-        global _last_scan_time, _last_file_count, _last_trigger
+        global _last_scan_time, _last_file_count, _last_trigger, _last_featured_id
         try:
             stat = active_dir.stat()
             _last_scan_time = stat.st_mtime
             _last_file_count = len(list(active_dir.glob("*.md")) + list(active_dir.glob("*.markdown")))
+            _last_featured_id = get_featured_article_id()
             try:
                 _last_trigger = TRIGGER_FILE.read_text().strip()
             except FileNotFoundError:
@@ -673,10 +639,12 @@ def get_playlist(recent_n=10, include_archive=True):
                         f"or inspect the full source at {short_door}."
                     )
                 main_mod.resolve_current_article_line = _live_resolve_current_article_line
+                for _cl_fn in ("check_standby", "check_for_updates", "has_pending_update", "get_featured_article_id"):
+                    setattr(main_mod, _cl_fn, globals()[_cl_fn])
                 import importlib
                 import stream as _stream_mod
                 importlib.reload(_stream_mod)
-                for _attr in ("_AI_SPEAKER_RE", "_AI_MODEL_MODIFIER_TOKEN", "_AI_TURN_PREFIX_RE"):
+                for _attr in ("_AI_SPEAKER_RE", "_AI_MODEL_MODIFIER_TOKEN", "_AI_TURN_PREFIX_RE", "_HOST_TRANSIENT_RE", "STANDBY_INTRO_LINE", "STANDBY_LOOP_LINES"):
                     if hasattr(_stream_mod, _attr):
                         setattr(main_mod, _attr, getattr(_stream_mod, _attr))
             except Exception:

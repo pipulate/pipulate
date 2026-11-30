@@ -2,28 +2,26 @@
 set -e
 # The "Sovereign Build" Hook (Hybrid Late-Stage Edition)
 
+export PATH="/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:$PATH"
 GIT_DIR="/home/mike/git/mikelev.in.git"
 WORK_TREE="/home/mike/www/mikelev.in"
 
+featured_story_id() {
+  python3 -c 'import sys; sys.path.insert(0, "/home/mike/www/mikelev.in/scripts"); import content_loader; f = content_loader.get_featured_article_id(); print("|".join(str(x) for x in f) if f else "")' 2>/dev/null || true
+}
+
 echo "🎯 [Hook] Received Push. Deploying..."
-
-# 0. Force Checkout to the Web Root FIRST (~10ms on local SSD) so _posts/*.md
-# is already updated on disk when stream.py inspects get_featured_article_id()
-# on the standby bell to decide Maintenance Resume vs. New Broadcast.
+BEFORE_FEATURED=$(featured_story_id)
 git --work-tree=$WORK_TREE --git-dir=$GIT_DIR checkout -q -f main
+rm -f "$WORK_TREE/.deploy_standby"
 
-# 1. The Stand-By Bell: signal the live stream to gracefully announce that
-# updates are incoming and HOLD narration, BEFORE the multi-second Jekyll build
-# and markdown dye pass thrash the Piper TTS. The completion bell rings at the end.
-date +%s > $WORK_TREE/.deploy_standby
-
-# 2. Enter the Arena
 cd $WORK_TREE
-echo "🔨 [Hook] Starting Hybrid Build..."
-
-# 3. The Build Command via Quoted Heredoc
-# The single quotes around 'EOF' prevent the outer shell from expanding ANY variables.
-nix develop .#quiet --command bash << 'EOF'
+echo "🔨 [Hook] Starting Background Hybrid Build..."
+NICE_CMD=""
+if command -v nice >/dev/null 2>&1; then
+  NICE_CMD="nice -n 15"
+fi
+$NICE_CMD nix develop .#quiet --command bash << 'EOF'
   echo '🏗️  Jekyll Build...'
   bundle exec jekyll build --future
   
@@ -94,10 +92,14 @@ else
   echo "⚠️  [Hook] Nginx reload failed (keeping prior RAM map): $RELOAD_ERR"
 fi
 
-# 5. The Breaking-News Bell: signal the live stream to jump to the newest article.
-# A fresh epoch timestamp on every push makes this retry-able even when the article
-# content is identical (push an --allow-empty commit to re-read the same piece).
-echo "🔔 [Hook] Ringing the breaking-news bell..."
-date +%s > $WORK_TREE/.reading_trigger
+# 5. The Breaking-News Bell: ring ONLY when featured Storytime changed (or --allow-empty retry).
+AFTER_FEATURED=$(featured_story_id)
+CHANGED_FILES=$(git --git-dir=$GIT_DIR diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null || echo "changed")
+if [ -n "$AFTER_FEATURED" ] && [ "$AFTER_FEATURED" = "$BEFORE_FEATURED" ] && [ -n "$CHANGED_FILES" ]; then
+  echo "🔕 [Hook] Featured Storytime unchanged ($AFTER_FEATURED); skipping .reading_trigger."
+else
+  echo "🔔 [Hook] Ringing the breaking-news bell ($BEFORE_FEATURED -> $AFTER_FEATURED)..."
+  date +%s > $WORK_TREE/.reading_trigger
+fi
 
 echo "✅ [Hook] Deployment Complete. Site is Live."
