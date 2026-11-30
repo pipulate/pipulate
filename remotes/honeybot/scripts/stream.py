@@ -104,7 +104,7 @@ def _reap_orphaned_tts_and_overlays():
                 cue_f.unlink(missing_ok=True)
         except OSError:
             pass
-    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json"):
+    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", "/tmp/honeybot_rickroll.json"):
         try:
             Path(sentinel).unlink(missing_ok=True)
         except OSError:
@@ -1423,6 +1423,10 @@ _PATRONUS_ALIASES = {
     "tittle": "tittle_drop",
     "tittle_drop": "tittle_drop",
     "sunpug": "tittle_drop",
+    "rickroll": "rickroll_teapot",
+    "teapot": "rickroll_teapot",
+    "418": "rickroll_teapot",
+    "kilroy": "rickroll_teapot",
 }
 
 
@@ -3654,6 +3658,101 @@ def announce_scheduled_reboot():
         pass
 
 
+RICKROLL_TRIGGER_PATH = "/tmp/honeybot_rickroll.json"
+RICKROLL_MAX_AGE_SEC = 45.0
+_RICKROLL_DOORS = {
+    "mikelev.in": "Mike L E V dot eye N", "pipulate.com": "Pipulate dot com", "sunpug.io": "Sun Pug dot eye oh",
+    "npvg.org": "N P V G dot org", "qamy.ai": "Q A my dot A I", "levinix.org": "Levinix dot org",
+    "guerillatech.com": "Guerilla Tech dot com", "rfc9110.org": "R F C 91 10 dot org", "rfc9111.io": "R F C 91 11 dot eye oh",
+}
+
+
+def _resolve_rickroll_weebo_path() -> str:
+    """Return enrolled Weebo asset path (HONEYBOT_RICKROLL_WEEBO or assets/weebo/rickroll*) if present, else ''."""
+    ov = os.environ.get("HONEYBOT_RICKROLL_WEEBO", "").strip()
+    if ov.lower() in ("none", "0", "off", "ascii"):
+        return ""
+    if ov and os.path.isfile(_resolve_honeybot_media_target(ov)):
+        return _resolve_honeybot_media_target(ov)
+    for d in (Path("/home/mike/www/mikelev.in/assets/weebo"), Path(__file__).resolve().parents[1] / "assets" / "weebo"):
+        for p in sorted(d.iterdir()) if d.is_dir() else ():
+            if p.is_file() and p.stem.lower().startswith("rickroll"):
+                return str(p.resolve())
+    return ""
+
+
+def check_rickroll_trigger(trig_path: str = RICKROLL_TRIGGER_PATH, max_age: float = RICKROLL_MAX_AGE_SEC):
+    """Atomically consume /tmp/honeybot_rickroll.json when fresh enough that crimson lines remain visible."""
+    import json as _rjson
+    p = Path(trig_path)
+    if not p.is_file():
+        return None
+    raw = p.read_text(encoding="utf-8", errors="ignore").strip()
+    p.unlink(missing_ok=True)
+    try:
+        evt = _rjson.loads(raw) if raw else None
+        ts = float(evt.get("ts") or 0.0) if isinstance(evt, dict) else 0.0
+        return evt if isinstance(evt, dict) and (ts <= 0.0 or (time.time() - ts) <= float(max_age)) else None
+    except Exception:
+        return None
+
+
+def format_rickroll_roast(evt: dict) -> dict:
+    """Format dynamic Figlet card + spoken roast naming the attacker IP, door, exploit path, and odds."""
+    ip_s = str((evt or {}).get("ip") or "scanner").strip()
+    host_s = str((evt or {}).get("host") or "mikelev.in").strip().lower().removeprefix("www.")
+    path_s = str(((evt or {}).get("paths") or ["/wp-admin"])[0]).split("?", 1)[0] or "/wp-admin"
+    hits_n, odds_s = max(1, int((evt or {}).get("burst_hits") or 6)), str((evt or {}).get("odds") or "1-in-12").strip()
+    p_tts = re.sub(r"\b(?:wp|php\d?|xmlrpc|sql|env)\b", lambda m: " ".join(m.group(0).upper()),
+                   path_s.replace("/", " slash ").replace(".", " dot ").replace("-", " ").replace("_", " "), flags=re.I)
+    h_tts = _RICKROLL_DOORS.get(host_s, host_s.replace(".", " dot "))
+    return {
+        "label": "418 TEAPOT\nRICKROLLED!",
+        "subtitle": f"{ip_s} -> {host_s}{path_s} ({hits_n} probes · {odds_s})",
+        "card_say": f"Bonus alert! Script-kiddie Rickroll jackpot at {odds_s.replace('-', ' ')} odds!",
+        "roast_say": (
+            f"See that wall of crimson in the fishtank? Unmasked proxy {ip_s.replace('.', ' dot ')} just rattled "
+            f"{hits_n} exploit doors on {h_tts}, hunting for {' '.join(p_tts.split())} on a declarative Nix O S static server "
+            "with zero P H P and zero WordPress to breach. Engine X just poisoned their scanner log with R F C 91 10 status 4 18, "
+            "I'm a teapot — stamping an ASCII Rickroll and this live YouTube archive link straight into their console!"
+        ),
+    }
+
+
+def run_rickroll_break(evt: dict, env, profile_dir) -> None:
+    """Play the Skinner-box 418 Teapot Rickroll bonus spectacle (Weebo if enrolled, else Kilroy-Teapot ASCII)."""
+    global _in_no_max_zone
+    wait_for_voice_or_live_interrupt(env, profile_dir)
+    if not evt or _shutting_down.is_set() or has_pending_update() or has_restart_pending():
+        return
+    roast, weebo_p = format_rickroll_roast(evt), _resolve_rickroll_weebo_path()
+    vis = ("MEDIA", {"path": weebo_p, "duration": 24.0, "overlay": True}) if weebo_p else ("PATRONUS", {"key": "rickroll_teapot", "duration": 24.0})
+    prev_role, was_excl = narrator._stage_dialogue_role, narrator.exclusive_mode.is_set()
+    _in_no_max_zone = True
+    narrator.exclusive_mode.set()
+    ensure_storytime_bgm_alive()
+    try:
+        dispatch_cue("CARD", {"label": roast["label"], "subtitle": roast["subtitle"], "say": roast["card_say"], "duration": 12.0, "linger": 0.35}, env, profile_dir, pace_say=True)
+        if not (_shutting_down.is_set() or has_pending_update() or has_restart_pending()):
+            for c_cmd, c_val in (vis, ("WAIT", 0.8), ("SAY", roast["roast_say"]), ("WAIT", 3.0)):
+                dispatch_cue(c_cmd, c_val, env, profile_dir, pace_say=False)
+            wait_for_voice_or_live_interrupt(env, profile_dir)
+        for pat in ("patronus_visual_shield", "conjure_window_overlay", MEDIA_OVERLAY_MARKER):
+            subprocess.run(["pkill", "-f", pat], check=False)
+        if _bgm_desired and not (_shutting_down.is_set() or has_pending_update() or has_restart_pending()):
+            time.sleep(0.4)
+            narrator.say("Returning to storytime.")
+            wait_for_voice_or_live_interrupt(env, profile_dir)
+    finally:
+        _in_no_max_zone = False
+        narrator._stage_dialogue_role = prev_role
+        if prev_role in ("left", "right"):
+            narrator._reannounce_after_break = True
+        if not was_excl:
+            narrator.exclusive_mode.clear()
+        ensure_storytime_bgm_alive()
+
+
 def perform_show(script):
     """Reads the sheet music list and executes it."""
     global _station_index
@@ -3776,6 +3875,11 @@ def perform_show(script):
             live_msg = check_live_message()
             if live_msg:
                 run_live_message(live_msg, env, profile_dir)
+            if command == "SAY":
+                rr_evt = check_rickroll_trigger()
+                if rr_evt:
+                    run_rickroll_break(rr_evt, env, profile_dir)
+                    next_pitch_time = max(next_pitch_time, time.time() + 90.0)
             if command == "SAY" and time.time() >= next_pitch_time:
                 # The Pervasive Pitch: play a forest bead as a station break
                 # BEFORE the triggering sentence, preserving the article's flow.
@@ -4072,6 +4176,10 @@ def trigger_station_bead_live(target_spec="pirates", out_path="/home/mike/www/mi
         "duration": 55.0,
         "linger": rep_linger,
     }
+    if patronus_key == "rickroll_teapot":
+        w_ov = _resolve_rickroll_weebo_path()
+        if w_ov:
+            patronus_key, media_spec = None, f"{w_ov}:35"
     if window_spec:
         payload["window"] = window_spec
     elif patronus_key:
@@ -4106,7 +4214,7 @@ if __name__ == "__main__":
         for pat in ("conjure_window_overlay", "patronus_visual_shield"):
             subprocess.run(["pkill", "-f", pat], check=False)
         resolved_art = resolve_patronus_key(mode_arg)
-        if resolved_art in ("white_rabbit", "optics_triptych", "ai_pachinko", "mechanical_man", "flyball_governor", "canal_lock", "player_piano", "clipboard", "bunny_trail", "ai_stack_combo", "deployment_context", "honeybot_pipeline", "workspace_tree", "forcing_pair", "tittle_drop"):
+        if resolved_art in ("white_rabbit", "optics_triptych", "ai_pachinko", "mechanical_man", "flyball_governor", "canal_lock", "player_piano", "clipboard", "bunny_trail", "ai_stack_combo", "deployment_context", "honeybot_pipeline", "workspace_tree", "forcing_pair", "tittle_drop", "rickroll_teapot"):
             conjure_patronus(resolved_art, duration=dur_arg)
         else:
             conjure_window("forest.py", duration=dur_arg, args=[mode_arg])
