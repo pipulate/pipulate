@@ -163,9 +163,9 @@ REBOOT_WARN_LEAD_SECONDS = 120.0
 REBOOT_ANNOUNCE_LEAD_SECONDS = 45.0
 PITCH_INTERVAL = 420        # 7-minute Copper grid: hits Markdown -> White Rabbit -> Intermission -> JS Trapdoor -> 911 Optics
 
-# Spoken over tick.wav when `publish "msg"` rings .deploy_standby on Honeybot.
-# Edit with `ytoutro edit` and audition locally on Prime with `ytoutro`.
-STANDBY_INTRO_LINE = "Receiving updates. A new broadcast is coming up."
+# Spoken cleanly (no UPDATING card, no tick.wav) when a new featured Storytime
+# article finishes building on Honeybot. Edit/audition on Prime with `ytoutro`.
+STANDBY_INTRO_LINE = "A new story was just published, and this story will now be coming to an end."
 
 STANDBY_MAINTENANCE_LINE = (
     "Minor maintenance is occurring and this article will continue reading in a moment..."
@@ -563,7 +563,7 @@ _HOST_TRANSIENT_RE = (
     "welcome inside a i fishtank", "welcome to a.i. fishtank", "welcome to a i fishtank",
     "field note from the wire", "end of wire field note", "the story currently",
     "chat takeover", "switching now to story", "you can take control",
-    "receiving updates", "minor maintenance", "signal check", "the article currently",
+    "a new story was just published", "receiving updates", "minor maintenance", "signal check", "the article currently",
     "now i read", "resuming storytime", "returning to storytime", "notes from the wire",
     "breaking news", "to hear the next article",
     "if you are actually here", "none of this is trained", "this live-broadcast",
@@ -3500,16 +3500,34 @@ def run_live_message(msg, env, profile_dir):
         ensure_storytime_bgm_alive()
 
 
+_active_featured_id = None
+_in_new_story_wrapup = False
+
+
+def _should_hard_interrupt_update() -> bool:
+    """True for chat RESTART/JUKEBOX or top-of-show ytbell/ytroll; False when a new story can let the current sentence finish."""
+    if has_restart_pending() or _in_new_story_wrapup:
+        return True
+    if Path("/home/mike/www/mikelev.in/.jukebox_request").exists():
+        return True
+    return _active_featured_id is None or get_featured_article_id() == _active_featured_id
+
+
 def wait_for_voice_or_live_interrupt(env, profile_dir):
     """Wait for the active voice queue to drain while polling for a live operator break-in."""
+    soft_flushed = False
     while True:
         if not _in_live_message:
             live_msg = check_live_message()
             if live_msg:
                 run_live_message(live_msg, env, profile_dir)
             if has_pending_update() or has_restart_pending():
-                narrator.interrupt()
-                return
+                if _should_hard_interrupt_update():
+                    narrator.interrupt()
+                    return
+                if not soft_flushed:
+                    narrator.flush_queue()
+                    soft_flushed = True
         with narrator.queue.all_tasks_done:
             if narrator.queue.unfinished_tasks == 0:
                 return
@@ -3678,9 +3696,10 @@ def perform_show(script):
     # immediately on a fresh restart cycle.
     next_pitch_time = next_slot(start_time, PITCH_INTERVAL, start_time)
 
-    global _active_stage_article
+    global _active_stage_article, _active_featured_id, _in_new_story_wrapup
     profile_dir = tempfile.mkdtemp(prefix="honeybot_fx_")
     active_article_id = get_featured_article_id()
+    _active_featured_id = active_article_id
     if active_article_id:
         _active_stage_article = str(active_article_id).strip()
         write_stage_state("narrator", "inactive", "inactive", article=_active_stage_article)
@@ -3697,117 +3716,7 @@ def perform_show(script):
                 announce_scheduled_reboot()
                 return False
 
-            # --- The Deploy Stand-By Handshake ---
-            # A fresh push rings the standby bell BEFORE the multi-second build.
-            # If the featured Storytime article on disk changed, announce a new
-            # broadcast and return "BREAKING"; if the featured article is unchanged
-            # (an aside publish or maintenance push), speak STANDBY_MAINTENANCE_LINE
-            # over tick.wav and resume the current article at this exact cue.
-            if check_standby():
-                standby_intro_line, standby_loop_lines = load_standby_speech()
-                maintenance_line = load_maintenance_line()
-                new_featured_id = get_featured_article_id()
-                is_new_show = (
-                    active_article_id is not None
-                    and new_featured_id is not None
-                    and new_featured_id != active_article_id
-                )
-                prev_standby_role = narrator._stage_dialogue_role
-                bgm_was_active = _bgm_desired or (_bgm_proc is not None)
-                was_exclusive = narrator.exclusive_mode.is_set()
-                narrator.exclusive_mode.set()
-                updating_card = None
-                music_proc = None
-                try:
-                    stop_storytime_bgm()
-                    narrator.interrupt()  # cut current audio + flush the backlog
-                    if is_new_show:
-                        narrator.say(standby_intro_line)
-                        for line in standby_loop_lines:
-                            narrator.say(line)
-                    else:
-                        narrator.say(maintenance_line)
-                    updating_card = show_card("UPDATING", max_hold=270.0)
-                    music_proc = start_updating_music()
-                    try:
-                        subprocess.run(["pkill", "firefox"], check=False)
-                    except Exception:
-                        pass
-                    deadline = time.time() + 240
-                    bell_rang = False
-                    last_maint_remind = time.time()
-                    while time.time() < deadline:
-                        if check_for_updates():
-                            bell_rang = True
-                            break
-                        live_msg = check_live_message()
-                        if live_msg:
-                            stop_updating_music(music_proc)
-                            dismiss_card(updating_card)
-                            run_live_message(live_msg, env, profile_dir)
-                            music_proc = start_updating_music()
-                            updating_card = show_card("UPDATING", max_hold=max(60.0, deadline - time.time() + 60.0))
-                        elif (updating_card is None or not updating_card.is_alive()) and not _media_overlay_active():
-                            updating_card = show_card("UPDATING", max_hold=max(60.0, deadline - time.time() + 60.0))
-                        if is_new_show:
-                            if narrator.queue.unfinished_tasks == 0:
-                                for line in standby_loop_lines:
-                                    narrator.say(line)
-                        elif (time.time() - last_maint_remind) >= 35 and narrator.queue.unfinished_tasks == 0:
-                            narrator.say(maintenance_line)
-                            last_maint_remind = time.time()
-                        time.sleep(2)
-                    SETTLE_SECONDS = 45
-                    if bell_rang:
-                        latest_after_bell = get_featured_article_id()
-                        if (
-                            active_article_id is not None
-                            and latest_after_bell is not None
-                            and latest_after_bell != active_article_id
-                        ):
-                            is_new_show = True
-                        settle_deadline = time.time() + SETTLE_SECONDS
-                        while time.time() < settle_deadline:
-                            live_msg = check_live_message()
-                            if live_msg:
-                                stop_updating_music(music_proc)
-                                dismiss_card(updating_card)
-                                run_live_message(live_msg, env, profile_dir)
-                                music_proc = start_updating_music()
-                                updating_card = show_card("UPDATING", max_hold=max(60.0, settle_deadline - time.time() + 30.0))
-                            elif (updating_card is None or not updating_card.is_alive()) and not _media_overlay_active():
-                                updating_card = show_card("UPDATING", max_hold=max(60.0, settle_deadline - time.time() + 30.0))
-                            if is_new_show and narrator.queue.unfinished_tasks == 0:
-                                for line in standby_loop_lines:
-                                    narrator.say(line)
-                            elif (not is_new_show) and (time.time() - last_maint_remind) >= 35 and narrator.queue.unfinished_tasks == 0:
-                                narrator.say(maintenance_line)
-                                last_maint_remind = time.time()
-                            time.sleep(1)
-                finally:
-                    narrator.interrupt()
-                    stop_updating_music(music_proc)
-                    dismiss_card(updating_card)
-                    if not was_exclusive:
-                        narrator.exclusive_mode.clear()
-                    try:
-                        subprocess.run(["pkill", "-f", "card.py.*UPDATING"], check=False)
-                    except Exception:
-                        pass
-                if is_new_show:
-                    return "BREAKING"
-                narrator._stage_dialogue_role = prev_standby_role
-                if prev_standby_role in ("left", "right"):
-                    narrator._reannounce_after_break = True
-                if bgm_was_active:
-                    start_storytime_bgm()
-                narrator.say("Resuming storytime.")
-                wait_for_voice_or_live_interrupt(env, profile_dir)
-
-            # --- The Breaking News Interrupt ---
-            # We check before every command.
-            # A fresh push rang the bell; return "BREAKING" (not False) so the director
-            # leads the NEXT cycle straight with the newest article, no station-ID spiel.
+            # --- Chat Rewind / Jukebox / New-Story Cutover ---
             if check_restart_request():
                 return _handle_restart_interrupt()
             jb_req = check_jukebox_request()
@@ -3822,21 +3731,42 @@ def perform_show(script):
                 return ("JUKEBOX", jb_req)
 
             if check_for_updates():
+                new_featured_id = get_featured_article_id()
+                is_new_show = (
+                    active_article_id is None
+                    or (new_featured_id is not None and new_featured_id != active_article_id)
+                )
                 stop_storytime_bgm()
-                narrator.interrupt()  # cut current audio + flush backlog, then preempt
-                next_headline = ""
-                try:
-                    from content_loader import get_playlist
-                    arts = get_playlist(recent_n=1, include_archive=False)
-                    if arts and arts[0].get("title"):
-                        next_headline = f" Up next: {arts[0]['title']}."
-                except Exception:
-                    pass
-                narrator.say(f"Breaking news detected.{next_headline}")
                 try:
                     subprocess.run(["pkill", "firefox"], check=False)
                 except Exception:
                     pass
+                if is_new_show:
+                    narrator.flush_queue()
+                    narrator.queue.join()
+                    standby_intro_line, standby_loop_lines = load_standby_speech()
+                    next_headline = ""
+                    try:
+                        from content_loader import get_playlist
+                        arts = get_playlist(recent_n=1, include_archive=False)
+                        if arts and arts[0].get("title"):
+                            next_headline = f" Up next: {arts[0]['title']}."
+                    except Exception:
+                        pass
+                    was_exclusive = narrator.exclusive_mode.is_set()
+                    narrator.exclusive_mode.set()
+                    _in_new_story_wrapup = True
+                    try:
+                        narrator.say(f"{standby_intro_line}{next_headline}")
+                        for line in standby_loop_lines:
+                            narrator.say(line)
+                        wait_for_voice_or_live_interrupt(env, profile_dir)
+                    finally:
+                        _in_new_story_wrapup = False
+                        if not was_exclusive:
+                            narrator.exclusive_mode.clear()
+                else:
+                    narrator.interrupt()
                 return "BREAKING"
 
             # One dispatcher, two rolls. Loop-control (timer, standby, breaking
