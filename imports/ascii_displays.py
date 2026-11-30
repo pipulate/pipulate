@@ -1237,6 +1237,28 @@ def _figurate_tittle_drop():
     human_txt, ai_txt = render_tittle_frame_text(spec, [(0, 0, "bold bright_yellow") for _ in spec["actors"]])
     return Panel(human_txt, title="🎯 Tittle Drop -- SUNPUG.IO & MIKELEV.IN", border_style="bright_cyan", padding=(0, 3, 1, 3), expand=False), ai_txt
 
+def _figurate_rickroll_teapot():
+    """Render Kilroy + RFC 9110 §15.5.19 HTTP 418 Teapot Rickroll for FIGURATE_REGISTRY."""
+    art = r"""
+             ,,,                           ( (
+            (o o)       KILROY &           ) )    RFC 9110 §15.5.19
+    ────oOO──(_)──OOo───HONEYBOT────────  ........   HTTP 418 TEAPOT
+    ▒▒│  ZERO PHP · ZERO WP · ZERO SQL │  |      |]  "Short and stout!"
+    ▒▒└────────────────────────────────┘  \      /
+                                           `----'
+     ♫  Never gonna give you shell,        Never gonna run P-H-P,      ♫
+     ♫  Never gonna leave .env around,     and desert you!             ♫
+
+     ┌─ POISONED SCANNER RECEIPT ──────────────────────────────────────┐
+     │  Wire Reply : HTTP/1.1 418 I'm a teapot (X-Rickrolled: true)    │
+     │  Broadcast  : Unmasked IP immortalized on YouTube Live & VOD    │
+     │  Sovereign  : https://sunpug.io  ·  https://mikelev.in/discord  │
+     └─────────────────────────────────────────────────────────────────┘
+"""
+    ai_art = _expand_color_bits_ai(art)
+    human_art = _expand_color_bits_human(art)
+    return Panel(human_art, title="🫖 HTTP 418 I'm a Teapot -- Script-Kiddie Rickroll", border_style="bright_yellow"), ai_art
+
 # === FIGURATE_RENDER_EXTRUDE_BOTTOM ===
 # Add new _figurate_* render functions immediately above this line
 
@@ -1285,6 +1307,9 @@ FIGURATE_REGISTRY: dict = {
     },
     "tittle_drop": {
         "render": _figurate_tittle_drop,
+    },
+    "rickroll_teapot": {
+        "render": _figurate_rickroll_teapot,
     },
     # === FIGURATE_REGISTRY_EXTRUDE_BOTTOM ===
     # Add new registry entries immediately above this line

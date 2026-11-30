@@ -233,6 +233,15 @@ ARCHIVED_STATION_BEADS = {
             "Camp three is the bulk HTML hose-pullers, Meta and Amazonbot, while the bottom rows show our SQLite primary-key tripwire catching brand-new crawler species the second they debut on the wire.",
         ],
     ),
+    "rickroll": _make_station_bead(
+        "418 TEAPOT\nRICKROLLED!",
+        "Bonus alert! Script-kiddie Rickroll jackpot on our R F C 91 10 status 4 18 teapot trap!",
+        ("PATRONUS", {"key": "rickroll_teapot", "duration": 35.0}),
+        [
+            "Whenever automated zombie scanners rattle WordPress P H P or dot E N V doors on this declarative Nix O S static server, Engine X answers in O of 1 with R F C 91 10 status 4 18, I'm a teapot — poisoning their scraper logs with an ASCII Rickroll and this live YouTube link.",
+            "On air, a Schmitt-trigger leaky bucket and B. F. Skinner variable-ratio schedule — starting at 1 in 12 odds and escalating to 1 in 3 or 1 in 1 under heavy fire — turns botnet noise into a surprise jackpot spectacle.",
+        ],
+    ),
     "pirates": _make_station_bead(
         "CT LOG\nPIRATES",
         (
