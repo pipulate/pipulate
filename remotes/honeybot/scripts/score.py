@@ -167,7 +167,7 @@ def _append_article_performance(script, article, is_latest=True, is_pinned=False
                 f"That concludes {article['title']}. {next_say}"
                 "Remember the two addresses: local-first A I-Readiness tools at SunPug.io, "
                 "and experience the long-form version of this story at MikeLev.in. "
-                "Type any story number or menu in live chat to take control, or join the Founding 1,000 at MikeLev.in/discord — "
+                "Join the Founding 1,000 at MikeLev.in/discord — "
                 "a human operator monitors this fishtank and can break in live."
             ),
         },
@@ -211,8 +211,7 @@ def get_script(breaking=False, jukebox_index=None, ab_slot=0):
             role_s = "featured story" if is_pinned else ("our latest story" if other else "story")
             say0 = (
                 f"Greetings, entity. You are watching A.I. Fishtank Story-Time on Honeybot. "
-                f"Up next is {role_s} number {jb0}, titled: {a0['title']}. "
-                "Type any available story number or nine eleven in live chat to take control."
+                f"Up next is {role_s} number {jb0}, titled: {a0['title']}."
                 if a0.get("title") and jb0
                 else (
                     "Greetings, entity. You are watching A.I. Fishtank Story-Time on Honeybot. "
