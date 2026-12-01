@@ -2913,8 +2913,7 @@ def resolve_current_article_info():
         pass
     spoken_line = (
         f"The story currently playing in the fishtank is titled: {title}. "
-        "Type restart in live chat to hear it from the beginning, type any story number on the bottom bar to switch stories, "
-        "or inspect the full source at Mike L E V dot eye N slash latest."
+        "To read the full source, visit Mike L E V dot eye N slash latest."
     )
     return spoken_line, image_path
 
@@ -2932,12 +2931,11 @@ def build_hud_circle_specs(mode: str = "OVERTURE", title: str = "") -> list:
     clean_mode = (mode or "OVERTURE").strip().upper()
     clean_title = (title or "our latest technical journal entry").strip()
     closing_line = (
-        f"You can take control of this fishtank anytime: type restart in live chat to rewind from the top, type a story number from the bottom bar to switch stories, or type nine eleven for a live Optics check. Curtain up on Act One of: {clean_title}."
+        f"Curtain up on Act One of: {clean_title}."
         if clean_mode == "OVERTURE"
         else (
             f"That concludes our midpoint intermission for: {clean_title}. "
-            "Type restart in live chat to hear this story from the beginning, type any story number from the bottom bar to switch stories, "
-            "grab your free Sun Pug at Sun Pug dot eye oh, and join us on Discord at Mike L E V dot eye N slash discord."
+            "Grab your free Sun Pug at Sun Pug dot eye oh, and join us on Discord at Mike L E V dot eye N slash discord."
         )
     )
     return [
@@ -4084,7 +4082,6 @@ def main():
     # Scene 3: The Deep Stream (Logs)
     NARRATOR_SAYS = (
         "Now I read from inside the live A.I. Fishtank monitoring our origin wire. "
-        "Type any story number on the bottom bar in live chat to take control, or type nine eleven for a live Optics check. "
         "Grab your own local-first Sun Pug at Sun Pug dot eye oh, or connect at Mike L E V dot eye N slash discord. "
         "Now, curtain up on Story-Time! "
     )
