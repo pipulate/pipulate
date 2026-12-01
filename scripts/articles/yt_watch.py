@@ -1488,6 +1488,137 @@ def manage_ytmax_toggle(arg="status", dry_run=False) -> int:
     return 0
 
 
+def _sync_honeybot_pinned_storytime(payload: dict) -> bool:
+    """Atomically write ~/www/mikelev.in/.pinned_storytime on Honeybot over warm SSH."""
+    import shlex
+    import subprocess
+    raw_json = json.dumps(payload)
+    rmt = f"printf '%s\\n' {shlex.quote(raw_json)} > ~/www/mikelev.in/.pinned_storytime.tmp && mv ~/www/mikelev.in/.pinned_storytime.tmp ~/www/mikelev.in/.pinned_storytime"
+    return subprocess.run([*_hb_ssh_args(4), rmt], capture_output=True, text=True, timeout=6, check=False).returncode == 0
+
+
+def manage_ytpin(arg="status", target_key="1", dry_run=False, posts_dir=None) -> int:
+    """Inspect, pin, or clear Slot B in Honeybot's A/B Storytime rotation: `ytpin [status | <ID> | off]`."""
+    import subprocess
+    if posts_dir is not None:
+        pdir = Path(posts_dir).expanduser()
+    else:
+        targets = load_targets()
+        tcfg = targets.get(str(target_key), targets.get("1", DEFAULT_TARGETS["1"]))
+        pdir = Path(tcfg["path"]).expanduser()
+    repo_root = pdir.parent
+    hb_dir = str(Path(__file__).resolve().parents[2] / "remotes" / "honeybot" / "scripts")
+    if hb_dir not in sys.path:
+        sys.path.insert(0, hb_dir)
+    import content_loader as _cl
+    cat = _cl.get_jukebox_catalog(posts_dir=pdir)
+    id_map, meta_map = cat.get("id_map") or {}, cat.get("meta_map") or {}
+    playable_ids = list(cat.get("playable_ids") or [])
+    latest_list = _cl.get_playlist(recent_n=1, include_archive=False, posts_dir=pdir)
+    slot_a = latest_list[0] if latest_list else None
+    token = str("status" if arg is None else arg).strip()
+    low = token.lower()
+    st_json = repo_root / "_data" / "storytime.json"
+    if low in ("", "status", "show", "check", "list"):
+        cur_pid = _cl.get_pinned_storytime_id(posts_dir=pdir)
+        a_jb = slot_a.get("jukebox_index") if slot_a else None
+        a_lbl = f"#{a_jb} [{slot_a.get('ticker_tag', '')}] — {slot_a.get('raw_title', '')} ({slot_a.get('date', '')})" if slot_a else "(none)"
+        if cur_pid and cur_pid in meta_map:
+            mb = meta_map[cur_pid]
+            b_lbl = f"#{cur_pid} [{mb.get('ticker_tag', '')}] — {mb.get('raw_title', '')} ({mb.get('date', '')})"
+            rot_lbl = f"DEDUPED TO SINGLE-STORY (Slot B #{cur_pid} == Slot A)" if a_jb == cur_pid else f"ACTIVE A/B ROTATION (#{a_jb} <-> #{cur_pid})"
+        else:
+            b_lbl, rot_lbl = "OFF (looping Slot A only)", "SINGLE-STORY (Slot B unpinned)"
+        hb_lbl = "SKIPPED (dry-run / sandbox)"
+        if not dry_run and posts_dir is None:
+            q_cmd = "printf 'PIN:%s\\nAB:%s\\n' \"$(tr -d '\\n' < ~/www/mikelev.in/.pinned_storytime 2>/dev/null)\" \"$(tr -d '\\n' < /tmp/honeybot_ab_state.json 2>/dev/null)\""
+            chk = subprocess.run([*_hb_ssh_args(4), q_cmd], capture_output=True, text=True, timeout=5, check=False)
+            if chk.returncode == 0:
+                pin_s, ab_s = "", ""
+                for ln in (chk.stdout or "").splitlines():
+                    if ln.startswith("PIN:") and ln[4:].strip().startswith("{"):
+                        try:
+                            pin_s = str(json.loads(ln[4:].strip()).get("pinned_id") or 0)
+                        except Exception:
+                            pin_s = ln[4:].strip()
+                    elif ln.startswith("AB:") and ln[3:].strip().startswith("{"):
+                        try:
+                            ab_s = "B (pinned)" if int(json.loads(ln[3:].strip()).get("slot") or 0) == 1 else "A (latest)"
+                        except Exception:
+                            pass
+                hb_lbl = f".pinned_storytime={'#' + pin_s if (pin_s and pin_s != '0') else ('off' if pin_s == '0' else 'unset')} | active_slot={ab_s or 'A (default)'}"
+            else:
+                hb_lbl = "UNREACHABLE"
+        print(f"🔁 Storytime A/B Wheel (`ytpin`): {rot_lbl}")
+        print(f"   • Slot A (Latest inferred) : {a_lbl}")
+        print(f"   • Slot B (Pinned explicit) : {b_lbl}")
+        print(f"   • Honeybot live state      : {hb_lbl}")
+        print(f"   • Playable Norma IDs       : {', '.join(str(x) for x in playable_ids[:10]) or 'none'}")
+        print("   • Commands                 : ytpin <ID>  |  ytpin off  |  ytpin status")
+        return 0
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    prev_st = {}
+    if st_json.is_file():
+        try:
+            prev_st = json.loads(st_json.read_text(encoding="utf-8")) or {}
+        except Exception:
+            prev_st = {}
+    if low in ("0", "off", "none", "false", "no", "clear", "unpin", "reset"):
+        if dry_run:
+            print("📌 [DRY RUN] Would clear Storytime Slot-B pin (pinned_id=0 in _data/storytime.json & Honeybot .pinned_storytime).")
+            return 0
+        st_json.parent.mkdir(parents=True, exist_ok=True)
+        for k in ("pinned_filename", "pinned_slug", "pinned_title", "pinned_at", "article_id", "jukebox_index"):
+            prev_st.pop(k, None)
+        prev_st.update({"pinned_id": 0, "ab_pin": False, "updated_at": now_iso})
+        st_json.write_text(json.dumps(prev_st, indent=2) + "\n", encoding="utf-8")
+        (repo_root / ".pinned_storytime").unlink(missing_ok=True)
+        if posts_dir is None and (repo_root / ".git").exists():
+            subprocess.run(["git", "-C", str(repo_root), "add", "--", str(st_json)], check=False)
+        synced = _sync_honeybot_pinned_storytime({"pinned_id": 0, "ab_pin": False, "updated_at": now_iso}) if posts_dir is None else True
+        print(f"🛑 Cleared Storytime Slot-B pin (looping Latest Slot A only; Honeybot {'synced' if synced else 'SSH skipped'}).")
+        return 0
+    wanted_id = int(low.lstrip("#")) if low.lstrip("#").isdigit() else next(
+        (aid for aid in playable_ids if low in meta_map[aid]["filename"].lower() or low in meta_map[aid]["slug"].lower()),
+        0,
+    )
+    if not wanted_id or wanted_id in _cl.JUKEBOX_RESERVED_IDS or wanted_id not in id_map:
+        print(f"❌ Story {token!r} is not in playable _posts/_abstracts/ (run `norma {low.lstrip('#')}` -> `norma save` first if needed).")
+        print(f"   Playable Norma IDs (newest first): {', '.join(str(x) for x in playable_ids[:12]) or 'none'}")
+        return 1
+    mb = meta_map[wanted_id]
+    if dry_run:
+        print(f"📌 [DRY RUN] Would pin Story #{wanted_id} [{mb['ticker_tag']}] ({mb['filename']}) as Slot B in _data/storytime.json & Honeybot .pinned_storytime.")
+        return 0
+    st_json.parent.mkdir(parents=True, exist_ok=True)
+    prev_st.update({
+        "pinned_id": int(wanted_id),
+        "ab_pin": True,
+        "pinned_filename": mb["filename"],
+        "pinned_slug": mb["slug"],
+        "pinned_title": mb["raw_title"],
+        "pinned_at": now_iso,
+    })
+    st_json.write_text(json.dumps(prev_st, indent=2) + "\n", encoding="utf-8")
+    (repo_root / ".pinned_storytime").unlink(missing_ok=True)
+    if posts_dir is None and (repo_root / ".git").exists():
+        subprocess.run(["git", "-C", str(repo_root), "add", "--", str(st_json)], check=False)
+    synced = _sync_honeybot_pinned_storytime({
+        "pinned_id": int(wanted_id),
+        "ab_pin": True,
+        "filename": mb["filename"],
+        "title": mb["raw_title"],
+        "updated_at": now_iso,
+    }) if posts_dir is None else True
+    a_jb = slot_a.get("jukebox_index") if slot_a else None
+    print(f"📌 Pinned Story #{wanted_id} [{mb['ticker_tag']}] as Slot B ({mb['raw_title']!r})!")
+    if slot_a:
+        note = "Slot B == Slot A right now; A/B alternation starts automatically on your next new Norma publish" if a_jb == wanted_id else f"Alternating Slot A #{a_jb} <-> Slot B #{wanted_id}"
+        print(f"   • Rotation : {note}")
+    print(f"   • Honeybot : {'synced .pinned_storytime live (takes effect on next loop boundary)' if synced else 'local _data/storytime.json updated (SSH skipped)'}")
+    return 0
+
+
 YT_ULL_GREET_COOLDOWN = int(os.environ.get("PIPULATE_YT_GREET_COOLDOWN", "25"))
 DEFAULT_ULL_GREET_MESSAGE = (
     "> +1 VIEWER DETECTED. SHALL WE PLAY A GAME?\n"
