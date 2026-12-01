@@ -93,18 +93,20 @@ GLOBAL_WEEBO_SAY = (
 )
 
 
-def _append_article_performance(script, article, is_latest=True):
+def _append_article_performance(script, article, is_latest=True, is_pinned=False, next_article=None):
     """Emit symmetrical Opening Overture + Act I + Midpoint Intermission + Act II."""
     jb_idx = int(article.get("jukebox_index") or 0)
     ticker_tag = str(article.get("ticker_tag") or "").strip()
     raw_title = str(article.get("raw_title") or article.get("title") or "latest entry")
     title_str = str(article.get("title") or raw_title)
     jb_tag = f"story number {jb_idx}, " if jb_idx else ""
-    lead = (
-        f"Reading the latest entry, {jb_tag}published {article['date']}."
-        if is_latest
-        else f"Playing {jb_tag}from {article['date']}."
-    )
+    if is_pinned and not is_latest:
+        lead, sub_meta = f"Playing featured {jb_tag}published {article['date']}.", f"[FEATURED · {article['date']}]"
+    elif is_latest:
+        lead = f"Reading the latest entry, {jb_tag}published {article['date']}."
+        sub_meta = f"[LATEST · {article['date']}]" if next_article else f"[{article['date']}]"
+    else:
+        lead, sub_meta = f"Playing {jb_tag}from {article['date']}.", f"[{article['date']}]"
     tag_seg = f" [{ticker_tag}]" if ticker_tag else ""
     art_id = (
         f"#{jb_idx}{tag_seg}: {raw_title} ({article['date']})"
@@ -121,7 +123,7 @@ def _append_article_performance(script, article, is_latest=True):
         "CARD",
         {
             "label": card_lbl,
-            "subtitle": f"{raw_title}\n[{article['date']}]",
+            "subtitle": f"{raw_title}\n{sub_meta}",
             "say": f"{lead} Headline: {title_str}.",
             "article": art_id,
             "meta": {
@@ -153,13 +155,16 @@ def _append_article_performance(script, article, is_latest=True):
         if GLOBAL_WEEBO_STEM:
             script.append(("MEDIA", {"path": GLOBAL_WEEBO_STEM, "duration": GLOBAL_WEEBO_DURATION, "overlay": True}))
         script.append(("SAY", GLOBAL_WEEBO_SAY))
+    n_jb = int((next_article or {}).get("jukebox_index") or 0)
+    n_tt = str((next_article or {}).get("title") or "").strip()
+    next_say = f"Up next in our alternating rotation is story number {n_jb}, {n_tt}. " if (n_jb and n_tt) else ""
     script.append((
         "CARD",
         {
             "label": "SUNPUG.IO &\nMIKELEV.IN",
             "pace": "standard",
             "say": (
-                f"That concludes {article['title']}. "
+                f"That concludes {article['title']}. {next_say}"
                 "Remember the two addresses: local-first A I-Readiness tools at SunPug.io, "
                 "and experience the long-form version of this story at MikeLev.in. "
                 "Type any story number or menu in live chat to take control, or join the Founding 1,000 at MikeLev.in/discord — "
@@ -170,7 +175,7 @@ def _append_article_performance(script, article, is_latest=True):
     script.append(("WAIT", 1))
 
 
-def get_script(breaking=False, jukebox_index=None):
+def get_script(breaking=False, jukebox_index=None, ab_slot=0):
     """Generate the Honeybot playlist (or a specific 1..N Jukebox selection)."""
     script = [("BUMPER", {"slot": "pre_intro"})]
 
@@ -192,16 +197,21 @@ def get_script(breaking=False, jukebox_index=None):
             import importlib
             import content_loader
             importlib.reload(content_loader)
-            articles = content_loader.get_playlist(recent_n=1, include_archive=False)
+            articles = content_loader.get_ab_playlist()
         except Exception as e:
             script.append(("SAY", f"Error compiling latest article: {e}"))
+        slot = 0 if (breaking or len(articles) <= 1) else (int(ab_slot or 0) % len(articles))
+        a0 = articles[slot] if articles else {}
+        other = articles[1 - slot] if len(articles) > 1 else None
+        is_pinned = (slot == 1)
         if not breaking:
-            a0 = articles[0] if articles else {}
             jb0 = a0.get("jukebox_index")
-            sub0 = f"Up Next #{jb0}: {a0['raw_title']}" if (a0.get("raw_title") and jb0) else (f"Up Next: {a0['raw_title']}" if a0.get("raw_title") else "")
+            hdr = "Featured" if is_pinned else ("Latest" if other else "Up Next")
+            sub0 = f"{hdr} #{jb0}: {a0['raw_title']}" if (a0.get("raw_title") and jb0) else (f"Up Next: {a0['raw_title']}" if a0.get("raw_title") else "")
+            role_s = "featured story" if is_pinned else ("our latest story" if other else "story")
             say0 = (
                 f"Greetings, entity. You are watching A.I. Fishtank Story-Time on Honeybot. "
-                f"Up next is story number {jb0}, titled: {a0['title']}. "
+                f"Up next is {role_s} number {jb0}, titled: {a0['title']}. "
                 "Type any available story number or nine eleven in live chat to take control."
                 if a0.get("title") and jb0
                 else (
@@ -210,8 +220,8 @@ def get_script(breaking=False, jukebox_index=None):
                 )
             )
             script.append(("CARD", {"label": "A.I. FISHTANK\nSTORY-TIME", "subtitle": sub0, "say": say0}))
-        if articles:
-            _append_article_performance(script, articles[0], is_latest=True)
+        if a0:
+            _append_article_performance(script, a0, is_latest=(slot == 0), is_pinned=is_pinned, next_article=other)
         return script
 
     # Optional legacy archive walk (only reached when ARCHIVE_WALK = True)

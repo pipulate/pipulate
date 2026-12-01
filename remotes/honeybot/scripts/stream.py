@@ -3799,8 +3799,12 @@ def perform_show(script):
     profile_dir = tempfile.mkdtemp(prefix="honeybot_fx_")
     active_article_id = get_featured_article_id()
     _active_featured_id = active_article_id
-    if active_article_id:
-        _active_stage_article = str(active_article_id).strip()
+    script_art = next(
+        (str(val["article"]).strip() for cmd, val in (script or ()) if cmd in ("CARD", "OVERTURE") and isinstance(val, dict) and val.get("article")),
+        "",
+    )
+    if script_art or active_article_id:
+        _active_stage_article = script_art or str(active_article_id).strip()
         write_stage_state("narrator", "inactive", "inactive", article=_active_stage_article)
 
     try:
@@ -3914,6 +3918,32 @@ def perform_show(script):
             pass
 
 
+AB_SLOT_STATE_PATH = "/tmp/honeybot_ab_state.json"
+
+
+def _sync_ab_slot_state(save_slot: int | None = None, state_path: str = AB_SLOT_STATE_PATH) -> int:
+    """Persist or reload the active A/B Storytime slot (0=latest, 1=pinned), resetting on new featured stories."""
+    import json as _ajson
+    p, feat = Path(state_path), str(get_featured_article_id() or "")
+    if save_slot is not None:
+        slot_v = int(save_slot) % 2
+        try:
+            tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+            tmp.write_text(_ajson.dumps({"slot": slot_v, "featured": feat, "ts": round(time.time(), 3)}), encoding="utf-8")
+            os.replace(tmp, p)
+        except Exception:
+            pass
+        return slot_v
+    try:
+        if p.is_file():
+            obj = _ajson.loads(p.read_text(encoding="utf-8"))
+            if (time.time() - float(obj.get("ts") or 0.0)) <= 14400.0 and str(obj.get("featured") or "") == feat:
+                return int(obj.get("slot") or 0) % 2
+    except Exception:
+        pass
+    return 0
+
+
 def start_director_track():
     """The Script for the Show. Runs in parallel to the Log Stream."""
     t_boot = time.time()
@@ -3937,6 +3967,8 @@ def start_director_track():
     # False, leaving a genuine idle cold start completely unchanged.
     breaking = trigger_is_fresh() if score else False
     jukebox_idx = None
+    is_jukebox_detour = False
+    ab_slot = _sync_ab_slot_state(0) if breaking else _sync_ab_slot_state(None)
     first_cycle = True
     while True:
         if score:
@@ -3945,7 +3977,9 @@ def start_director_track():
                 importlib.reload(score)
             except Exception:
                 pass
-            current_script = score.get_script(breaking=breaking, jukebox_index=jukebox_idx)
+            if jukebox_idx is None:
+                _sync_ab_slot_state(ab_slot)
+            current_script = score.get_script(breaking=breaking, jukebox_index=jukebox_idx, ab_slot=ab_slot)
             if globals().get("_restart_skip_overture"):
                 current_script = _strip_restart_overture(current_script)
                 globals()["_restart_skip_overture"] = False
@@ -3957,14 +3991,21 @@ def start_director_track():
             result = perform_show(current_script)
             if isinstance(result, tuple) and len(result) == 2 and result[0] == "JUKEBOX":
                 jukebox_idx = int(result[1])
+                is_jukebox_detour = True
                 breaking = True
             elif isinstance(result, tuple) and len(result) == 2 and result[0] == "RESTART":
                 jukebox_idx = int(result[1]) if result[1] is not None else jukebox_idx
+                is_jukebox_detour = False
                 breaking = True
                 globals()["_restart_skip_overture"] = True
             else:
                 jukebox_idx = None
                 breaking = (result == "BREAKING")
+                if breaking:
+                    ab_slot = _sync_ab_slot_state(0)
+                elif (not is_jukebox_detour) and (result is not False):
+                    ab_slot = _sync_ab_slot_state((ab_slot + 1) % 2)
+                is_jukebox_detour = False
 
         else:
             narrator.say("Error. Show module not found.")
