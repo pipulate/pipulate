@@ -1891,6 +1891,32 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None):
         pass
 
 
+def canonical_stage_article_key(raw_art: str) -> str:
+    """Normalize Honeybot stage article strings (#ID cards vs legacy rank tuples) to one canonical identity."""
+    s = str(raw_art or "").strip()
+    if not s:
+        return ""
+    m_id = re.match(r"^#([1-9]\d*)\b", s)
+    if m_id:
+        return f"#{m_id.group(1)}"
+    m_fn = re.search(r"(\d{4}-\d{2}-\d{2}-[A-Za-z0-9_.-]+\.(?:md|markdown))", s)
+    if m_fn:
+        fname = m_fn.group(1)
+        try:
+            hb_dir = str(Path(__file__).resolve().parents[2] / "remotes" / "honeybot" / "scripts")
+            if hb_dir not in sys.path:
+                sys.path.insert(0, hb_dir)
+            import content_loader as _cl
+            tcfg = load_targets().get("1", DEFAULT_TARGETS["1"])
+            aid = (_cl.get_jukebox_catalog(posts_dir=Path(tcfg["path"]).expanduser()).get("index_map") or {}).get(fname)
+            if aid:
+                return f"#{int(aid)}"
+        except Exception:
+            pass
+        return fname
+    return " ".join(s.lower().split())
+
+
 def run_youtube_watch(
     channel=None,
     loop=False,
@@ -2580,7 +2606,7 @@ def run_youtube_watch(
                                 st_obj = json.loads(raw_st)
                                 new_art = str(st_obj.get("article") or "").strip()
                                 if new_art:
-                                    if hb_stage_article and new_art != hb_stage_article:
+                                    if hb_stage_article and canonical_stage_article_key(new_art) != canonical_stage_article_key(hb_stage_article):
                                         hb_reset_reason = f"article={new_art}"
                                     hb_stage_article = new_art
                             except Exception:
