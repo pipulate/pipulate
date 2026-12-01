@@ -711,8 +711,7 @@ def get_playlist(recent_n=10, include_archive=True, posts_dir: Path | None = Non
                     short_door = f"Mike L E V dot eye N slash {jb_n}" if jb_n else "Mike L E V dot eye N slash latest"
                     return (
                         f"The story currently playing in the fishtank is {jb_s}. "
-                        "Type any story number on the bottom bar in live chat to switch stories, "
-                        f"or inspect the full source at {short_door}."
+                        f"To read the full source, visit {short_door}."
                     )
                 main_mod.resolve_current_article_line = _live_resolve_current_article_line
                 for _cl_fn in ("check_standby", "check_for_updates", "has_pending_update", "get_featured_article_id"):

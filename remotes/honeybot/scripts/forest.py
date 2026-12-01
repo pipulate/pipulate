@@ -119,7 +119,7 @@ STATION_SEGMENTS = [
             "CARD",
             {
                 "label": "911 LLM\nOPTICS",
-                "say": "Live fishtank showcase: 911 L L M Optics, our local-first sixteen-lens wire-truth spectrometer. Type nine eleven in live chat anytime to trigger an audit, type restart to rewind from the top, or type any story number on the bottom bar to switch stories.",
+                "say": "Live fishtank showcase: 911 L L M Optics, our local-first sixteen-lens wire-truth spectrometer.",
             },
         ),
         ("OPTICS_SLOT", {"handshake_wait": 12.0, "claim_grace": 40.0, "timeout": 180.0}),
@@ -148,7 +148,6 @@ ARCHIVED_STATION_BEADS = {
         ("WINDOW", f"forest.py:{REPORT_WINDOW_CAP_SECONDS}:menu"),
         [
             "{LIVE_REPORT:menu}",
-            "Type restart in live chat to rewind the current story from the beginning, type any story number from the left column to switch stories, or type nine eleven for a live Optics check.",
         ],
     ),
     "white_rabbit": _make_station_bead(
