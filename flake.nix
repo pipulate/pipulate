@@ -536,6 +536,16 @@
           fi
           exec "$python_bin" "$root/scripts/articles/common.py" --broadcast watch chime "$@"
         '';
+        ytpinCommand = pkgs.writeShellScriptBin "ytpin" ''
+          set -euo pipefail
+          root="''${PIPULATE_ROOT:-$PWD}"
+          python_bin="$root/.venv/bin/python"
+          if [ ! -x "$python_bin" ]; then
+            echo "ytpin: missing $python_bin; enter the Pipulate Nix shell first." >&2
+            exit 1
+          fi
+          exec "$python_bin" "$root/scripts/articles/common.py" --broadcast pin "$@"
+        '';
         # PORT-SCOPED SERVER REAPER: stops only the Pipulate server matching $1
         # (and optional tmux session $2), leaving sibling ports such as :5002 untouched.
         stopPortScript = pkgs.writeShellScript "pipulate-stop-port" ''
@@ -1322,6 +1332,7 @@
           weebohCommand              # Deliberate remote Operation Weebo overlay on Honeybot :10.0
           weebolCommand              # List enrolled Operation Weebo shorthand assets
           chimeCommand               # 1-word Prime marimba/alert audio toggle (Honeybot untouched)
+          ytpinCommand               # 1-word Storytime Slot-B pin control (A/B alternating rotation)
           stageCommand               # Watchdog-free :5002 stage server in isolated git worktree
           rgxCommand                 # Bounded AND-search over article files
           rgxcCommand                  # rgx plus holographic shards and hit context

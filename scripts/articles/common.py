@@ -1166,6 +1166,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
         print("     ytbgm [VOL]       🎵 Tune Storytime BGM volume live (`ytbgm 0.35`, `off`, `on`, `status`)")
         print("     ytreboot          🔄 Sync Honeybot scripts + graceful reboot (+ restarts ytwatch & ytbreaks)")
         print(" 19. ytfeature [slug]   📌 List `storytime: false` backfill queue, promote post, or `--vod URL|live`")
+        print("     ytpin [ID|off]     🔁 Pin a Norma Story # as Slot B in A/B Storytime rotation (`ytpin 1677` | `off`)")
         print(" 20. ytcard            📇 Reprint the full Broadcast Kit for the latest post")
         if kit:
             print(thin)
@@ -1274,7 +1275,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
     if yt_thumb:
         print(f"📺 YT STUDIO THUMBNAIL (1280x720 16:9): {yt_thumb} (Checklist: Upload thumb + Enable DVR)")
         print(thin)
-    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | tweet | linkedin | fb | discord | ytpebble | yttitle | ytdesc | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
+    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | tweet | linkedin | fb | discord | ytpebble | yttitle | ytdesc | ytpin | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
     print(thin)
     print(f"🔗 Preview URL:   {kit['preview_url']}")
     print(f"✏️  Edit Command:  vim {kit['path']}")
@@ -1815,6 +1816,7 @@ from yt_watch import (  # noqa: E402
     fetch_youtube_live_state as fetch_youtube_live_state,
     format_referral_alert as format_referral_alert,
     manage_ytmax_toggle,
+    manage_ytpin,
     parse_allowlisted_chat_command as parse_allowlisted_chat_command,
     parse_ytmax_mode,
     process_referral_jsonl_lines as process_referral_jsonl_lines,
@@ -2563,7 +2565,7 @@ def manage_storytime_feature(
         if st_json.is_file():
             try:
                 cur_st = json.loads(st_json.read_text(encoding="utf-8"))
-                if cur_st.get("filename") == post_path.name:
+                if cur_st.get("filename") == post_path.name and not cur_st.get("pinned_id"):
                     st_json.unlink()
             except Exception:
                 pass
@@ -2615,7 +2617,15 @@ def manage_storytime_feature(
         data_dir = repo_root / "_data"
         data_dir.mkdir(parents=True, exist_ok=True)
         st_json = data_dir / "storytime.json"
+        prev_st = {}
+        if st_json.is_file():
+            try:
+                prev_st = json.loads(st_json.read_text(encoding="utf-8")) or {}
+            except Exception:
+                prev_st = {}
         st_payload = {
+            **{k: prev_st[k] for k in ("pinned_id", "pinned_filename", "pinned_slug", "pinned_title", "pinned_at") if k in prev_st},
+            "ab_pin": bool(prev_st.get("pinned_id")),
             "filename": post_path.name,
             "slug": slug_clean,
             "featured_date": current_date,
@@ -2643,9 +2653,9 @@ if __name__ == "__main__":
     add_standard_arguments(parser)
     parser.add_argument(
         "--broadcast",
-        choices=("help", "card", "summary", "hero", "yaml", "tweet", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "max", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
+        choices=("help", "card", "summary", "hero", "yaml", "tweet", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
         default="card",
-        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|max|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
+        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
     )
     parser.add_argument(
         "--vod",
@@ -2975,6 +2985,9 @@ if __name__ == "__main__":
     if cli_args.broadcast == "max":
         max_arg = cli_args.message[0] if cli_args.message else "status"
         sys.exit(manage_ytmax_toggle(arg=max_arg, dry_run=cli_args.dry_run))
+    if cli_args.broadcast == "pin":
+        pin_arg = cli_args.message[0] if cli_args.message else (cli_args.slug or "status")
+        sys.exit(manage_ytpin(arg=pin_arg, target_key=cli_args.target, dry_run=cli_args.dry_run))
     if cli_args.broadcast == "bgm":
         bgm_arg = cli_args.message[0] if cli_args.message else "status"
         sys.exit(tune_storytime_bgm(arg=bgm_arg, dry_run=cli_args.dry_run))
