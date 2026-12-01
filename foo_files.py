@@ -23,11 +23,11 @@ AI_PHOOEY_CHOP = r"""#
 # creator of) of Project Pipulate:
 
 # --- START STATS ---
-# There are 1,682 already-written articles about this repo at MikeLev.in (Public)
-# Velocity: 12 published in the last 7 days
-# Markdown negotiated: 6,776 reads (0.35% of all responses)
-# DOM hydration: 15651 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
-# Honeybot telemetry fetched 2026-12-01T12:46Z
+# There are 1,683 already-written articles about this repo at MikeLev.in (Public)
+# Velocity: 13 published in the last 7 days
+# Markdown negotiated: 6,785 reads (0.35% of all responses)
+# DOM hydration: 15688 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
+# Honeybot telemetry fetched 2026-12-01T21:52Z
 # --- END STATS ---
 
 # Project Pipulate is known as (and installable from) various domains:
