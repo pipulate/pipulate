@@ -301,9 +301,9 @@ def get_jukebox_menu_entries(limit: int = 12, posts_dir: Path | None = None) -> 
     return [dict(meta_map[aid]) for aid in ids[: max(1, int(limit))] if aid in meta_map]
 
 
-def get_article_by_jukebox_index(jb_idx: int):
+def get_article_by_jukebox_index(jb_idx: int, posts_dir: Path | None = None):
     """Load a single dated post by its permanent 1-based chronological Jukebox index (1..N)."""
-    id_map = get_jukebox_catalog().get("id_map") or {}
+    id_map = get_jukebox_catalog(posts_dir=posts_dir).get("id_map") or {}
     idx = int(jb_idx or 0)
     filepath = id_map.get(idx)
     if filepath is None or not filepath.is_file():
@@ -316,7 +316,7 @@ def get_article_by_jukebox_index(jb_idx: int):
         if len(parts) >= 3:
             fm = _safe_load_frontmatter(parts[1])
             body = parts[2]
-    fm = _with_parent_frontmatter(filepath, fm)
+    fm = _with_parent_frontmatter(filepath, fm, posts_dir=posts_dir)
     slug = _resolve_canonical_slug(fm, filepath.name)
     fm_img = fm.get("image")
     img_path = str(fm_img.get("path") or "").strip() if isinstance(fm_img, dict) else (fm_img.strip() if isinstance(fm_img, str) else "")
@@ -438,21 +438,95 @@ def _storytime_effective_rank(post_date, sort_order, frontmatter):
     return eff_date, eff_order
 
 
-def _get_pinned_storytime_file():
+def _parse_pin_token(raw) -> tuple[str, int | None]:
+    """Return ('off', None), ('id', N), or ('unset', None) for a pin spec."""
+    if raw is False or raw == 0:
+        return ("off", None)
+    if isinstance(raw, int) and raw > 0:
+        return ("id", raw)
+    s = str(raw or "").strip().lower()
+    if not s:
+        return ("unset", None)
+    if s in ("0", "off", "none", "false", "no", "clear", "unpin"):
+        return ("off", None)
+    if s.lstrip("#").isdigit() and int(s.lstrip("#")) > 0:
+        return ("id", int(s.lstrip("#")))
+    return ("unset", None)
+
+
+def _get_pinned_storytime_file(posts_dir: Path | None = None):
     """Return Path to the post named in _data/storytime.json if present on disk."""
+    base = Path(posts_dir) if posts_dir is not None else POSTS_DIR
     try:
-        st_file = POSTS_DIR.parent / "_data" / "storytime.json"
+        st_file = base.parent / "_data" / "storytime.json"
         if st_file.is_file():
-            import json
-            data = json.loads(st_file.read_text(encoding='utf-8'))
+            import json as _json
+            data = _json.loads(st_file.read_text(encoding='utf-8'))
             fname = str((data or {}).get('filename') or '').strip()
             if fname:
-                cand = resolve_storytime_dir() / fname
+                cand = resolve_storytime_dir(posts_dir=base) / fname
                 if cand.is_file():
                     return cand
     except Exception:
         pass
     return None
+
+
+def get_pinned_storytime_id(posts_dir: Path | None = None) -> int | None:
+    """Resolve Slot-B pinned Story ID from env, .pinned_storytime, or _data/storytime.json."""
+    import json as _json
+    base = Path(posts_dir) if posts_dir is not None else POSTS_DIR
+    cat = get_jukebox_catalog(posts_dir=base)
+    id_map = cat.get("id_map") or {}
+    mode, pid = _parse_pin_token(os.environ.get("HONEYBOT_PINNED_STORY_ID", ""))
+    if mode != "unset":
+        return pid if (mode == "id" and pid in id_map) else None
+    rt_file = base.parent / ".pinned_storytime"
+    if rt_file.is_file():
+        try:
+            raw_rt = rt_file.read_text(encoding="utf-8").strip()
+            rt_val = _json.loads(raw_rt).get("pinned_id") if raw_rt.startswith("{") else raw_rt
+            mode, pid = _parse_pin_token("off" if rt_val is None else rt_val)
+            if mode != "unset":
+                return pid if (mode == "id" and pid in id_map) else None
+        except Exception:
+            pass
+    st_file = base.parent / "_data" / "storytime.json"
+    if st_file.is_file():
+        try:
+            data = _json.loads(st_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k in ("pinned_id", "article_id", "jukebox_index"):
+                    if k in data:
+                        mode, pid = _parse_pin_token("off" if data[k] is None else data[k])
+                        if mode != "unset":
+                            return pid if (mode == "id" and pid in id_map) else None
+                fname = str(data.get("filename") or "").strip()
+                if fname and data.get("ab_pin", True) is not False:
+                    aid = (cat.get("index_map") or {}).get(fname)
+                    if aid in id_map:
+                        return int(aid)
+        except Exception:
+            pass
+    return None
+
+
+def get_pinned_storytime_article(posts_dir: Path | None = None):
+    """Load the pinned Slot-B Norma Storytime article dict, or None when unpinned."""
+    pid = get_pinned_storytime_id(posts_dir=posts_dir)
+    return get_article_by_jukebox_index(pid, posts_dir=posts_dir) if pid else None
+
+
+def get_ab_playlist(posts_dir: Path | None = None) -> list[dict]:
+    """Return [Slot A (latest), Slot B (pinned)] when distinct, else [Slot A]."""
+    latest = get_playlist(recent_n=1, include_archive=False, posts_dir=posts_dir)
+    pinned = get_pinned_storytime_article(posts_dir=posts_dir)
+    if latest:
+        a0 = latest[0]
+        if pinned and pinned.get("filename") != a0.get("filename") and pinned.get("jukebox_index") != a0.get("jukebox_index"):
+            return [a0, pinned]
+        return [a0]
+    return [pinned] if pinned else []
 
 
 def get_featured_article_id():
@@ -501,7 +575,7 @@ def get_featured_article_id():
     return best
 
 
-def get_playlist(recent_n=10, include_archive=True):
+def get_playlist(recent_n=10, include_archive=True, posts_dir: Path | None = None):
     """
     Returns a playlist: Recent N (sorted date desc + sort_order desc) + optional Rest (shuffled).
     When include_archive=False, stops scanning older dates once recent_n articles are loaded.
@@ -511,7 +585,7 @@ def get_playlist(recent_n=10, include_archive=True):
     try:
         # Find all markdown files, newest date prefixes first so include_archive=False
         # can stop scanning once the newest N articles (and same-day siblings) are read.
-        active_dir = resolve_storytime_dir()
+        active_dir = resolve_storytime_dir(posts_dir=posts_dir)
         files = sorted(
             list(active_dir.glob("*.md")) + list(active_dir.glob("*.markdown")),
             key=lambda p: p.name,
@@ -523,11 +597,11 @@ def get_playlist(recent_n=10, include_archive=True):
                 importlib.reload(sys.modules["terms"])
             except Exception:
                 pass
-        pinned = _get_pinned_storytime_file()
+        pinned = _get_pinned_storytime_file(posts_dir=posts_dir)
         if pinned is not None and not include_archive:
             files = [pinned] + [p for p in files if p != pinned]
         cutoff_date = None
-        jb_index_map = get_jukebox_catalog()["index_map"]
+        jb_index_map = get_jukebox_catalog(posts_dir=posts_dir)["index_map"]
 
         for filepath in files:
             filename = filepath.name
@@ -547,7 +621,7 @@ def get_playlist(recent_n=10, include_archive=True):
                 if len(parts) >= 3:
                     frontmatter = _safe_load_frontmatter(parts[1])
                     body_text = parts[2]
-            frontmatter = _with_parent_frontmatter(filepath, frontmatter)
+            frontmatter = _with_parent_frontmatter(filepath, frontmatter, posts_dir=posts_dir)
             if not _is_storytime_enabled(frontmatter):
                 continue
             try:
@@ -603,6 +677,8 @@ def get_playlist(recent_n=10, include_archive=True):
         # Shuffle the archive to keep it fresh
         random.shuffle(archive_articles)
         
+        if posts_dir is not None:
+            return recent_articles if not include_archive else (recent_articles + archive_articles)
         global _last_scan_time, _last_file_count, _last_trigger, _last_featured_id
         try:
             stat = active_dir.stat()
