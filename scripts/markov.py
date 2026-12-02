@@ -463,6 +463,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
         else:
             print(f"  • (No external human referrals in window; source={ext.get('status', 'offline')})")
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
+    yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
+    _print_ytlog_section(sec_num=yt_sec, top_k=top_k)
     return 0
 
 
@@ -985,6 +987,111 @@ def run_demo_series() -> int:
     return analyze_generic_series(synth_num, label="demo-quant-series", top_k=4)
 
 
+_YTLOG_LINE_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+(.+)$")
+_YTLOG_SKIP_SUBSTR = (
+    "🔭 Watching ", "💡 [HOW TO EXIT", "[STREAM CHIME]", "🎲 [SKINNER VR-",
+    "🛡️ [WEEBO GUARD]", "🛡️ [POLL BACKOFF]", "🛡️ [CHAT TRIGGER COOLDOWN]",
+    "🔄 [PEAK RESET]", "🔄 [HOT-RELOAD]",
+)
+
+
+def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: int = 8) -> dict:
+    p = Path(log_path or os.environ.get("PIPULATE_YTLOG_FILE", "/tmp/ytwatch.log")).expanduser()
+    if not p.is_file():
+        return {"status": "missing", "path": str(p)}
+    try:
+        sz = p.stat().st_size
+        with p.open("rb") as fh:
+            if sz > 524288:
+                fh.seek(sz - 524288)
+                fh.readline()
+            raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return {"status": "missing", "path": str(p)}
+    first_ts = last_ts = hb = ground_tick = cur_art = ""
+    ba_bing = bing_ba = max_saw = wire_n = chat_n = rot_n = 0
+    waves, events = [], []
+    for ln in raw_lines:
+        m = _YTLOG_LINE_RE.match(ln.strip())
+        if not m:
+            continue
+        ts, body = m.group(1), m.group(2).strip()
+        first_ts = first_ts or ts
+        last_ts = ts
+        hm = ts[11:]
+        if body.startswith("💓 "):
+            hb = f"[{hm}] {body}"
+        elif body.startswith("📡 YouTube Watch:"):
+            hb = hb or f"[{hm}] {body}"
+        elif "🧘 [GROUND #" in body:
+            ground_tick = f"[{hm}] {body.split(' (', 1)[0]}"
+        elif any(sk in body for sk in _YTLOG_SKIP_SUBSTR):
+            continue
+        elif "📖 [NEW ARTICLE]" in body:
+            rot_n += 1
+            m_a = re.search(r"article=(#\d+(?:\s*\[[^\]]+\])?)", body)
+            if m_a:
+                cur_art = m_a.group(1)
+            clean_b = re.sub(r"\s*—\s*reset session peak.*$", "", body.replace("Honeybot article=", ""))
+            events.append(f"[{hm}] {clean_b[:108]}")
+        else:
+            if "🔵 [VIEWER ARRIVE]" in body:
+                ba_bing += 1
+            elif "🟢 [GROUND STATE]" in body:
+                bing_ba += 1
+                m_w = re.search(r"Solo after ([^.(]+?)\.", body)
+                if m_w:
+                    waves.append(m_w.group(1).strip())
+            elif "🪚 [SAWTOOTH #" in body:
+                m_s = re.search(r"\[SAWTOOTH #(\d+)\]", body)
+                max_saw = max(max_saw, int(m_s.group(1)) if m_s else 0)
+            elif "🎛️ [CHAT TRIGGER]" in body:
+                chat_n += 1
+            elif any(k in body for k in ("[REFERRAL]", "[LIVE-DOOR]", "[PAID-LIVE]", "[ARCHIVE]", "[AIRLOCK]", "[INSTALL]", "[RAG]")):
+                wire_n += 1
+            clean_b = re.sub(r"\s*\((?:WAVE|GROUND)\s*\(.*\);\s*prime_audio=[^)]+\)\s*$", "", body)
+            events.append(f"[{hm}] {clean_b[:112]}")
+    if not last_ts:
+        return {"status": "empty", "path": str(p)}
+    span_s = f"{first_ts}..{last_ts[11:]}" if first_ts[:10] == last_ts[:10] else f"{first_ts}..{last_ts}"
+    tail_ev = events[-max(1, int(max_events)):] or ([ground_tick] if ground_tick else [])
+    return {
+        "status": "ok", "path": str(p), "span": span_s, "heartbeat": hb, "article": cur_art,
+        "ba_bing": ba_bing, "bing_ba": bing_ba, "max_sawtooth": max_saw, "waves": waves[-5:],
+        "wire_clicks": wire_n, "chat_cmds": chat_n, "rotations": rot_n, "events": tail_ev,
+    }
+
+
+def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
+    yt = summarize_ytlog_cybernetics(max_events=top_k)
+    if yt.get("status") != "ok":
+        return
+    print(f"\n## {sec_num}. Live Broadcast Cybernetics (ytlog ba-BING / BING-ba | {yt['span']})")
+    art_s = f" | story={yt['article']}" if yt.get("article") else ""
+    if yt.get("heartbeat"):
+        print(f"  • {yt['heartbeat']}{art_s}")
+    wv_s = f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""
+    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}, rot={yt['rotations']}]{wv_s}")
+    for ev in yt.get("events") or []:
+        print(f"  • {ev}")
+
+
+def run_ytlog_compass(log_path: str | None = None, top_k: int = 15) -> int:
+    yt = summarize_ytlog_cybernetics(log_path=log_path, max_events=top_k)
+    if yt.get("status") != "ok":
+        print(f"# 🔔 HONEYBOT LIVE BROADCAST CYBERNETICS — ytlog ({yt.get('status')}: {yt.get('path')})")
+        return 0
+    art_s = f" | story={yt['article']}" if yt.get("article") else ""
+    print(f"# 🔔 HONEYBOT LIVE BROADCAST CYBERNETICS — ytlog ({yt['span']}{art_s})")
+    if yt.get("heartbeat"):
+        print(f"# {yt['heartbeat']}")
+    wv_s = f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""
+    print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
+    for ev in yt.get("events") or []:
+        print(f"  • {ev}")
+    return 0
+
+
 def run_outlines_overview(target_spec: str = "all") -> int:
     try:
         targets_list = _resolve_targets("all" if target_spec == "1" else target_spec)
@@ -1023,12 +1130,17 @@ def main() -> int:
     parser.add_argument("--days", type=int, default=30, help="Lookback window in days for --radar / --funnel (default: 30).")
     parser.add_argument("--funnel", action="store_true", help="Show daily directional sparklines (N/P), OLS slopes, & River/Markov funnel.")
     parser.add_argument("--quests", action="store_true", help="Show daily (day, actor_tag) Adventurer cohorts, door conversions, & party trails.")
+    parser.add_argument("--ytlog", action="store_true", help="Show live /tmp/ytwatch.log ba-BING / BING-ba join-drop & wire-click cybernetics.")
+    parser.add_argument("--ytlog-file", type=str, default="", help="Override ytwatch.log path for --ytlog testing.")
     parser.add_argument("--stdin", action="store_true", help="Read series observations from stdin.")
     parser.add_argument("--outlines", action="store_true", help="Show 80/20 OUTLINE.md & shard matrix across Jekyll tracks.")
     parser.add_argument("--demo-series", action="store_true", help="Run built-in numeric time-series verification.")
     args = parser.parse_args()
     target_spec = ",".join(args.target) if args.target else "1"
     src_cmd = (args.source or "").strip().lower()
+    if args.ytlog or (src_cmd == "ytlog" and not Path(args.source).is_file()):
+        yt_top = 15 if ("-k" not in sys.argv and "--top" not in sys.argv) else args.top
+        return run_ytlog_compass(log_path=args.ytlog_file or None, top_k=yt_top)
     if args.outlines or (src_cmd in ("outlines", "outline") and not Path(args.source).is_file()):
         return run_outlines_overview(target_spec=target_spec)
     if args.quests or (src_cmd in ("quests", "quest") and not Path(args.source).is_file()):
