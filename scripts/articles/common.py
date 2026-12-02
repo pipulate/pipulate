@@ -412,7 +412,7 @@ def _enforce_x_tweet_limit(tweet, limit=X_TWEET_LIMIT):
             blocks.append("\n".join(link_lines))
         if t_list:
             blocks.append(" ".join(t_list))
-        return "\n\n".join(blocks).strip()
+        return "\n".join(blocks).strip()
 
     prose = " ".join(prose_lines).strip()
     kept_tags = list(tag_tokens[:3])
@@ -563,20 +563,13 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         return s.strip()
 
     def _defang_prose_domains(text):
-        urls = []
-        def _stash_url(m):
-            urls.append(m.group(0))
-            return f"__URL_MASK_{len(urls) - 1}__"
-        masked = re.sub(r"https?://\S+", _stash_url, text or "")
-        cleaned = re.sub(r"\b[Xx]\.com\b", "X (Twitter)", masked)
-        defanged = re.sub(
-            r"(?<!/)\b([A-Za-z0-9_-]+)\.(com|org|net|io|ai|eu|dev|sh|py|md|nix)\b",
+        cleaned = re.sub(r"https?://", "", text or "")
+        cleaned = re.sub(r"\b[Xx]\.com\b", "X (Twitter)", cleaned)
+        return re.sub(
+            r"(?<!/)\b([A-Za-z0-9_-]+)\.(com|org|net|io|ai|eu|dev|sh|py|md|nix|in)\b",
             "\\1.\u2060\\2",
             cleaned,
         )
-        for idx_u, orig_u in enumerate(urls):
-            defanged = defanged.replace(f"__URL_MASK_{idx_u}__", orig_u)
-        return defanged
     art_id = read_article_id(post_path)
     playable_ids = _get_playable_story_ids(target_key) if art_id else []
     live_door_base = f"{base_url}/live"
@@ -598,8 +591,13 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         ).strip()
         if cleaned_ln:
             hook_lines.append(cleaned_ln)
-    tweet_hook = _defang_prose_domains(" ".join(hook_lines).strip() or _strip_inline_markdown(title))
-    tweet_parts = [tweet_hook, f"🔴 Live 24/7 ({live_x_cue}): {live_door_base}?src=x"]
+    tweet_hook = _defang_prose_domains(_strip_inline_markdown(" ".join(hook_lines).strip() or title))
+    yt_live_text = "YouTube\x2e\u2060com/MikeLevin/live"
+    tweet_parts = [
+        tweet_hook,
+        f"📖 Read: {canonical_url}?src=x",
+        f"🔴 24/7 ({live_x_cue}): {yt_live_text}",
+    ]
     if raw_tweet_tags:
         tweet_parts.append(raw_tweet_tags)
     tweet = "\n".join(tweet_parts)
@@ -679,12 +677,13 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     if tags:
         desc_parts.extend(["", tags])
     yt_description = _yt_sanitize("\n".join(desc_parts).strip())
-    li_imprint = _strip_inline_markdown(_defang_prose_domains(imprint))
-    li_meta = _strip_inline_markdown(_defang_prose_domains(meta_desc))
+    li_imprint = _defang_prose_domains(_strip_inline_markdown(imprint))
+    li_meta = _defang_prose_domains(_strip_inline_markdown(meta_desc))
     li_lead = li_meta or li_imprint
     li_parts = [f"🚀 {clean_title}"]
     if li_lead:
-        li_parts.extend(["", li_lead])
+        li_parts.append(li_lead)
+    li_parts.append(f"📖 Read full article & receipts: {canonical_url}?src=linkedin")
     if li_imprint and li_meta and li_imprint != li_meta:
         li_parts.extend(["", li_imprint])
     li_chat_cue = f"type {art_id}, MENU, RESTART, or 911 in chat" if (art_id and art_id in playable_ids) else "type MENU, RESTART, or 911 in chat"
@@ -705,12 +704,12 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     discord_fb = f"discord\x2e\u2060gg/{DISCORD_INVITE_CODE}"
     fb_parts = [f"{fb_title}"]
     if fb_lead:
-        fb_parts.extend(["", fb_lead])
+        fb_parts.append(fb_lead)
+    fb_parts.append(f"📖 Full article & code receipts: {canonical_url}?src=fb")
     if fb_imprint and fb_meta and fb_imprint != fb_meta:
         fb_parts.extend(["", fb_imprint])
     fb_parts.extend([
         "",
-        f"📖 Full article & code receipts: {canonical_url}?src=fb",
         f"🔴 Watch/Listen 24/7 on Honeybot Storytime: {live_door_base}?src=fb",
         "🚲 Inspect the 60-second Nix Flake workbench: curl -fsSL https://sunpug.io | less",
         f"🟣 Join the Founding 1,000 on Discord: {discord_fb}",
@@ -1196,27 +1195,31 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
             print(f"📺 Ready 1280x720 (16:9) YouTube Studio Thumbnail: {yt_thumb}")
         print(f"✏️  Paste into frontmatter: vim {kit['path']}")
         return 0
+    def _warn_missing_hero(platform_lbl):
+        if not kit.get("has_fm_image") or not kit.get("has_hero_file"):
+            print(
+                f"⚠️  OG Hero Banner Notice: frontmatter image={kit.get('has_fm_image')} | "
+                f"file_exists={kit.get('has_hero_file')} ({kit.get('hero_img_dest')}). "
+                f"Run `ythero` -> save JPEG -> `ytyaml` -> `publish` so {platform_lbl} scrapes the article hero card!"
+            )
     if mode == "tweet":
         copied = _copy_to_clipboard(kit["tweet"])
         print(kit["tweet"])
         x_len = kit.get("tweet_x_len", x_tweet_length(kit["tweet"]))
         print(f"\n{'📋 Copied X.com Promo Tweet to clipboard!' if copied else 'ℹ️  (Non-TTY: printed only)'} ({x_len}/{X_TWEET_LIMIT} X chars)")
+        _warn_missing_hero("X")
         return 0
     if mode == "linkedin":
         copied = _copy_to_clipboard(kit["linkedin"])
         print(kit["linkedin"])
         print(f"\n{'📋 Copied LinkedIn Promo Post to clipboard!' if copied else 'ℹ️  (Non-TTY: printed only)'}")
+        _warn_missing_hero("LinkedIn")
         return 0
     if mode in ("fb", "facebook"):
         copied = _copy_to_clipboard(kit["fb"])
         print(kit["fb"])
         print(f"\n{'📋 Copied Facebook (MikeLevinux) Promo Post to clipboard!' if copied else 'ℹ️  (Non-TTY: printed only)'}")
-        if not kit.get("has_fm_image") or not kit.get("has_hero_file"):
-            print(
-                f"⚠️  OG Hero Banner Notice: frontmatter image={kit.get('has_fm_image')} | "
-                f"file_exists={kit.get('has_hero_file')} ({kit.get('hero_img_dest')}). "
-                "Run `ythero` -> save JPEG -> `ytyaml` -> `publish` so Facebook scrapes the article hero card!"
-            )
+        _warn_missing_hero("Facebook")
         return 0
     if mode == "discord":
         copied = _copy_to_clipboard(kit["discord"])
