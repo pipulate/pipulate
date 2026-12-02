@@ -2765,11 +2765,19 @@ _active_article_meta = {}
 
 
 TITTLE_BUMPER_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
+YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 MIN_TITTLE_BUMPER_GAP_SEC = 30.0
 TITTLE_BUMPER_LINES = (
     "A I-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
     "Grab the free tools at SunPug.io. Get the zip-file for AI at MikeLev.in. ",
     "Self-replicating tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
+)
+TITTLE_BUMPER_CARDS = (
+    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[0]),
+    (YOUTUBE_LIVE_BUMPER_LABEL, "Bookmark this twenty-four-seven live observatory anytime at YouTube dot com, slash Mike Levin, slash live. "),
+    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[1]),
+    (YOUTUBE_LIVE_BUMPER_LABEL, "Return to this twenty-four-seven live fishtank anytime at YouTube dot com, slash Mike Levin, slash live. "),
+    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[2]),
 )
 _last_tittle_bumper_mono = 0.0
 _cues_since_tittle_bumper = 99
@@ -2795,10 +2803,13 @@ def maybe_play_tittle_bumper(env, profile_dir, slot: str = "bumper", say_overrid
     global _tittle_bumper_rot
     if _shutting_down.is_set() or has_pending_update() or not can_play_tittle_bumper():
         return False
-    say_line = TITTLE_BUMPER_LINES[_tittle_bumper_rot % len(TITTLE_BUMPER_LINES)] if say_override is None else str(say_override)
-    if say_override is None:
+    card_lbl, default_say = TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)]
+    if say_override is not None:
+        card_lbl, say_line = TITTLE_BUMPER_LABEL, str(say_override)
+    else:
+        say_line = default_say
         _tittle_bumper_rot += 1
-    dispatch_cue("CARD", {"label": TITTLE_BUMPER_LABEL, "pace": "fast", "say": say_line, "duration": 12.0, "linger": 0.25}, env, profile_dir, pace_say=True)
+    dispatch_cue("CARD", {"label": card_lbl, "pace": "fast", "say": say_line, "duration": 14.0, "linger": 0.35}, env, profile_dir, pace_say=True)
     return True
 
 def show_card(label, max_hold=60.0, subtitle="", pace="standard"):
@@ -3235,7 +3246,8 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
         if "STORYTIME" in str(label or "").upper() and not narrator.live_operator_mode.is_set():
             narrator.reset_for_article()
         pace = str(content.get("pace") or "standard") if isinstance(content, dict) else "standard"
-        is_tittle_card = "SUNPUG.IO" in str(label or "").upper() and "MIKELEV.IN" in str(label or "").upper()
+        label_up = str(label or "").upper()
+        is_tittle_card = ("SUNPUG.IO" in label_up and "MIKELEV.IN" in label_up) or ("YOUTUBE.COM" in label_up and "MIKELEVIN" in label_up)
         raw_path = pre_raw if pre_raw is not None else (narrator.prep_raw(say_text) if say_text else None)
         card_handle = show_card(label, max_hold=hold, subtitle=subtitle, pace=pace)
         try:

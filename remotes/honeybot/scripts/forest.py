@@ -138,6 +138,18 @@ STATION_SEGMENTS = [
 # Preserved intact so no Patronus or Rich telemetry piece is ever buried in git history.
 # Summon any archived bead live with: `ytapp tiktok`, `ytapp pachinko`, `ytapp pirates`, etc.
 ARCHIVED_STATION_BEADS = {
+    "live": [
+        (
+            "CARD",
+            {
+                "label": "YouTube.com /\nMikeLevin / live",
+                "pace": "fast",
+                "say": "Bookmark this twenty-four-seven live observatory anytime at YouTube dot com, slash Mike Levin, slash live.",
+                "duration": 14.0,
+                "linger": 0.6,
+            },
+        ),
+    ],
     "notes": [
         ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2}),
         ("SAY", NOTES_FROM_THE_WIRE_BEAT),
