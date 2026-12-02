@@ -461,10 +461,10 @@ def check_restart_request(req_path: str = None, max_age: float = 300.0) -> bool:
 
 
 def _strip_restart_overture(cues: list) -> list:
-    """Drop OVERTURE and post_overture BUMPER on a chat RESTART so story speech begins immediately."""
+    """Drop OVERTURE and intro/overture BUMPERs on a chat RESTART so story speech begins immediately."""
     return [
         (cmd, val) for cmd, val in (cues or [])
-        if cmd != "OVERTURE" and not (cmd == "BUMPER" and isinstance(val, dict) and val.get("slot") == "post_overture")
+        if cmd != "OVERTURE" and not (cmd == "BUMPER" and isinstance(val, dict) and val.get("slot") in ("pre_intro", "post_overture"))
     ]
 
 
@@ -2766,6 +2766,12 @@ _active_article_meta = {}
 
 TITTLE_BUMPER_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
+YOUTUBE_LIVE_ATTRACT_LINE = (
+    "Future-proof yourself in the Age of A I. "
+    "Join us on this interactive YouTube live-streaming adventure. "
+    "Win the high-score on the daily leaderboard. "
+    "Bookmark this 24 by 7 live observatory to rejoin the game at any time."
+)
 MIN_TITTLE_BUMPER_GAP_SEC = 30.0
 TITTLE_BUMPER_LINES = (
     "A I-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
@@ -2773,10 +2779,10 @@ TITTLE_BUMPER_LINES = (
     "Self-replicating tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
 )
 TITTLE_BUMPER_CARDS = (
+    (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
     (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[0]),
-    (YOUTUBE_LIVE_BUMPER_LABEL, "Bookmark this twenty-four-seven live observatory anytime at YouTube dot com, slash Mike Levin, slash live. "),
+    (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
     (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[1]),
-    (YOUTUBE_LIVE_BUMPER_LABEL, "Return to this twenty-four-seven live fishtank anytime at YouTube dot com, slash Mike Levin, slash live. "),
     (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[2]),
 )
 _last_tittle_bumper_mono = 0.0
@@ -2801,15 +2807,26 @@ def mark_tittle_bumper_played(now_mono: float = None) -> None:
 
 def maybe_play_tittle_bumper(env, profile_dir, slot: str = "bumper", say_override: str = None) -> bool:
     global _tittle_bumper_rot
-    if _shutting_down.is_set() or has_pending_update() or not can_play_tittle_bumper():
+    is_pre_intro = str(slot or "").strip().lower() == "pre_intro"
+    if _shutting_down.is_set() or has_pending_update() or has_restart_pending():
         return False
-    card_lbl, default_say = TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)]
+    if not is_pre_intro and not can_play_tittle_bumper():
+        return False
     if say_override is not None:
         card_lbl, say_line = TITTLE_BUMPER_LABEL, str(say_override)
+    elif is_pre_intro:
+        _reload_forest_module()
+        card_lbl = YOUTUBE_LIVE_BUMPER_LABEL
+        say_line = getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", YOUTUBE_LIVE_ATTRACT_LINE)
+        if TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)][0] == YOUTUBE_LIVE_BUMPER_LABEL:
+            _tittle_bumper_rot += 1
     else:
-        say_line = default_say
+        card_lbl, say_line = TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)]
+        if card_lbl == YOUTUBE_LIVE_BUMPER_LABEL:
+            _reload_forest_module()
+            say_line = getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", say_line)
         _tittle_bumper_rot += 1
-    dispatch_cue("CARD", {"label": card_lbl, "pace": "fast", "say": say_line, "duration": 14.0, "linger": 0.35}, env, profile_dir, pace_say=True)
+    dispatch_cue("CARD", {"label": card_lbl, "pace": "fast", "say": say_line, "duration": 35.0, "linger": 0.45}, env, profile_dir, pace_say=True)
     return True
 
 def show_card(label, max_hold=60.0, subtitle="", pace="standard"):

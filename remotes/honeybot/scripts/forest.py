@@ -134,6 +134,14 @@ STATION_SEGMENTS = [
     ),
 ]
 
+YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
+YOUTUBE_LIVE_ATTRACT_LINE = (
+    "Future-proof yourself in the Age of A I. "
+    "Join us on this interactive YouTube live-streaming adventure. "
+    "Win the high-score on the daily leaderboard. "
+    "Bookmark this 24 by 7 live observatory to rejoin the game at any time."
+)
+
 # --- MODULAR STORYTELLING VAULT (INACTIVE IN AUTONOMOUS ROTATION, ON-DEMAND VIA `--bead <key>`) ---
 # Preserved intact so no Patronus or Rich telemetry piece is ever buried in git history.
 # Summon any archived bead live with: `ytapp tiktok`, `ytapp pachinko`, `ytapp pirates`, etc.
@@ -142,10 +150,10 @@ ARCHIVED_STATION_BEADS = {
         (
             "CARD",
             {
-                "label": "YouTube.com /\nMikeLevin / live",
+                "label": YOUTUBE_LIVE_BUMPER_LABEL,
                 "pace": "fast",
-                "say": "Bookmark this twenty-four-seven live observatory anytime at YouTube dot com, slash Mike Levin, slash live.",
-                "duration": 14.0,
+                "say": YOUTUBE_LIVE_ATTRACT_LINE,
+                "duration": 35.0,
                 "linger": 0.6,
             },
         ),
