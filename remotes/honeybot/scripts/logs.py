@@ -186,7 +186,6 @@ TICKER_TOP_PRIORITY = os.environ.get("HONEYBOT_TICKER_PRIORITY", "MIKELEV.IN/DIS
 DEFAULT_TICKER_MESSAGE = (
     "CURRENTLY PLAYING | "
     "MIKELEV.IN/LATEST | "
-    "TYPE: MENU | "
     "TAKE CONTROL! | "
     "MIKELEV.IN/DISCORD"
 )
@@ -234,7 +233,7 @@ def build_jukebox_ticker_message(jb_idx: int = 0, ticker_tag: str = "", top_prio
     cards = ["CURRENTLY PLAYING", url_card]
     if clean_tag:
         cards.append(clean_tag)
-    cards.extend(["TYPE: MENU", "TAKE CONTROL!"])
+    cards.append("TAKE CONTROL!")
     if prio:
         cards.append(prio)
     return " | ".join(cards)
@@ -1314,12 +1313,12 @@ class SonarApp(App):
                                     _val = _ast.literal_eval(_node.value)
                                     if isinstance(_val, str) and _val.strip():
                                         _new_default = _val
+                    if os.environ.get("SONAR_HOT_RELOAD") == "1":
+                        self.exit()
+                        return
                     if _new_default and _new_default != DEFAULT_TICKER_MESSAGE:
                         DEFAULT_TICKER_MESSAGE = _new_default
                         force = True
-                    elif os.environ.get("SONAR_HOT_RELOAD") == "1":
-                        self.exit()
-                        return
             except Exception:
                 pass
         try:
