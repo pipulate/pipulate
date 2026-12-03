@@ -92,6 +92,7 @@ scripts/articles/contextualizer.py
 scripts/articles/generate_hubs.py
 scripts/articles/generate_llms_txt.py
 scripts/articles/generate_post_nav.py
+scripts/articles/audioizer.py
 assets/jekyll/common-packages.nix
 
 # TRIMNOIR
