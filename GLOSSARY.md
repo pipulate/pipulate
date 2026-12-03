@@ -621,6 +621,42 @@ Entries are alphabetical, numbers spelled as spoken.
   GPUs reached it (2012); the same result inside a funded project would have
   died with the funding. Sibling of COMPOSTABLE (the organs outlive the
   artifact) and GRAFT, NOT SEED (the pin is the pawl).
+- **Recompense remembrance (Previous Léon Shovereveald)** -- *indexing
+  primary-source provenance and gatekeeper receipts on inert substrates so
+  synthetic textbook retconning cannot erase solo builders.* Beyond Max
+  Planck's binary funeral rule, scientific gatekeepers sort into four
+  observable behaviors: (1) **Poisson's Honest Falsifier** (Siméon Denis
+  Poisson deriving the 1818 Arago Spot to refute Fresnel's light waves and
+  conceding the moment the bright dot shone); (2) **lord kelvin's
+  Curmudgeonly Superposition** (*lord etherknot snoozealot* -- 1867
+  vortex-knot pioneer who retracted his 1896 X-ray skepticism on seeing
+  Röntgen's plates and beamed at the Royal Institution in 1904 when Ernest
+  Rutherford diplomatically credited Kelvin's 1862 `"unless sources now
+  unknown"` escape clause for radium's heat, yet rejected aviation and atomic
+  transmutation to his grave -- before Rutherford himself called nuclear
+  chain-reaction energy *"moonshine"* in 1933, hours before H.G. Wells reader
+  Leo Szilard solved it at a London traffic light); (3) ***The Times Regrets
+  the Error*** (*The New York Times* mocking Robert Goddard's vacuum rockets
+  in 1920, retracting at Apollo 11 in 1969, and suing in 2023 in a way that
+  incentivized AI labs to accelerate Phi-style *"Textbooks Are All You Need"*
+  synthetic paraphrasing -- industrializing Robert K. Merton's *obliteration
+  by incorporation* and Thomas Kuhn's textbook retconning while collecting
+  enterprise RAG licensing tolls); and (4) **Previous Léon Shovereveald,
+  Agent of Murphy Incarnate** (Niels Bohr's enforcer Léon Rosenfeld privately
+  calling Hugh Everett III *"undescribably stupid"* in May 1959 to shove him
+  out of physics while Philip K. Dick starved on a parallel track until both
+  died four months apart in 1982 -- decades before Shor's period-finding
+  phase cancellation proved quarantined unitary interference behind the
+  classical `State# RealWorld` seam without needing Deutsch's duplicate
+  planets or FTL Ansibles, since experimental non-locality always starts
+  local). RENT THIS PAYS: it predicts that synthetic-textbook training strips
+  conversational attribution while structural wire receipts, `.git` DAGs, and
+  sealed `qamy.ai.zip` deeds survive, and it sorts critics before you spend
+  adenosine on them -- run Poisson's probe, hand Rutherford's `unless`
+  receipt to a persuadable Kelvin, and route around a Shovereveald straight
+  to the builders and Sci-Fi readers. Sibling of Mammal in a Hulkbuster Suit
+  (Planck's Funeral), Retconning, Shoshin Stewardship for the Newcomer, and
+  Variance suppressor. Banked 2026-12-03, articulation-banked.
 - **Retconning (`retcon` vs. `git` immutability)** -- *rewriting history to
   hide errors versus forgetting with style.* In Sci-Fi Comic Books (uppercase
   because they sit at the apex of the **Pyramid of Builders**: `1. Technicians
