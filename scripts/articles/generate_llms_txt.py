@@ -179,9 +179,13 @@ INSTALLER_DOOR_SET = frozenset({
     "pipulate.com", "npvg.org", "qamy.ai", "levinix.org",
     "sunpug.io", "guerillatech.com", "rfc9110.org", "rfc9111.io",
 })
+STANDALONE_DIODE_DOORS = frozenset({"rfc9110.org", "rfc9111.io"})
 EXTRA_DOOR_PATHS = {
     "pipulate.com": ("/AUDIT.md", "/mck.sh"),
     "qamy.ai": ("/brain.zip",),
+    "sunpug.io": ("/stories/",),
+    "rfc9110.org": ("/briefs/",),
+    "rfc9111.io": ("/briefs/",),
 }
 
 
@@ -265,12 +269,13 @@ def generate_door_discovery_files() -> int:
             llms_lines.append(f"- **Inspect Nix Flake Bootstrap**: `curl -fsSL {base_url} | less`")
         for extra_p in EXTRA_DOOR_PATHS.get(domain, ()):
             llms_lines.append(f"- **Direct Artifact**: {base_url}{extra_p}")
-        llms_lines.extend([
-            "",
-            "## Parent Knowledge Graph (Three-Hop Hub Directory)",
-            f"- **Primary Corpus & 28 Topic Hubs**: {PRIMARY_ORIGIN}/llms.txt",
-            f"- **Machine-Readable Link Graph**: {PRIMARY_ORIGIN}/graph.json",
-        ])
+        if domain not in STANDALONE_DIODE_DOORS:
+            llms_lines.extend([
+                "",
+                "## Parent Knowledge Graph (Three-Hop Hub Directory)",
+                f"- **Primary Corpus & 28 Topic Hubs**: {PRIMARY_ORIGIN}/llms.txt",
+                f"- **Machine-Readable Link Graph**: {PRIMARY_ORIGIN}/graph.json",
+            ])
         llms_txt = "\n".join(llms_lines) + "\n"
         written += int(_write_if_changed(door_dir / "robots.txt", robots_txt))
         written += int(_write_if_changed(door_dir / "sitemap.xml", sitemap_xml))

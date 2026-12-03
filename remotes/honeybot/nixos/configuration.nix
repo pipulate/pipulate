@@ -127,8 +127,9 @@ in
   # We want 711 (rwx--x--x) so 'other' can traverse but not list.
   systemd.tmpfiles.rules = [
     # path          mode user group age argument
-    "d /home/mike     0711 mike users -"
-    "d /home/mike/www 0755 mike users -"
+    "d /home/mike                  0711 mike users -"
+    "d /home/mike/www              0755 mike users -"
+    "d /home/mike/www/shared_audio 0755 mike users -"
   ];
 
   # Hardware Acceleration
@@ -287,7 +288,7 @@ in
       # so /llms.txt and /robots.txt never rewrite to .../index.md on any door.
       map "$http_accept:$uri" $serve_markdown {
           default 0;
-          "~*text/markdown:.*\.(?:txt|xml|json|ico|png|jpg|jpeg|svg|gif|webp|css|js|sh|zip|rot)$" 0;
+          "~*text/markdown:.*\.(?:txt|xml|json|ico|png|jpg|jpeg|svg|gif|webp|css|js|sh|zip|rot|mp3|wav|ogg|m4a|mp4|webm)$" 0;
           "~*text/markdown:" 1;
       }
 
@@ -586,15 +587,9 @@ in
       locations."/" = {
         extraConfig = ''
           add_header Vary "Accept" always;
-          if ($new_uri) {
-              return 301 https://mikelev.in$new_uri;
-          }
-          if (!-e $request_filename) {
-              return 301 https://mikelev.in$request_uri;
-          }
           if ($serve_markdown) {
               rewrite ^(.*)/$ $1/index.md break;
-              rewrite ^(.*[^/])$ $1/index.md break;
+              rewrite ^(.*)/([^/.]+)$ $1/$2/index.md break;
           }
           try_files $uri $uri/index.html $uri/index.md =404;
         '';
@@ -632,15 +627,9 @@ in
       locations."/" = {
         extraConfig = ''
           add_header Vary "Accept" always;
-          if ($new_uri) {
-              return 301 https://mikelev.in$new_uri;
-          }
-          if (!-e $request_filename) {
-              return 301 https://mikelev.in$request_uri;
-          }
           if ($serve_markdown) {
               rewrite ^(.*)/$ $1/index.md break;
-              rewrite ^(.*[^/])$ $1/index.md break;
+              rewrite ^(.*)/([^/.]+)$ $1/$2/index.md break;
           }
           try_files $uri $uri/index.html $uri/index.md =404;
         '';
@@ -676,6 +665,19 @@ in
           }
           try_files $npvg_index /index.md =404;
         '';
+      };
+      locations."^~ /audio/" = {
+        extraConfig = ''
+          alias /home/mike/www/shared_audio/;
+          types {
+              audio/mpeg       mp3;
+              application/json json;
+          }
+          default_type application/octet-stream;
+        '';
+      };
+      locations."= /brain.zip" = {
+        extraConfig = "alias /home/mike/www/qamy.ai/brain.zip;";
       };
       locations."/" = {
         extraConfig = ''
@@ -935,6 +937,17 @@ in
       # THE 2ND BRAIN ARCHIVE: durable alias outside _site so jekyll build never wipes it
       locations."= /brain.zip" = {
         extraConfig = "alias /home/mike/www/qamy.ai/brain.zip;";
+      };
+      # SHARED OFF-GIT AUDIO STUDIO: durable alias outside _site with explicit MIME types
+      locations."^~ /audio/" = {
+        extraConfig = ''
+          alias /home/mike/www/shared_audio/;
+          types {
+              audio/mpeg       mp3;
+              application/json json;
+          }
+          default_type application/octet-stream;
+        '';
       };
       # THE DISCORD DOOR: logs a first-party wire receipt before 302-redirecting to the Founding 1,000 invite
       locations."= /discord" = {
