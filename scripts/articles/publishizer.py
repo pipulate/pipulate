@@ -532,6 +532,9 @@ def main():
     if yt_thumb:
         print(f"📺 Ready 1280x720 (16:9) YouTube Studio Thumbnail: {yt_thumb}")
     sync_observatory_metrics(target_key, target_path, verbose=args.verbose)
+    if str(target_key) == "1" and target_path.is_dir():
+        import audioizer
+        audioizer.sync_audio_studio(target_path, mode="norma")
     import good_reads_sieve
     good_reads_sieve.sync_good_read_editions(target_key, target_path, verbose=args.verbose)
 
@@ -544,6 +547,12 @@ def main():
     # 3. Sync Data & Build 2nd Brain Zip Archive
     sync_data_to_jekyll(target_path, since=total_start, verbose=args.verbose)
     build_brain_archive(target_key, target_path, verbose=args.verbose)
+    if str(target_key) == "1":
+        nixops_sh = Path(__file__).resolve().parents[2] / "nixops.sh"
+        if nixops_sh.is_file():
+            res = subprocess.run(["bash", str(nixops_sh), "--audio"], check=False)
+            if res.returncode != 0 and args.verbose:
+                print("ℹ️  Skipped Honeybot audio/sieve LAN sync (host unreachable).")
         
     total_duration = time.time() - total_start
     print(f"\n✨ All steps completed successfully in {total_duration:.2f}s.")

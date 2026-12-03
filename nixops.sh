@@ -32,19 +32,45 @@ sync_installer() {
     rsync $RSYNC_OPTS assets/installer/install.sh "$TARGET:~/www/$door/install.sh" || return 1
   done
 }
-sync_good_reads_sieve() {
-  if [ -x ".venv/bin/python" ]; then
-    .venv/bin/python scripts/articles/good_reads_sieve.py -t 1
+sync_good_reads_audio() {
+  AUDIO_CACHE="$HOME/.cache/pipulate/good_reads_audio"
+  if [ -d "$AUDIO_CACHE" ]; then
+    echo "🎧 Syncing Good-Reads Audio Studio (norma + raw) -> $TARGET:~/www/shared_audio/..."
+    ssh -o BatchMode=yes -o ConnectTimeout=5 $TARGET "mkdir -p ~/www/shared_audio/norma ~/www/shared_audio/raw"
+    if [ -d "$AUDIO_CACHE/norma" ]; then
+      rsync $RSYNC_OPTS "$AUDIO_CACHE/norma/" "$TARGET:~/www/shared_audio/norma/"
+    fi
+    if [ -d "$AUDIO_CACHE/raw" ]; then
+      rsync $RSYNC_OPTS "$AUDIO_CACHE/raw/" "$TARGET:~/www/shared_audio/raw/"
+    fi
   fi
+}
+sync_good_reads_sieve_dirs() {
   SIEVE_WWW="$HOME/.cache/pipulate/good_reads_www"
   if [ -d "$SIEVE_WWW/sunpug.io/stories" ]; then
     echo "📚 Syncing 3-2-1 Good-Reads Sieve (sunpug.io [2], rfc9110.org [1], rfc9111.io [1])..."
-    ssh $TARGET "mkdir -p ~/www/sunpug.io/stories ~/www/rfc9110.org/briefs ~/www/rfc9111.io/briefs"
+    ssh -o BatchMode=yes -o ConnectTimeout=5 $TARGET "mkdir -p ~/www/sunpug.io/stories ~/www/rfc9110.org/briefs ~/www/rfc9111.io/briefs"
     rsync --delete $RSYNC_OPTS "$SIEVE_WWW/sunpug.io/stories/" "$TARGET:~/www/sunpug.io/stories/"
     rsync --delete $RSYNC_OPTS "$SIEVE_WWW/rfc9110.org/briefs/" "$TARGET:~/www/rfc9110.org/briefs/"
     rsync --delete $RSYNC_OPTS "$SIEVE_WWW/rfc9111.io/briefs/" "$TARGET:~/www/rfc9111.io/briefs/"
   fi
 }
+sync_good_reads_sieve() {
+  if [ -x ".venv/bin/python" ]; then
+    .venv/bin/python scripts/articles/good_reads_sieve.py -t 1
+  fi
+  sync_good_reads_sieve_dirs
+}
+if [ "${1:-}" = "--audio" ]; then
+  ssh -o BatchMode=yes -o ConnectTimeout=5 $TARGET "mkdir -p ~/www/qamy.ai" || exit 1
+  sync_good_reads_audio
+  sync_good_reads_sieve_dirs
+  if [ -f "$HOME/.cache/pipulate/brain.zip" ]; then
+    rsync $RSYNC_OPTS "$HOME/.cache/pipulate/brain.zip" "$TARGET:~/www/qamy.ai/brain.zip"
+  fi
+  echo "✅ Audio studio + Good-Reads sieve synced (stream untouched; no rebuild)."
+  exit 0
+fi
 if [ "${1:-}" = "--installer" ]; then
   if sync_installer; then
     echo "✅ Installer synced to $INSTALLER_DOORS (body only; no rebuild)."
@@ -59,8 +85,9 @@ if [ "${1:-}" = "--doors" ]; then
     rsync $RSYNC_OPTS "remotes/honeybot/www/$door/" "$TARGET:~/www/$door/"
   done
   sync_installer
+  sync_good_reads_audio
   sync_good_reads_sieve
-  echo "✅ Doors + installer synced to $INSTALLER_DOORS (body only; no rebuild)."
+  echo "✅ Doors + audio + installer synced to $INSTALLER_DOORS (body only; no rebuild)."
   exit 0
 fi
 
@@ -99,6 +126,7 @@ if [ -f "$HOME/repos/Pipulate.com/AI_CONTEXT.md" ]; then
   rsync $RSYNC_OPTS "$HOME/repos/Pipulate.com/AI_CONTEXT.md" "$TARGET:~/www/pipulate.com/AI_CONTEXT.md"
 fi
 sync_installer
+sync_good_reads_audio
 sync_good_reads_sieve
 
 if [ -x ".venv/bin/python" ]; then
