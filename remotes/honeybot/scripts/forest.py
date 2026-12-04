@@ -137,10 +137,36 @@ STATION_SEGMENTS = [
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
     "Future-proof yourself in the Age of A I. "
-    "Join us on this interactive YouTube live-streaming adventure. "
-    "Win the high-score on the daily leaderboard. "
-    "Bookmark this 24 by 7 live observatory to rejoin the game at any time."
+    "Type any story number, 9 1 1, 4 1 8, or TAG plus three initials in live chat "
+    "to take control and put your initials on the daily arcade leaderboard."
 )
+PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
+PODCAST_BRIDGE_LINE = (
+    "Listening in the background? Every story on this station plays on demand at MikeLev.in — "
+    "with a two-minute Executive Brief, the three-voice Socratic play, and the unabridged log. "
+    "Lock your phone screen and arrow through episodes just like a podcast, "
+    "or grab MikeLev.in slash brain dot zip to drop the whole book into your own A I."
+)
+
+def format_arcade_leader_callout(lb_path: str = "/tmp/honeybot_leaderboard.json", today_s: str = "") -> str:
+    """Return spoken daily #1 arcade leader callout from /tmp/honeybot_leaderboard.json, or open-cabinet invite."""
+    import datetime as _dt, json as _json, re as _re_lb
+    from pathlib import Path as _Path
+    day = today_s or _dt.datetime.now().strftime("%Y-%m-%d")
+    try:
+        p = _Path(lb_path)
+        data = _json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    except Exception:
+        data = {}
+    ldr = (data.get("leader") or (data.get("daily_top") or [None])[0]) if (isinstance(data, dict) and data.get("day") == day) else None
+    if isinstance(ldr, dict) and int(ldr.get("pts") or 0) > 0:
+        tag = _re_lb.sub(r"[^A-Z0-9]", "", str(ldr.get("tag") or "PLY").upper())[:3] or "PLY"
+        return f"Today's number one arcade leader is {' '.join(tag)} with {int(ldr['pts']):,} points."
+    return "Today's high-score cabinet is open — drop the first command in chat to claim number one."
+
+def build_attract_bumper_speech(lb_path: str = "/tmp/honeybot_leaderboard.json", today_s: str = "") -> str:
+    """Combine YOUTUBE_LIVE_ATTRACT_LINE with live daily #1 arcade leader callout."""
+    return f"{YOUTUBE_LIVE_ATTRACT_LINE} {format_arcade_leader_callout(lb_path=lb_path, today_s=today_s)}".strip()
 
 # --- MODULAR STORYTELLING VAULT (INACTIVE IN AUTONOMOUS ROTATION, ON-DEMAND VIA `--bead <key>`) ---
 # Preserved intact so no Patronus or Rich telemetry piece is ever buried in git history.
@@ -157,6 +183,9 @@ ARCHIVED_STATION_BEADS = {
                 "linger": 0.6,
             },
         ),
+    ],
+    "podcast": [
+        ("CARD", {"label": PODCAST_BRIDGE_LABEL, "pace": "fast", "say": PODCAST_BRIDGE_LINE, "duration": 35.0, "linger": 0.6}),
     ],
     "notes": [
         ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2}),
@@ -1361,7 +1390,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
 
     footer = Text.from_markup(
         "[bold bright_white]🐠 Fishtank:[/bold bright_white] [bold #ffd700]MikeLev.in[/bold #ffd700] "
-        "[dim]│[/dim] [bold #38bdf8]💬 Chat:[/bold #38bdf8] [bold bright_white]Type RESTART, Story # or 911[/bold bright_white] "
+        "[dim]│[/dim] [bold #38bdf8]💬 Chat:[/bold #38bdf8] [bold bright_white]Type Story #, 911, 418 or TAG ABC[/bold bright_white] "
         "[dim]│[/dim] [bold bright_green]Tools:[/bold bright_green] [bold bright_cyan]SunPug.io[/bold bright_cyan] "
         "[dim]│[/dim] [bold bright_magenta]Discord:[/bold bright_magenta] [bold bright_white]MikeLev.in/discord[/bold bright_white]"
     )

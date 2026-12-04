@@ -478,6 +478,21 @@ def _handle_restart_interrupt():
     jb_int = int(cur_jb) if str(cur_jb or "").isdigit() else None
     narrator.say(f"Chat rewind! Restarting {f'story number {jb_int}' if jb_int else 'this story'} from the beginning.")
     return ("RESTART", jb_int)
+
+def peek_jukebox_dj_tag(req_path: str = "/home/mike/www/mikelev.in/.jukebox_request") -> str:
+    """Read sanitized 3-letter arcade dj_tag before check_jukebox_request() unlinks .jukebox_request."""
+    import json as _jjson
+    p = Path(req_path)
+    try:
+        obj = _jjson.loads(p.read_text(encoding="utf-8", errors="ignore")) if p.is_file() else {}
+        tag = re.sub(r"[^A-Z0-9]", "", str((obj.get("dj_tag") if isinstance(obj, dict) else "") or "").upper())[:3]
+        return tag if len(tag) >= 2 else ""
+    except Exception:
+        return ""
+
+def format_jukebox_takeover_line(jb_idx: int, dj_tag: str = "") -> str:
+    tag = re.sub(r"[^A-Z0-9]", "", str(dj_tag or "").upper())[:3]
+    return f"Chat takeover! Spun on the Jukebox by arcade player {' '.join(tag)} — switching now to story number {int(jb_idx)}." if len(tag) >= 2 else f"Chat takeover! Switching now to story number {int(jb_idx)}."
 _STAGE_CURTAIN_INTRO_RE = (
     "now i read", "reading entry", "reading article", "greetings",
 )
@@ -2778,8 +2793,11 @@ TITTLE_BUMPER_LINES = (
     "Grab the free tools at SunPug.io. Get the zip-file for AI at MikeLev.in. ",
     "Self-replicating tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
 )
+PODCAST_BRIDGE_LABEL = getattr(_forest_mod, "PODCAST_BRIDGE_LABEL", "MIKELEV.IN\nPODCAST")
+PODCAST_BRIDGE_LINE = getattr(_forest_mod, "PODCAST_BRIDGE_LINE", "Every story plays on demand at MikeLev.in — lock your phone screen like a podcast or grab MikeLev.in slash brain dot zip.")
 TITTLE_BUMPER_CARDS = (
     (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
+    (PODCAST_BRIDGE_LABEL, PODCAST_BRIDGE_LINE),
     (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[0]),
     (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
     (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[1]),
@@ -2817,14 +2835,16 @@ def maybe_play_tittle_bumper(env, profile_dir, slot: str = "bumper", say_overrid
     elif is_pre_intro:
         _reload_forest_module()
         card_lbl = YOUTUBE_LIVE_BUMPER_LABEL
-        say_line = getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", YOUTUBE_LIVE_ATTRACT_LINE)
+        fn_att = getattr(_forest_mod, "build_attract_bumper_speech", None)
+        say_line = fn_att() if callable(fn_att) else getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", YOUTUBE_LIVE_ATTRACT_LINE)
         if TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)][0] == YOUTUBE_LIVE_BUMPER_LABEL:
             _tittle_bumper_rot += 1
     else:
         card_lbl, say_line = TITTLE_BUMPER_CARDS[_tittle_bumper_rot % len(TITTLE_BUMPER_CARDS)]
-        if card_lbl == YOUTUBE_LIVE_BUMPER_LABEL:
+        if card_lbl in (YOUTUBE_LIVE_BUMPER_LABEL, PODCAST_BRIDGE_LABEL):
             _reload_forest_module()
-            say_line = getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", say_line)
+            fn_att = getattr(_forest_mod, "build_attract_bumper_speech", None)
+            say_line = (fn_att() if callable(fn_att) else getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", say_line)) if card_lbl == YOUTUBE_LIVE_BUMPER_LABEL else getattr(_forest_mod, "PODCAST_BRIDGE_LINE", say_line)
         _tittle_bumper_rot += 1
     dispatch_cue("CARD", {"label": card_lbl, "pace": "fast", "say": say_line, "duration": 35.0, "linger": 0.45}, env, profile_dir, pace_say=True)
     return True
@@ -2927,22 +2947,26 @@ STATION_HERO_IMAGE_DURATION = 14.0
 
 def resolve_current_article_info():
     """Return (spoken_line, image_path) for the article currently being read."""
-    title = "our latest technical journal entry"
-    image_path = ""
-    try:
-        from content_loader import get_playlist
-        articles = get_playlist(recent_n=1, include_archive=False)
-        if articles:
-            if articles[0].get("title"):
-                title = str(articles[0]["title"])
-            if articles[0].get("image"):
-                image_path = str(articles[0]["image"]).strip()
-    except Exception:
-        pass
-    spoken_line = (
-        f"The story currently playing in the fishtank is titled: {title}. "
-        "To read the full source, visit Mike L E V dot eye N slash latest."
-    )
+    title, image_path, jb_idx = "our latest technical journal entry", "", 0
+    if isinstance(_active_article_meta, dict) and (_active_article_meta.get("raw_title") or _active_article_meta.get("title")):
+        title = str(_active_article_meta.get("raw_title") or _active_article_meta.get("title"))
+        image_path = str(_active_article_meta.get("image") or "").strip()
+        jb_idx = int(_active_article_meta.get("jukebox_index") or _active_article_meta.get("article_id") or 0)
+    else:
+        try:
+            from content_loader import get_playlist
+            articles = get_playlist(recent_n=1, include_archive=False)
+            if articles:
+                title = str(articles[0].get("title") or title)
+                image_path = str(articles[0].get("image") or "").strip()
+                jb_idx = int(articles[0].get("jukebox_index") or articles[0].get("article_id") or 0)
+        except Exception:
+            pass
+    if not jb_idx and _active_stage_article.startswith("#"):
+        m_aid = re.match(r"^#(\d+)", _active_stage_article)
+        jb_idx = int(m_aid.group(1)) if m_aid else 0
+    dest = f"Mike L E V dot eye N slash {jb_idx}" if jb_idx > 0 else "Mike L E V dot eye N slash latest"
+    spoken_line = f"The story currently playing in the fishtank is titled: {title}. To read all three depths or listen on your phone with the screen off like a podcast, visit {dest}."
     return spoken_line, image_path
 
 
@@ -3264,7 +3288,7 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
             narrator.reset_for_article()
         pace = str(content.get("pace") or "standard") if isinstance(content, dict) else "standard"
         label_up = str(label or "").upper()
-        is_tittle_card = ("SUNPUG.IO" in label_up and "MIKELEV.IN" in label_up) or ("YOUTUBE.COM" in label_up and "MIKELEVIN" in label_up)
+        is_tittle_card = ("SUNPUG.IO" in label_up and "MIKELEV.IN" in label_up) or ("YOUTUBE.COM" in label_up and "MIKELEVIN" in label_up) or ("PODCAST" in label_up)
         raw_path = pre_raw if pre_raw is not None else (narrator.prep_raw(say_text) if say_text else None)
         card_handle = show_card(label, max_hold=hold, subtitle=subtitle, pace=pace)
         try:
@@ -3849,11 +3873,12 @@ def perform_show(script):
             # --- Chat Rewind / Jukebox / New-Story Cutover ---
             if check_restart_request():
                 return _handle_restart_interrupt()
+            pending_dj = peek_jukebox_dj_tag()
             jb_req = check_jukebox_request()
             if jb_req:
                 stop_storytime_bgm()
                 narrator.interrupt()
-                narrator.say(f"Chat takeover! Switching now to story number {jb_req}.")
+                narrator.say(format_jukebox_takeover_line(jb_req, pending_dj))
                 try:
                     subprocess.run(["pkill", "firefox"], check=False)
                 except Exception:
