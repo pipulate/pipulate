@@ -1009,7 +1009,7 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
     except OSError:
         return {"status": "missing", "path": str(p)}
     first_ts = last_ts = hb = ground_tick = cur_art = ""
-    ba_bing = bing_ba = max_saw = wire_n = chat_n = rot_n = 0
+    ba_bing = bing_ba = max_saw = wire_n = chat_n = arcade_n = rot_n = 0
     waves, events = [], []
     for ln in raw_lines:
         m = _YTLOG_LINE_RE.match(ln.strip())
@@ -1047,6 +1047,8 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
                 max_saw = max(max_saw, int(m_s.group(1)) if m_s else 0)
             elif "🎛️ [CHAT TRIGGER]" in body:
                 chat_n += 1
+            elif "🕹️ [ARCADE]" in body:
+                arcade_n += 1
             elif any(k in body for k in ("[REFERRAL]", "[LIVE-DOOR]", "[PAID-LIVE]", "[ARCHIVE]", "[AIRLOCK]", "[INSTALL]", "[RAG]")):
                 wire_n += 1
             clean_b = re.sub(r"\s*\((?:WAVE|GROUND)\s*\(.*\);\s*prime_audio=[^)]+\)\s*$", "", body)
@@ -1058,9 +1060,20 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
     return {
         "status": "ok", "path": str(p), "span": span_s, "heartbeat": hb, "article": cur_art,
         "ba_bing": ba_bing, "bing_ba": bing_ba, "max_sawtooth": max_saw, "waves": waves[-5:],
-        "wire_clicks": wire_n, "chat_cmds": chat_n, "rotations": rot_n, "events": tail_ev,
+        "wire_clicks": wire_n, "chat_cmds": chat_n, "arcade_hits": arcade_n, "rotations": rot_n, "events": tail_ev,
     }
 
+
+def format_arcade_leaderboard_line(ledger_path: str | Path | None = None, today_s: str = "") -> str:
+    lp = Path(ledger_path or os.environ.get("PIPULATE_ARCADE_LEDGER", CONFIG_DIR / "arcade_leaderboard.json")).expanduser()
+    try:
+        ld = json.loads(lp.read_text(encoding="utf-8")) if lp.is_file() else {}
+    except Exception:
+        ld = {}
+    day, pls = (today_s or time.strftime("%Y-%m-%d")), [p for p in (ld.get("players") or {}).values() if isinstance(p, dict)]
+    d_rows = sorted([p for p in pls if p.get("daily_day") == day and int(p.get("daily_pts") or 0) > 0], key=lambda r: (-int(r.get("daily_pts") or 0), -int(r.get("total_pts") or 0)))
+    rows, key, scope = (d_rows, "daily_pts", day) if d_rows else (sorted([p for p in pls if int(p.get("total_pts") or 0) > 0], key=lambda r: -int(r.get("total_pts") or 0)), "total_pts", "all-time")
+    return f"🕹️ Arcade Top Scores ({scope}): " + " · ".join(f"#{i + 1} {r.get('tag', 'PLY')} {int(r.get(key) or 0):,} pts" + (f" [{r['last_cmd']}]" if d_rows and r.get("last_cmd") else "") for i, r in enumerate(rows[:3])) if rows else ""
 
 def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
     yt = summarize_ytlog_cybernetics(max_events=top_k)
@@ -1070,8 +1083,10 @@ def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
     art_s = f" | story={yt['article']}" if yt.get("article") else ""
     if yt.get("heartbeat"):
         print(f"  • {yt['heartbeat']}{art_s}")
-    wv_s = f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""
-    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}, rot={yt['rotations']}]{wv_s}")
+    wv_s, arc_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""), (f", arcade={yt['arcade_hits']}" if yt.get("arcade_hits") else "")
+    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
+    if arc_ln := format_arcade_leaderboard_line():
+        print(f"  • {arc_ln}")
     for ev in yt.get("events") or []:
         print(f"  • {ev}")
 

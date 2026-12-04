@@ -32,7 +32,8 @@ from db import (  # Import shared bot/domain/installer gates
 
 # --- Configuration ---
 STRIP_MOZILLA_PREFIX = False  # Set to True to save space in bottom panels
-HUD_TABLE_ROWS = 11           # Visible data rows in both bottom HUD tables (freed 3 rows for 5-row #ticker_bar)
+HUD_TABLE_ROWS = 10           # Visible data rows in both bottom HUD tables (freed 1 row for #arcade_bar)
+LEADERBOARD_FILE_PATH = "/tmp/honeybot_leaderboard.json"
 HUD_PANEL_HEIGHT = HUD_TABLE_ROWS + 4  # +4 rows for top border, panel title, header rule, and column headers
 BOT_IDENTITY_WIDTH = 21        # Emoji (2) + space (1) + 18-char bot name (trims 15 chars for Raw Signature)
 TICKER_FILE_PATH = "/tmp/honeybot_ticker.txt"
@@ -224,16 +225,38 @@ def resolve_active_story_ticker_meta(stage_payload: dict = None) -> tuple:
     return jb_idx, clean_tag
 
 
-def build_jukebox_ticker_message(jb_idx: int = 0, ticker_tag: str = "", top_priority: str = None) -> str:
+def resolve_arcade_leader_card(lb_payload: dict = None, today_s: str = "") -> str:
+    """Return 5-row LED '#1 TAG PTS' crown card when today's arcade leader has points, else ''."""
+    day = today_s or datetime.now().strftime("%Y-%m-%d")
+    ldr = ((lb_payload or {}).get("leader") or ((lb_payload or {}).get("daily_top") or [None])[0]) if (isinstance(lb_payload, dict) and lb_payload.get("day") == day) else None
+    if not isinstance(ldr, dict) or int(ldr.get("pts") or 0) <= 0:
+        return ""
+    tag = re.sub(r"[^A-Z0-9]", "", str(ldr.get("tag") or "PLY").upper())[:3] or "PLY"
+    return f"#1 {tag} {int(ldr['pts'])} PTS"
+
+def format_arcade_bar(lb_payload: dict = None, width: int = 180, today_s: str = "") -> Text:
+    """Render the 1-row Ready Player One high-score scoreboard strip."""
+    day = today_s or datetime.now().strftime("%Y-%m-%d")
+    d_top = [r for r in ((lb_payload or {}).get("daily_top") or []) if isinstance(r, dict) and int(r.get("pts") or 0) > 0] if (isinstance(lb_payload, dict) and lb_payload.get("day") == day) else []
+    mult = max(1, int((lb_payload or {}).get("sawtooth_mult") or 1)) if isinstance(lb_payload, dict) else 1
+    parts = [(" 🕹️ ARCADE TOP SCORES ", "bold #ffd700")]
+    for i, row in enumerate(d_top[:3]):
+        tag = re.sub(r"[^A-Z0-9]", "", str(row.get("tag") or "PLY").upper())[:3] or "PLY"
+        parts.extend([("│ " if i == 0 else " · ", "dim #475569"), (f"{'👑 #1' if i == 0 else f'#{i + 1}'} {tag} ", "bold #ffd700" if i == 0 else ("bold #38bdf8" if i == 1 else "bold #cbd5e1")), (f"{int(row.get('pts') or 0):,}", "bold #7ee787" if i == 0 else "#e2e8f0")])
+    if not d_top:
+        parts.extend([("│ ", "dim #475569"), ("CABINET OPEN — Claim #1!", "bold #38bdf8")])
+    if int(width or 180) >= 120:
+        parts.extend([(" │ ", "dim #475569"), (f"🪚 SAW x{mult}", "bold #ffae42" if mult > 1 else "#94a3b8"), (" │ Chat: ", "#94a3b8"), ("Story # · 911 · 418 · TAG ABC ", "bold #7ee787")])
+    txt = Text.assemble(*parts)
+    txt.no_wrap, txt.overflow = True, "crop"
+    return txt
+
+def build_jukebox_ticker_message(jb_idx: int = 0, ticker_tag: str = "", top_priority: str = None, leader_card: str = "") -> str:
     """Build the 5-row LED Story-Control billboard sequence."""
-    idx_int = int(jb_idx or 0)
-    url_card = f"MIKELEV.IN/{idx_int}" if idx_int > 0 else "MIKELEV.IN/LATEST"
+    url_card = f"MIKELEV.IN/{int(jb_idx)}" if int(jb_idx or 0) > 0 else "MIKELEV.IN/LATEST"
     clean_tag = " ".join(re.sub(r"[^A-Z0-9 ./+&:#!?'-]+", " ", str(ticker_tag or "").upper()).split())[:18].rstrip()
     prio = TICKER_TOP_PRIORITY if top_priority is None else str(top_priority).strip().upper()
-    cards = ["CURRENTLY PLAYING", url_card]
-    if clean_tag:
-        cards.append(clean_tag)
-    cards.append("TAKE CONTROL!")
+    cards = ["CURRENTLY PLAYING", url_card, *([clean_tag] if clean_tag else []), *([leader_card.strip().upper()] if leader_card else []), "TAKE CONTROL!"]
     if prio:
         cards.append(prio)
     return " | ".join(cards)
@@ -380,7 +403,7 @@ def _center_led_rows(card_str: str, width: int):
 def _classify_card_fire(card_text: str) -> str:
     """Return 'dramatic', 'subtle', or 'none' for a 5-row LED billboard card."""
     up = (card_text or "").upper()
-    if any(k in up for k in ("BURN", "FIRE", "ASH")):
+    if up.startswith("#1 ") or any(k in up for k in ("BURN", "FIRE", "ASH", "HIGH SCORE")):
         return "dramatic"
     if any(k in up for k in ("TAKE CONTROL", "SUMMON", "CHAT SUMMONS", "MIKE")):
         if "MIKELEV" not in up:
@@ -928,6 +951,14 @@ class SonarApp(App):
         border-bottom: solid #ffd700;
     }
 
+    #arcade_bar {
+        height: 1;
+        width: 100%;
+        background: #091520;
+        color: #e2e8f0;
+        content-align: center middle;
+        overflow: hidden;
+    }
     #chat_sliver {
         height: 1;
         width: 100%;
@@ -1031,6 +1062,7 @@ class SonarApp(App):
             yield Static(render_stage_curtain("left"), id="left_stage", classes="stage_box")
             yield Static("", id="ticker_bar")
             yield Static(render_stage_curtain("right"), id="right_stage", classes="stage_box")
+        yield Static(format_arcade_bar(None, 180), id="arcade_bar")
         
         # --- NEW: The Dual Intelligence Panel ---
         with Container(id="intelligence_panel") as intel_panel:
@@ -1164,8 +1196,48 @@ class SonarApp(App):
         except Exception:
             return 188 - (2 * STAGE_BOX_WIDTH)
 
+    def refresh_arcade_bar(self, width: int = None) -> None:
+        w = int(width or getattr(self.size, "width", 0) or shutil.get_terminal_size((180, 48)).columns)
+        try:
+            self.query_one("#arcade_bar", Static).update(format_arcade_bar(getattr(self, "lb_payload", None), w))
+        except Exception:
+            pass
+
+    def _sync_leaderboard_from_file(self, init_only: bool = False) -> bool:
+        """Poll /tmp/honeybot_leaderboard.json in O(1) by st_mtime_ns; snap #ticker_bar to crown on leader change."""
+        st_ns = os.stat(LEADERBOARD_FILE_PATH).st_mtime_ns if os.path.exists(LEADERBOARD_FILE_PATH) else -1
+        cur_day = datetime.now().strftime("%Y-%m-%d")
+        if st_ns == getattr(self, "lb_mtime_ns", None) and cur_day == getattr(self, "lb_day", ""):
+            return False
+        self.lb_mtime_ns, self.lb_day, self.lb_payload = st_ns, cur_day, {}
+        if st_ns > 0:
+            import json as _json
+            try:
+                with open(LEADERBOARD_FILE_PATH, "r", encoding="utf-8") as lf:
+                    self.lb_payload = _json.load(lf)
+            except Exception:
+                pass
+        self.refresh_arcade_bar()
+        prev_crown, crown = getattr(self, "lb_leader_card", ""), resolve_arcade_leader_card(self.lb_payload, today_s=cur_day)
+        self.lb_leader_card = crown
+        if init_only or crown == prev_crown:
+            return False
+        self._reload_ticker_source(force=True)
+        c_idx = next((i for i, c in enumerate(self.ticker_cards) if c["text"] == crown), -1) if (crown and self.ticker_mode == "billboard") else -1
+        if c_idx < 0:
+            return False
+        self.ticker_card_idx, self.ticker_hold_ticks = c_idx, 0
+        f0 = self.ticker_cards[c_idx]["timeline"][0]
+        self.is_fire_burning, self.ticker_last_frame = (f0 is not self.ticker_cards[c_idx]["still"]), f0
+        try:
+            self.query_one("#ticker_bar", Static).update(f0)
+        except Exception:
+            pass
+        return True
+
     def on_resize(self, event) -> None:
         """Re-center #ticker_bar billboard cards and span #intelligence_panel wing banner when geometry settles."""
+        self.refresh_arcade_bar(self.size.width)
         try:
             self.query_one("#intelligence_panel", Container).border_title = format_sunpug_border_banner(self.size.width)
         except Exception:
@@ -1338,9 +1410,14 @@ class SonarApp(App):
                 raw = " | ".join(lines)
             except OSError:
                 raw = ""
+        if getattr(self, "lb_mtime_ns", None) is None:
+            self._sync_leaderboard_from_file(init_only=True)
+        crown = getattr(self, "lb_leader_card", "")
         if not raw:
             jb_i, jb_tag = story_sig or resolve_active_story_ticker_meta(getattr(self, "stage_payload", None))
-            raw = build_jukebox_ticker_message(jb_idx=jb_i, ticker_tag=jb_tag)
+            raw = build_jukebox_ticker_message(jb_idx=jb_i, ticker_tag=jb_tag, leader_card=crown)
+        elif crown and crown not in raw.upper():
+            raw = f"{crown} | {raw}"
         mode = "billboard"
         up = raw.upper()
         if up.startswith(("SMALL:", "1ROW:")):
@@ -1400,6 +1477,9 @@ class SonarApp(App):
             self._was_weebo_active = True
             return
         stage_synced = self._sync_stage_from_file()
+        self._lb_poll_ticks = (getattr(self, "_lb_poll_ticks", 0) + 1) % 10
+        if self._lb_poll_ticks == 0 and self._sync_leaderboard_from_file():
+            return
         if self._is_hud_scrolling() and self.ticker_mode == "billboard" and not getattr(self, "is_fire_burning", False):
             return
         if getattr(self, "_was_weebo_active", False):
