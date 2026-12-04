@@ -12,6 +12,7 @@ import sys
 import common
 
 SAFE_MAP_PATH_RE = re.compile(r"^/[A-Za-z0-9/_.-]+$")
+BOGUS_MAP_SOURCE_RE = re.compile(r"^(?:/_|.*/(?:null|undefined)(?:/|$))", re.IGNORECASE)
 
 
 def sanitize_map_file(filepath: Path) -> None:
@@ -43,8 +44,8 @@ def sanitize_map_file(filepath: Path) -> None:
         has_semi = raw_target.endswith(";")
         target_path = raw_target[:-1] if has_semi else raw_target
 
-        if source == "/" or not SAFE_MAP_PATH_RE.match(source):
-            print(f"  ❌ Dropped (Corrupt Source Syntax): {stripped}")
+        if source == "/" or not SAFE_MAP_PATH_RE.match(source) or BOGUS_MAP_SOURCE_RE.search(source):
+            print(f"  ❌ Dropped (Corrupt/Bogus Source Syntax): {stripped}")
             dropped_count += 1
             continue
 

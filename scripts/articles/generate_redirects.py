@@ -121,8 +121,9 @@ def get_active_permalinks(navgraph_path):
 
 SAFE_MAP_PATH_RE = re.compile(r"^/[A-Za-z0-9/_.-]+$")
 PAGINATION_PATH_RE = re.compile(r"^/page/[1-9]\d*(?:/index\.md|/?)$", re.IGNORECASE)
+BOGUS_LITERAL_SEG_RE = re.compile(r"(?:^|/)(?:null|undefined)(?:/|$)", re.IGNORECASE)
 NOISE_PREFIX_SIGNATURES = (
-    "/actuator", "/owa", "/rdweb", "/sslvpn",
+    "/_", "/actuator", "/owa", "/rdweb", "/sslvpn",
     "/api/", "/v1/", "/v2/", "/cgi-bin",
     "/admin", "/login", "/logout", "/signin", "/signup",
 )
@@ -146,7 +147,7 @@ def is_noise_or_unmappable_source(raw_url: str) -> bool:
     if not s.startswith("/") or s.startswith("//") or "?" in s or "%" in s:
         return True
     low = s.lower()
-    if PAGINATION_PATH_RE.match(s):
+    if PAGINATION_PATH_RE.match(s) or BOGUS_LITERAL_SEG_RE.search(low):
         return True
     if low.startswith(NOISE_PREFIX_SIGNATURES) or any(sig in low for sig in NOISE_SUBSTRING_SIGNATURES):
         return True
@@ -263,6 +264,7 @@ def build_nginx_map(csv_input_path, map_output_path, navgraph_path):
         living_tissue.add(id_k)
         living_tissue.add(f"{id_k}/")
     valid_mappings = {}  # The Deduplication Ledger
+    dropped_noise_count = 0
     
     # Pass 1: Read, Clean, and Filter the CSV
     with open(csv_input_path, 'r', encoding='utf-8') as infile:
@@ -283,11 +285,17 @@ def build_nginx_map(csv_input_path, map_output_path, navgraph_path):
                 print(f"🛡️ Protected Living URL (Collision Avoided): {old_url}")
                 continue # Drop the row entirely
 
-            # 2. The Noise Filter (Blocks Script Kiddies while preserving multi-segment slugs like /pipulate/llm/api/)
+            # 2. The Noise Filter (Blocks Script Kiddies & JS null/undefined coercion while preserving multi-segment slugs)
             old_low = old_url.lower()
-            is_noise = old_low.startswith(NOISE_PREFIX_SIGNATURES) or any(sig in old_low for sig in NOISE_SUBSTRING_SIGNATURES)
+            is_noise = (
+                old_low.startswith(NOISE_PREFIX_SIGNATURES)
+                or any(sig in old_low for sig in NOISE_SUBSTRING_SIGNATURES)
+                or bool(BOGUS_LITERAL_SEG_RE.search(old_low))
+            )
             if is_noise:
-                print(f"🗑️ Dropped Known Noise Probe: {old_url}")
+                dropped_noise_count += 1
+                if dropped_noise_count <= 5:
+                    print(f"🗑️ Dropped Known Noise Probe: {old_url}")
                 continue
 
             # 3. The Placeholder Filter (Blocks LLM Hallucinations while preserving real slugs containing 'slug')
@@ -391,6 +399,8 @@ def build_nginx_map(csv_input_path, map_output_path, navgraph_path):
         writer = csv.writer(csvfile)
         # Convert the dict back to a list of rows for the CSV
         writer.writerows([[k, v] for k, v in valid_mappings.items()])
+    if dropped_noise_count > 5:
+        print(f"🗑️ Dropped {dropped_noise_count} total noise/null probe row(s) ({dropped_noise_count - 5} more suppressed).")
     print(f"🧹 Pruned and synchronized raw CSV ledger.")
 
     # Pass 3: Compile the final Nginx Map

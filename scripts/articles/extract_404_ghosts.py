@@ -378,10 +378,11 @@ def _count_map_rules(map_path: Path) -> int:
 def _snapshot_ghost_queues(trimnoir_root: Path) -> dict:
     exclusions = get_excluded_urls(trimnoir_root)
     sql_dir = REPO_ROOT / "remotes" / "honeybot" / "queries"
-    hot_sql = (sql_dir / "hot_404_remaps_top.sql").read_text(encoding="utf-8")
-    true_sql = (sql_dir / "intel_true_404s.sql").read_text(encoding="utf-8")
+    hot_sql = (sql_dir / "hot_404_remaps_top.sql").read_text(encoding="utf-8").replace("LIMIT 250;", "LIMIT 2500;")
+    true_sql = (sql_dir / "intel_true_404s.sql").read_text(encoding="utf-8").replace("LIMIT 20;", "LIMIT 500;")
     hot_rows, hot_noise = _run_remote_sql_rows(hot_sql, exclusions)
     true_rows, true_noise = _run_remote_sql_rows(true_sql, exclusions)
+    hot_rows, true_rows = hot_rows[:250], true_rows[:20]
     return {
         "hot_n": len(hot_rows),
         "hot_hits": sum(h for _, h in hot_rows),
@@ -397,9 +398,9 @@ def apply_ghost_remaps_detailed(max_rounds: int = 30) -> tuple:
     sql_dir = REPO_ROOT / "remotes" / "honeybot" / "queries"
     sweep_sql = (sql_dir / "hot_404_remaps_top.sql").read_text(encoding="utf-8").replace(
         "HAVING total_hits > 1", "HAVING total_hits >= 1"
-    ).replace("LIMIT 250;", "LIMIT 500;")
+    ).replace("LIMIT 250;", "LIMIT 5000;")
     true_sweep_sql = (sql_dir / "intel_true_404s.sql").read_text(encoding="utf-8").replace(
-        "LIMIT 20;", "LIMIT 500;"
+        "LIMIT 20;", "LIMIT 5000;"
     )
     hub_permalinks, hub_terms, lower_slug_map = _load_hub_router_data(tr)
     csv_path = tr / "_raw_map.csv"
@@ -490,6 +491,8 @@ def print_tree_shake_report(
         for src, tgt, hits in sorted(remapped, key=lambda x: (-x[2], x[0]))[:12]:
             h_lbl = f"{hits} hit " if hits == 1 else f"{hits} hits"
             print(f"     [{h_lbl:>7}] {src}  ──301──▶  {tgt}")
+    elif net_rules < 0:
+        print(f"  🧹 Pruned {-net_rules} polluted noise/null rule(s); 0 new non-pirate 404s ({after_rules:,} rules active NOW).")
     else:
         print(f"  ✨ Tree is clean: 0 new non-pirate 404s since last shake ({after_rules:,} rules active NOW).")
 
@@ -528,7 +531,13 @@ def heal_and_reload_honeybot(push_git: bool = False, run_hubs: bool = True, forc
                 ["git", "-C", str(tr), "add", "--", "_raw_map.csv", "_redirects.map"],
                 check=True, env=env,
             )
-            msg = f"chore(404): heal {added} ghost path(s) into O(1) _redirects.map ({after_rules} rules)"
+            pruned_n = max(0, before_rules + added - after_rules)
+            if added and pruned_n:
+                msg = f"chore(404): heal {added} ghost(s), prune {pruned_n} noise rule(s) in _redirects.map ({after_rules} rules)"
+            elif pruned_n:
+                msg = f"chore(404): prune {pruned_n} noise rule(s) from O(1) _redirects.map ({after_rules} rules)"
+            else:
+                msg = f"chore(404): heal {added} ghost path(s) into O(1) _redirects.map ({after_rules} rules)"
             subprocess.run(
                 ["git", "-C", str(tr), "commit", "-m", msg, "--", "_raw_map.csv", "_redirects.map"],
                 check=True, env=env,
