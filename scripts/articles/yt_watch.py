@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """YouTube Live watcher, allowlisted chat airlock, chimes, and presence loop for Pipulate Prime."""
 
+import hashlib
 import json
+import math
 import os
+import secrets
+import shlex
+import subprocess
+import time
 import re
 import sys
 from datetime import datetime
@@ -338,8 +344,95 @@ _CHAT_OPTICS_RE = re.compile(r"^[!/]?#?911$", re.IGNORECASE)
 _CHAT_MENU_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?menu[!?.\s]*$", re.IGNORECASE)
 _CHAT_RESTART_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:restart|rewind|replay|beginning)[!?.\s]*$", re.IGNORECASE)
 _CHAT_STORY_NUM_RE = re.compile(r"^[!/]?(?:(?:story|play|jukebox)\s+)?#?([1-9]\d{0,4})$", re.IGNORECASE)
+_CHAT_TEAPOT_RE = re.compile(r"^[!/]?#?418[!?.\s]*$", re.IGNORECASE)
+_CHAT_TAG_RE = re.compile(r"^[!/]?tag(?:\s*[:=]?\s*|\s+)([A-Za-z0-9]{2,3})[!?.\s]*$", re.IGNORECASE)
+ARCADE_LEDGER_FILE = CONFIG_DIR / "arcade_leaderboard.json"
+HONEYBOT_LEADERBOARD_FILE = "/tmp/honeybot_leaderboard.json"
+ARCADE_BLOCKED_TAGS = frozenset({"ASS", "CUM", "DIK", "FAG", "FCK", "FUC", "FUK", "KKK", "NIG", "PIS", "SEX", "SHT", "TIT", "WTF"})
+ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "menu": 25, "restart": 25, "teapot": 418}
 _last_chat_cmd_ts = 0.0
 _last_chat_cmd_by_kind: dict[str, float] = {}
+
+def _read_json_dict(path_obj: Path) -> dict:
+    try:
+        return json.loads(path_obj.read_text(encoding="utf-8")) if path_obj.is_file() else {}
+    except Exception:
+        return {}
+
+def sanitize_arcade_tag(raw_text: str, fallback: str = "PLY") -> str:
+    clean = re.sub(r"[^A-Z0-9]", "", str(raw_text or "").lstrip("@").upper())
+    tag = clean[:3].ljust(3, "X") if (clean and clean not in ("VIEWER", "ANONYMOUS", "UNKNOWN")) else fallback
+    return "ACE" if tag in ARCADE_BLOCKED_TAGS else tag
+
+def _arcade_player_id(author_cid: str = "", author: str = "", persist_salt: bool = True) -> str:
+    ident = str(author_cid or "").strip() or re.sub(r"\s+", "", str(author or "").strip().lower())
+    if not ident:
+        return ""
+    salt = _get_vault_var("PIPULATE_ARCADE_SALT")
+    if not salt:
+        salt = secrets.token_hex(16) if persist_salt else "pipulate-arcade-probe"
+        if persist_salt:
+            _save_vault_var("PIPULATE_ARCADE_SALT", salt)
+    return hashlib.blake2s(ident.encode("utf-8"), key=salt.encode("utf-8"), digest_size=6).hexdigest()
+
+def get_active_sawtooth_multiplier(presence=None) -> int:
+    pm = _active_presence_machine if presence is None else presence
+    if pm is None or getattr(pm, "in_ground", True) is not False:
+        return 1
+    d = pm.to_dict() if hasattr(pm, "to_dict") else {}
+    el, bw = float(d.get("elapsed_sec") or 0.0), max(1.0, float(d.get("base_dwell_sec") or 60.0))
+    return int(d["step"]) if int(d.get("step") or 0) > 0 else ((int(math.log2(el / bw)) + 1) if el >= bw else 1)
+
+def build_arcade_leaderboard_snapshot(ledger: dict | None = None, today_s: str = "", saw_mult: int | None = None) -> dict:
+    day, ld = (today_s or datetime.now().strftime("%Y-%m-%d")), (_read_json_dict(ARCADE_LEDGER_FILE) if ledger is None else ledger)
+    pls = list((ld.get("players") or {}).values())
+    d_rows = sorted([p for p in pls if p.get("daily_day") == day], key=lambda r: (-int(r.get("daily_pts") or 0), -int(r.get("total_pts") or 0), -int(r.get("updated_at") or 0)))
+    a_rows = sorted([p for p in pls if int(p.get("total_pts") or 0) > 0], key=lambda r: (-int(r.get("total_pts") or 0), -int(r.get("updated_at") or 0)))
+    d_top = [{"rank": i + 1, "tag": r["tag"], "pts": int(r.get("daily_pts") or 0), "total_pts": int(r.get("total_pts") or 0), "last_cmd": r.get("last_cmd", "")} for i, r in enumerate(d_rows[:5])]
+    return {"day": day, "sawtooth_mult": int(saw_mult or get_active_sawtooth_multiplier()), "leader": d_top[0] if d_top else None, "daily_top": d_top, "all_time_top": [{"rank": i + 1, "tag": r["tag"], "pts": int(r.get("total_pts") or 0)} for i, r in enumerate(a_rows[:5])], "total_coins": sum(int(p.get("coins") or 0) for p in pls), "updated_at": int(time.time())}
+
+def _sync_honeybot_leaderboard(snap: dict | None = None, dry_run: bool = False) -> dict:
+    payload = snap or build_arcade_leaderboard_snapshot()
+    raw = json.dumps(payload, separators=(",", ":"))
+    try:
+        Path(f"{HONEYBOT_LEADERBOARD_FILE}.tmp").write_text(raw + "\n", encoding="utf-8")
+        Path(f"{HONEYBOT_LEADERBOARD_FILE}.tmp").replace(HONEYBOT_LEADERBOARD_FILE)
+    except OSError:
+        pass
+    if not dry_run:
+        rmt = f"printf '%s\\n' {shlex.quote(raw)} > {HONEYBOT_LEADERBOARD_FILE}.tmp && mv {HONEYBOT_LEADERBOARD_FILE}.tmp {HONEYBOT_LEADERBOARD_FILE}"
+        subprocess.Popen([*_hb_ssh_args(4), rmt], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return payload
+
+def record_arcade_chat_action(msg: dict, parsed_cmd, saw_mult: int | None = None, now_ts: float | None = None, push_remote: bool = True, ledger_path: Path | None = None) -> dict | None:
+    pid = _arcade_player_id((msg or {}).get("author_channel_id", ""), (msg or {}).get("author", ""), persist_salt=(ledger_path is None)) if parsed_cmd else ""
+    if not pid:
+        return None
+    eff_ts, lp = int(now_ts if now_ts is not None else time.time()), Path(ledger_path or ARCADE_LEDGER_FILE)
+    day, ld = datetime.fromtimestamp(eff_ts).strftime("%Y-%m-%d"), _read_json_dict(lp)
+    rec = ld.setdefault("players", {}).setdefault(pid, {"tag": sanitize_arcade_tag(msg.get("author", "")), "daily_pts": 0, "total_pts": 0, "daily_day": day, "teapot_day": "", "coins": 0, "last_cmd": "", "updated_at": eff_ts})
+    if rec.get("daily_day") != day:
+        rec["daily_pts"], rec["daily_day"] = 0, day
+    mult, (kind, arg) = max(1, int(saw_mult if saw_mult is not None else get_active_sawtooth_multiplier())), parsed_cmd
+    if kind == "tag":
+        rec["tag"], pts, lbl = sanitize_arcade_tag(str(arg or ""), fallback=rec["tag"]), 0, f"TAG:{sanitize_arcade_tag(str(arg or ''), fallback=rec['tag'])}"
+    else:
+        base = 0 if (kind == "teapot" and rec.get("teapot_day") == day) else ARCADE_BASE_POINTS.get(kind, 0)
+        rec["teapot_day"] = day if kind == "teapot" else rec.get("teapot_day", "")
+        pts = base * mult
+        rec["daily_pts"], rec["total_pts"] = int(rec.get("daily_pts") or 0) + pts, int(rec.get("total_pts") or 0) + pts
+        rec["coins"] = int(rec.get("coins") or 0) + (1 if kind == "jukebox" else 0)
+        lbl = f"#{int(arg)}" if kind == "jukebox" else ("911" if kind == "optics" else ("418" if kind == "teapot" else kind.upper()))
+    rec["last_cmd"], rec["updated_at"], ld["day"] = lbl, eff_ts, day
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    lp.with_suffix(".tmp").write_text(json.dumps(ld, indent=2) + "\n", encoding="utf-8")
+    lp.with_suffix(".tmp").replace(lp)
+    snap = build_arcade_leaderboard_snapshot(ld, today_s=day, saw_mult=mult)
+    if push_remote:
+        _sync_honeybot_leaderboard(snap)
+    if ledger_path is None:
+        print(f"[{_ytlog_ts()}] 🕹️ [ARCADE] {rec['tag']} +{pts} pts (x{mult}) -> {rec['daily_pts']} pts [{lbl}]", flush=True)
+    return {"tag": rec["tag"], "pts_added": pts, "daily_pts": rec["daily_pts"], "mult": mult, "snapshot": snap}
 
 
 def parse_allowlisted_chat_command(raw_text: str, playable_ids=None):
@@ -353,18 +446,24 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None):
         return ("menu", None)
     if _CHAT_RESTART_RE.match(s):
         return ("restart", None)
+    if _CHAT_TEAPOT_RE.match(s):
+        return ("teapot", 418)
+    if m_tag := _CHAT_TAG_RE.match(s):
+        return ("tag", sanitize_arcade_tag(m_tag.group(1)))
     m_num = _CHAT_STORY_NUM_RE.match(s)
     if m_num:
         story_id = int(m_num.group(1))
         if story_id == 911:
             return ("optics", None)
+        if story_id == 418:
+            return ("teapot", 418)
         allowed = set(_get_playable_story_ids() if playable_ids is None else playable_ids)
         if story_id in allowed:
             return ("jukebox", story_id)
     return None
 
 
-def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False) -> bool:
+def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag: str = "") -> bool:
     """Dispatch a validated ('optics'|'menu'|'jukebox', arg) tuple to Honeybot with per-kind cooldown guard."""
     global _last_chat_cmd_ts
     import subprocess
@@ -378,7 +477,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False) -> bool
             print(f"[{_ytlog_ts()}] ⚠️ [CHAT STORY] Story #{int(arg)} is not in playable _abstracts ({sorted(playable, reverse=True)[:8]})", flush=True)
             return False
     now_ts = time.time()
-    cooldown_s = YT_CHAT_RESTART_COOLDOWN if kind == "restart" else YT_CHAT_CMD_COOLDOWN
+    cooldown_s = 5 if kind == "tag" else (YT_CHAT_RESTART_COOLDOWN if kind == "restart" else YT_CHAT_CMD_COOLDOWN)
     last_kind_ts = float(_last_chat_cmd_by_kind.get(kind) or 0.0)
     if not dry_run and last_kind_ts > 0 and (now_ts - last_kind_ts) < cooldown_s:
         rem = int(cooldown_s - (now_ts - last_kind_ts))
@@ -395,11 +494,10 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False) -> bool
             "mv ~/www/mikelev.in/.restart_request.tmp ~/www/mikelev.in/.restart_request"
         )
     elif kind == "jukebox":
-        jb_json = json.dumps({"index": int(arg), "ts": int(now_ts)})
-        remote_cmd = (
-            f"printf '%s\\n' {jb_json!r} > ~/www/mikelev.in/.jukebox_request.tmp && "
-            "mv ~/www/mikelev.in/.jukebox_request.tmp ~/www/mikelev.in/.jukebox_request"
-        )
+        jb_json = json.dumps({"index": int(arg), "ts": int(now_ts), **({"dj_tag": dj_tag} if dj_tag else {})})
+        remote_cmd = f"printf '%s\\n' {jb_json!r} > ~/www/mikelev.in/.jukebox_request.tmp && mv ~/www/mikelev.in/.jukebox_request.tmp ~/www/mikelev.in/.jukebox_request"
+    elif kind in ("tag", "teapot"):
+        remote_cmd = ""
     else:
         return False
     if dry_run:
@@ -414,12 +512,10 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False) -> bool
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-    subprocess.Popen(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", HONEYBOT_SSH_HOST, remote_cmd],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    if kind == "teapot":
+        _play_honeybot_stream_chime("up", enabled=True)
+    if remote_cmd:
+        subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", HONEYBOT_SSH_HOST, remote_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(f"[{_ytlog_ts()}] 🎛️ [CHAT TRIGGER] Actuated allowlisted command: {kind} {arg or ''}".rstrip(), flush=True)
     return True
 
@@ -507,6 +603,7 @@ def _fetch_yt_chat_messages(continuation):
             messages.append({
                 "id": msg_id,
                 "author": author,
+                "author_channel_id": str(renderer.get("authorExternalChannelId") or ""),
                 "text": text,
                 "timestamp_usec": str(renderer.get("timestampUsec") or ""),
             })
@@ -2368,6 +2465,7 @@ def run_youtube_watch(
         return 0
     peak_viewers = max(peak_viewers, int(state["concurrent_viewers"] or 0))
     _sync_honeybot_viewers(state["concurrent_viewers"], running=True, video_id=state["video_id"], peak=peak_viewers, push_remote=True)
+    _sync_honeybot_leaderboard()
     for m in state["chat_messages"]:
         seen_ids.add(m["id"])
     global _active_presence_machine
@@ -2627,8 +2725,13 @@ def run_youtube_watch(
                 seen_ids.add(msg["id"])
                 last_activity_ts = now
                 parsed_cmd = parse_allowlisted_chat_command(msg["text"])
-                cmd_fired = _actuate_allowlisted_chat_command(parsed_cmd) if parsed_cmd is not None else False
-                if _is_self_chat_author(msg["author"], state.get("author")):
+                is_self = _is_self_chat_author(msg["author"], state.get("author"))
+                pid = _arcade_player_id(msg.get("author_channel_id", ""), msg["author"], persist_salt=False) if parsed_cmd else ""
+                dj_t = (((_read_json_dict(ARCADE_LEDGER_FILE).get("players") or {}).get(pid)) or {}).get("tag") or sanitize_arcade_tag(msg["author"])
+                cmd_fired = _actuate_allowlisted_chat_command(parsed_cmd, dj_tag=dj_t) if parsed_cmd is not None else False
+                if cmd_fired and (not is_self or _parse_yt_bool(os.environ.get("PIPULATE_ARCADE_ALLOW_SELF", ""), False)):
+                    record_arcade_chat_action(msg, parsed_cmd, now_ts=now)
+                if is_self:
                     continue
                 yt_pulses.extend(
                     _build_yt_chat_pulses(
