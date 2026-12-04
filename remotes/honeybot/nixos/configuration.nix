@@ -679,6 +679,19 @@ in
       locations."= /brain.zip" = {
         extraConfig = "alias /home/mike/www/qamy.ai/brain.zip;";
       };
+      locations."= /stories" = {
+        return = "301 https://sunpug.io/stories/";
+      };
+      locations."^~ /stories/" = {
+        extraConfig = ''
+          add_header Vary "Accept" always;
+          if ($serve_markdown) {
+              rewrite ^(.*)/$ $1/index.md break;
+              rewrite ^(.*)/([^/.]+)$ $1/$2/index.md break;
+          }
+          try_files $uri $uri/index.html $uri/index.md =404;
+        '';
+      };
       locations."/" = {
         extraConfig = ''
           add_header Vary "Accept" always;

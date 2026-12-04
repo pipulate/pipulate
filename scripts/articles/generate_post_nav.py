@@ -36,6 +36,21 @@ import common
 OUTPUT_NAME = "post_nav.json"
 AUDIO_CACHE_DIR = Path.home() / ".cache" / "pipulate" / "good_reads_audio"
 _BTN_JS = "var box=this.closest('.good-reads-audio'),au=box.querySelector('audio');box.querySelectorAll('button[data-src]').forEach(function(b){b.style.background='transparent';b.style.color='inherit';});this.style.background=this.dataset.bg;this.style.color='#0b0f17';if(au.getAttribute('src')!==this.dataset.src){au.setAttribute('src',this.dataset.src);au.load();au.play();}else{au.paused?au.play():au.pause();}"
+_MEDIA_SESSION_JS = (
+    "var box=this.closest('.good-reads-audio'),au=this,ms=navigator.mediaSession;"
+    "if(ms&&box){"
+    "var og=document.querySelector('meta[property=\"og:image\"]'),"
+    "cur=au.getAttribute('src'),artist='MikeLev.in Good-Reads';"
+    "box.querySelectorAll('button[data-src]').forEach(function(b){if(b.dataset.src===cur&&b.dataset.artist)artist=b.dataset.artist;});"
+    "if(typeof MediaMetadata!=='undefined'){"
+    "ms.metadata=new MediaMetadata({title:box.dataset.title||document.title,artist:artist,album:'MikeLev.in Audio Studio',artwork:og&&og.content?[{src:og.content}]:[]});"
+    "}"
+    "ms.setActionHandler('previoustrack',box.dataset.prev?function(){location.href=box.dataset.prev;}:null);"
+    "ms.setActionHandler('nexttrack',box.dataset.next?function(){location.href=box.dataset.next;}:null);"
+    "ms.setActionHandler('seekbackward',function(d){au.currentTime=Math.max(0,au.currentTime-((d&&d.seekOffset)||15));});"
+    "ms.setActionHandler('seekforward',function(d){au.currentTime=Math.min(au.duration||1e9,au.currentTime+((d&&d.seekOffset)||15));});"
+    "}"
+)
 
 def _fmt_dur(sec) -> str:
     if not sec or float(sec) <= 0:
@@ -43,18 +58,19 @@ def _fmt_dur(sec) -> str:
     s = int(round(float(sec)))
     return f"{s // 3600}h {(s % 3600) // 60:02d}m" if s >= 3600 else f"{max(1, s // 60)}m {s % 60:02d}s"
 
-def _build_audio_bar_html(norma_url: str, raw_url: str, n_dur: str = "", r_dur: str = "") -> str:
-    tracks = [(u, lbl, bg, brd) for u, lbl, bg, brd in (
-        (norma_url, f"🎭 Norma 3-Voice ({n_dur})" if n_dur else "🎭 Norma 3-Voice", "#f59e0b", "rgba(245,158,11,0.6)"),
-        (raw_url, f"🎙️ Unabridged Ryan ({r_dur})" if r_dur else "🎙️ Unabridged Ryan", "#06b6d4", "rgba(6,182,212,0.6)"),
+def _build_audio_bar_html(norma_url: str, raw_url: str, n_dur: str = "", r_dur: str = "", title: str = "", prev_url: str = "", next_url: str = "") -> str:
+    tracks = [(u, lbl, bg, brd, art) for u, lbl, bg, brd, art in (
+        (norma_url, f"🎭 Norma 3-Voice ({n_dur})" if n_dur else "🎭 Norma 3-Voice", "#f59e0b", "rgba(245,158,11,0.6)", "Norma · Mike · Shipmunk"),
+        (raw_url, f"🎙️ Unabridged Ryan ({r_dur})" if r_dur else "🎙️ Unabridged Ryan", "#06b6d4", "rgba(6,182,212,0.6)", "Unabridged Journal (Ryan)"),
     ) if u]
     if not tracks:
         return ""
     btns = "".join(
-        f'<button type="button" data-src="{html.escape(u, quote=True)}" data-bg="{bg}" style="cursor:pointer;padding:0.3rem 0.78rem;border-radius:999px;border:1px solid {brd};font-weight:700;font-size:0.85rem;background:{bg if i == 0 else "transparent"};color:{"#0b0f17" if i == 0 else "inherit"};" onclick="{_BTN_JS}">{html.escape(lbl)}</button>'
-        for i, (u, lbl, bg, brd) in enumerate(tracks)
+        f'<button type="button" data-src="{html.escape(u, quote=True)}" data-bg="{bg}" data-artist="{html.escape(art, quote=True)}" style="cursor:pointer;padding:0.3rem 0.78rem;border-radius:999px;border:1px solid {brd};font-weight:700;font-size:0.85rem;background:{bg if i == 0 else "transparent"};color:{"#0b0f17" if i == 0 else "inherit"};" onclick="{_BTN_JS}">{html.escape(lbl)}</button>'
+        for i, (u, lbl, bg, brd, art) in enumerate(tracks)
     )
-    return f'<div class="good-reads-audio" role="region" aria-label="Article audio player" style="margin:0.75rem 0 0.5rem;padding:0.75rem 1rem;border:1px solid rgba(56,189,248,0.32);border-radius:10px;background:rgba(13,17,23,0.72);"><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0.55rem;font-size:0.9rem;"><span style="font-weight:700;letter-spacing:0.04em;text-transform:uppercase;font-size:0.75rem;opacity:0.78;margin-right:0.2rem;">🎧 Listen:</span>{btns}</div><audio controls preload="metadata" src="{html.escape(tracks[0][0], quote=True)}" style="width:100%;height:36px;margin-top:0.55rem;display:block;"></audio></div>'
+    box_attrs = f' data-title="{html.escape(title, quote=True)}" data-prev="{html.escape(prev_url, quote=True)}" data-next="{html.escape(next_url, quote=True)}"'
+    return f'<div class="good-reads-audio" role="region" aria-label="Article audio player"{box_attrs} style="margin:0.75rem 0 0.5rem;padding:0.75rem 1rem;border:1px solid rgba(56,189,248,0.32);border-radius:10px;background:rgba(13,17,23,0.72);"><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0.55rem;font-size:0.9rem;"><span style="font-weight:700;letter-spacing:0.04em;text-transform:uppercase;font-size:0.75rem;opacity:0.78;margin-right:0.2rem;">🎧 Listen:</span>{btns}</div><audio controls preload="metadata" src="{html.escape(tracks[0][0], quote=True)}" onplay="{html.escape(_MEDIA_SESSION_JS, quote=True)}" style="width:100%;height:36px;margin-top:0.55rem;display:block;"></audio></div>'
 
 def _sync_trimnoir_audio_surface(repo_root: Path, audio_root: Path) -> None:
     layout_p, anchor = repo_root / "_layouts" / "post.html", '  <div style="text-align: center; margin-top: 2rem; font-size: 0.85em; opacity: 0.8;">'
@@ -135,7 +151,7 @@ def build_nav(metadata: list, per_page: int = 10, posts_dir: Path | None = None,
             entry["norma_audio_url"] = f"/audio/norma/{slug}.mp3"
         if has_ra:
             entry["raw_audio_url"] = f"/audio/raw/{slug}.mp3"
-        if au_bar := _build_audio_bar_html(entry.get("norma_audio_url", ""), entry.get("raw_audio_url", ""), _fmt_dur((audio_mf.get(f"norma/{slug}") or {}).get("duration_s")), _fmt_dur((audio_mf.get(f"raw/{slug}") or {}).get("duration_s"))):
+        if au_bar := _build_audio_bar_html(entry.get("norma_audio_url", ""), entry.get("raw_audio_url", ""), _fmt_dur((audio_mf.get(f"norma/{slug}") or {}).get("duration_s")), _fmt_dur((audio_mf.get(f"raw/{slug}") or {}).get("duration_s")), title=str(item.get("title") or ""), prev_url=(entry.get("prev") or {}).get("url", ""), next_url=(entry.get("next") or {}).get("url", "")):
             entry["audio_html"] = au_bar
         cur_pg = (i // per_page) + 1
         entry["rank"] = i + 1
