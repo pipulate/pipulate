@@ -1488,7 +1488,7 @@ class PromptBuilder:
         is_article = (title == "Full Article Content")
         is_shard = (title == "Holographic Context Shards")
         # § THE FILTER THAT ATE THE EVIDENCE: exempt diff and lint payload channels from generator 'error'/'skipping' filters.
-        is_telemetry = title in ("Recent Git Diff Telemetry", "Static Analysis Diagnostics")
+        is_telemetry = title in ("Recent Git Diff Telemetry", "Static Analysis Diagnostics", "Live Origin Wire Telemetry")
         content_is_valid = bool(content)
         filter_passed = "error" not in content.lower() and "skipping" not in content.lower()
         if content_is_valid and (is_narrative or is_article or is_shard or is_telemetry or filter_passed):
@@ -1590,7 +1590,7 @@ class PromptBuilder:
     def _build_telemetry_content(self) -> str:
         """Render Static Analysis Diagnostics and Recent Git Diff Telemetry in their own payload section."""
         parts = []
-        for title in ("Static Analysis Diagnostics", "Recent Git Diff Telemetry"):
+        for title in ("Static Analysis Diagnostics", "Live Origin Wire Telemetry", "Recent Git Diff Telemetry"):
             data = self.auto_context.get(title)
             if data and data.get('content', '').strip():
                 parts.append(f"## {title}\n{data['content'].strip()}")
@@ -2470,6 +2470,109 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
             f"... [Git diff telemetry capped at {max_bytes:,} of {diff_bytes:,} bytes]"
         )
     return label, raw_diff
+
+
+_WIRE_LOG_LINE_RE = re.compile(
+    r'^(?P<ip>[0-9a-fA-F:.]+)\s+\S+\s+\S+\s+\[(?P<time>[^\]]+)\]\s+"(?P<req>[^"]*)"\s+'
+    r'(?P<status>\d{3})\s+(?P<bytes>\d+|-)(?:\s+"(?P<ref>[^"]*)"\s+"(?P<ua>[^"]*)")?(?P<rest>.*)$'
+)
+_WIRE_LOCAL_IP_RE = re.compile(r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::1$|fe80:|f[cd][0-9a-f]{2}:)", re.I)
+_WIRE_PIRATE_RE = re.compile(r"(?:/wp-(?:admin|login|content|includes|json)|xmlrpc\.php|/\.(?:env|git|aws|ssh)|phpmyadmin|vendor/phpunit|actuator|cgi-bin|rest_route=|\.(?:php\d?|asp|aspx|jsp|env|sql)(?:$|\?|/))", re.I)
+_WIRE_SUBRES_RE = re.compile(r"\.(?:css|js|mjs|woff2?|ttf|eot|png|jpe?g|gif|webp|ico|svg|map)$", re.I)
+_WIRE_ALLOWED_SRC = frozenset({"youtube", "linkedin", "fb", "facebook", "x", "twitter", "discord", "a+href", "llms.txt", "link+rel", "rfc9110", "content_neg", "install"})
+_WIRE_SRC_ALIAS = {"li": "linkedin", "yt": "youtube"}
+_WIRE_BOT_RE = re.compile(r"\b(GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-Web|Googlebot|GoogleOther|Bingbot|Applebot|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|meta-externalagent|meta-webindexer|facebookexternalhit|Twitterbot|LinkedInBot|Discordbot|AhrefsBot|SemrushBot|ExaSearchBot|DesearchBot|FeedBurner|[A-Za-z0-9._-]*(?:bot|spider|crawler|fetcher|archiver|httpx|requests|aiohttp|urllib|go-http-client|python)[A-Za-z0-9._-]*)", re.I)
+
+
+def _is_honeybot_wire_configured() -> bool:
+    """True in <0.1ms only when local operator config/mux/override points at an Observatory log."""
+    if os.environ.get("PIPULATE_DISABLE_WIRE_TELEMETRY", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    if local_log := os.environ.get("PIPULATE_ACCESS_LOG_FILE", "").strip():
+        return os.path.isfile(os.path.expanduser(local_log))
+    if os.environ.get("PIPULATE_HONEYBOT_HOST", "").strip() or os.path.exists(f"/tmp/pipulate-hb-mux-{getattr(os, 'getuid', lambda: 0)()}"):
+        return True
+    try:
+        if HONEYBOT_CACHE_FILE.is_file() and json.loads(HONEYBOT_CACHE_FILE.read_text(encoding="utf-8")).get("ok"):
+            return True
+        ssh_cfg = Path.home() / ".ssh" / "config"
+        return bool(ssh_cfg.is_file() and re.search(r"(?mi)^\s*Host\s+.*\bhoneybot\b", ssh_cfg.read_text(encoding="utf-8", errors="ignore")))
+    except Exception:
+        return False
+
+
+def _collect_honeybot_wire_telemetry(window_lines: int = 250, tail_n: int = 12) -> Tuple[str, str]:
+    """Return (heading, body) for PII-masked Honeybot access.log stats + tail, or ('', '') silently."""
+    if not _is_honeybot_wire_configured():
+        return "", ""
+    from collections import Counter
+    try:
+        if local_log := os.environ.get("PIPULATE_ACCESS_LOG_FILE", "").strip():
+            raw_lines = Path(os.path.expanduser(local_log)).read_text(encoding="utf-8", errors="replace").splitlines()[-window_lines:]
+        else:
+            host = os.environ.get("PIPULATE_HONEYBOT_HOST", HONEYBOT_SSH_HOST).strip() or HONEYBOT_SSH_HOST
+            mux = f"/tmp/pipulate-hb-mux-{getattr(os, 'getuid', lambda: 0)()}"
+            res = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "ControlMaster=auto",
+                 "-o", f"ControlPath={mux}", "-o", "ControlPersist=300", host, f"tail -n {int(window_lines)} /var/log/nginx/access.log"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False,
+            )
+            raw_lines = res.stdout.splitlines()[-window_lines:] if (res.returncode == 0 and res.stdout) else []
+    except Exception:
+        return "", ""
+    st_c, cls_c, bot_c, host_c, nets, tail_rows = Counter(), Counter(), Counter(), Counter(), set(), []
+    tot_bytes = md_n = rag_n = dye_n = hits = 0
+    t_first = t_last = ""
+    for ln in raw_lines:
+        m = _WIRE_LOG_LINE_RE.match(ln.strip())
+        if not m or _WIRE_LOCAL_IP_RE.search(m.group("ip")):
+            continue
+        ip_raw, tm_full, ua, rest = m.group("ip"), m.group("time"), (m.group("ua") or "").strip(), (m.group("rest") or "")
+        m4 = re.match(r"^(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}$", ip_raw)
+        masked_ip = f"{m4.group(1)}.*.*" if m4 else "ipv6:*"
+        nets.add(masked_ip if m4 else ":".join(ip_raw.split(":")[:2]))
+        hms = tm_full.split(":", 1)[1].split()[0] if ":" in tm_full else tm_full[:8]
+        t_first, t_last = (t_first or hms), hms
+        req_p = (m.group("req") or "").split()
+        method, raw_p = (req_p[0] if req_p else "GET")[:6], (req_p[1] if len(req_p) >= 2 else "/")
+        raw_p = ("/" + raw_p.split("://", 1)[1].partition("/")[2]) if "://" in raw_p else raw_p
+        base_p, _, qs = raw_p.partition("?")
+        src_v = next((_WIRE_SRC_ALIAS.get(v.lower(), v.lower()) for kv in (qs.split("&") if qs else ()) for k, _, v in (kv.partition("="),) if k.lower() in ("src", "utm_source") and _WIRE_SRC_ALIAS.get(v.lower(), v.lower()) in _WIRE_ALLOWED_SRC), "")
+        paid_v = any(k.lower() == "paid" and v.lower() not in ("0", "false", "no", "") for kv in (qs.split("&") if qs else ()) for k, _, v in (kv.partition("="),))
+        clean_q = "&".join(([f"src={src_v}"] if src_v else []) + (["paid=1"] if paid_v else []))
+        clean_p, status = (f"{base_p}?{clean_q}" if clean_q else (base_p or "/")), int(m.group("status"))
+        tot_bytes += int(m.group("bytes")) if m.group("bytes").isdigit() else 0
+        served_md = bool((md_m := re.search(r"MarkdownServed:([01])", rest)) and md_m.group(1) == "1")
+        h_raw = re.sub(r"^w{3}\.", "", ((h_m := re.search(r'Host:"([^"]*)"', rest)) and h_m.group(1) or "").strip().lower().split(":", 1)[0].rstrip("."))
+        host_lbl = h_raw if (h_raw and h_raw != "-" and not re.match(r"^\d+(\.\d+)+$", h_raw) and re.match(r"^[a-z0-9.-]+$", h_raw)) else "mikelev.in"
+        host_c[host_lbl] += 1
+        hits += 1
+        st_c["418" if status == 418 else f"{status // 100}xx"] += 1
+        is_pirate = (status == 418) or bool(_WIRE_PIRATE_RE.search(raw_p)) or bool(re.search(r"\b(?:sqlmap|nikto|nmap|masscan|zgrab|nuclei|wpscan)\b", ua, re.I))
+        is_cli, is_rag = bool(re.match(r"^(?:curl|Wget|fetch\s+libfetch|sunpug-installer)/", ua, re.I)), any(x in ua.lower() for x in ("chatgpt-user", "claude-user", "claude-web", "perplexity-user"))
+        bm = _WIRE_BOT_RE.search(ua)
+        bot_tok = bm.group(1) if (bm and bm.group(1).lower() not in ("mozilla", "applewebkit", "safari", "chrome", "gecko", "mobile")) else ""
+        cls_k = "pirate" if is_pirate else ("cli" if is_cli else ("bot" if (bot_tok or is_rag) else "human"))
+        cls_c[cls_k] += 1
+        if cls_k == "bot":
+            bot_c[bot_tok or "RAG-Agent"] += 1
+        is_md = (served_md or base_p.lower().endswith(".md")) and (200 <= status < 300)
+        md_n, rag_n, dye_n = md_n + int(is_md), rag_n + int(is_rag and 200 <= status < 300), dye_n + int(bool(src_v))
+        if not _WIRE_SUBRES_RE.search(base_p):
+            tags = "".join(["[418:PIRATE]" if status == 418 else ("[PIRATE]" if is_pirate else ""), "[MD]" if is_md else "", "[RAG]" if is_rag else "", f"[src={src_v}]" if src_v else "", "[CLI]" if is_cli else (f"[BOT:{bot_tok[:16]}]" if bot_tok else ("" if is_pirate else "[HUMAN]"))])
+            tail_rows.append(f"[{hms}] {host_lbl:<12s} {masked_ip:<12s} {status} {method:<4s} {clean_p[:58]:<58s} {tags}")
+    if not hits:
+        return "", ""
+    top_h, top_b = ", ".join(f"{h}({c})" for h, c in host_c.most_common(4)), (", ".join(f"{b}({c})" for b, c in bot_c.most_common(6)) or "none")
+    body = "\n".join([
+        f"Window   : {hits} non-local hits across {len(nets)} masked nets ({t_first}..{t_last}) | {tot_bytes / 1024:.1f} KB | hosts: {top_h}",
+        f"Statuses : 2xx={st_c['2xx']} · 3xx={st_c['3xx']} · 418_teapot={st_c['418']} · 4xx={st_c['4xx']} · 5xx={st_c['5xx']}",
+        f"Traffic  : human_browser={cls_c['human']} · bots={cls_c['bot']} · cli_pipes={cls_c['cli']} · pirate={cls_c['pirate']} | rfc9110_md={md_n} ({100.0 * md_n / hits:.1f}%) · live_rag={rag_n} · dyed={dye_n}",
+        f"Top Bots : {top_b}", "",
+        f"Recent Wire Tail (newest {min(tail_n, len(tail_rows))} non-subresource hits, PII-masked A.B.*.*, query junk stripped):",
+        *tail_rows[-tail_n:],
+    ])
+    return f"### Honeybot Origin `access.log` Snapshot (last {hits} non-local hits)", body
 
 
 # ============================================================================
@@ -3375,6 +3478,10 @@ def main():
             builder.add_auto_context("Recent Git Diff Telemetry", f"{diff_label}\n{fence}diff\n{raw_diff}\n{fence}")
     except Exception as e:
         logger.print(f"Warning: Failed to gather git diff telemetry: {e}")
+    wire_label, raw_wire = _collect_honeybot_wire_telemetry()
+    if raw_wire:
+        fence = "``" + "`"
+        builder.add_auto_context("Live Origin Wire Telemetry", f"{wire_label}\n{fence}text\n{raw_wire}\n{fence}")
 
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(prompt_content)
