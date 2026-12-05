@@ -79,7 +79,7 @@ def build_payload(target_config: dict) -> tuple[str, list[dict]]:
 
     print(f"📚 Extracting metadata from: {target_path}")
     if not target_path.exists():
-        print(f"ℹ️  {target_path} does not exist yet; generating seed manifest with 0 posts.")
+        print(f"ℹ️  {target_path} does not exist yet; generating skyhook manifest with 0 posts.")
         return "", []
 
     metadata = lsa.get_holographic_article_data(str(target_path))

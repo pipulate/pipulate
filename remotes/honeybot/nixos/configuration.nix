@@ -696,10 +696,10 @@ in
         extraConfig = ''
           add_header Vary "Accept" always;
           if ($new_uri) {
-              return 301 https://mikelev.in$new_uri;
+              return 302 https://mikelev.in$new_uri;
           }
           if (!-e $request_filename) {
-              return 301 https://mikelev.in$request_uri;
+              return 302 https://mikelev.in$request_uri;
           }
           if ($serve_markdown) {
               rewrite ^(.*)/$ $1/index.md break;
