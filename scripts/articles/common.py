@@ -440,7 +440,7 @@ def format_youtube_title(title):
     """Build a <=100-char YouTube Live title from the article title."""
     clean = " ".join(_yt_sanitize(title).split())
     if not clean:
-        return "LIVE: A.I. Fishtank Story-Time"
+        return "LIVE: A.I. Fishtank Pinball & Story-Time"
     prefixed = f"LIVE: {clean}"
     if len(prefixed) <= YT_TITLE_LIMIT:
         return prefixed
@@ -652,7 +652,7 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         f"🔭 Enterprise AI-Readiness & Edge Telemetry (RFC 9110 / ADNS / O2O): {base_url}/?src=youtube#consulting | Inspect workshop: curl -fsSL https://sunpug.io | less (Email: {CONTACT_EMAIL})",
         f"🧪 Test RFC 9110 in your terminal: curl -sI -H \"Accept: text/markdown\" {canonical_url}?src=rfc9110",
         "",
-        f"🐠 Now playing on A.I. Fishtank Story-Time: \"{clean_title}\" — Type RESTART, MENU, any Story # from the bottom bar, or 911 in live chat to take control!",
+        f"🐠🕹️ Now playing on A.I. Fishtank Pinball & Story-Time: \"{clean_title}\" — Bounce Claude, ChatGPT, Perplexity (or cloaked Grok!) off live web-log bumpers, or type TAG ABC, RESTART, MENU, any Story #, 418, or 911 in live chat!",
     ]
     if yt_meta:
         desc_parts.extend(["", yt_meta])
@@ -663,11 +663,12 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     desc_parts.extend([
         "",
         "---",
-        "🐠 About A.I. Fishtank Story-Time (24/7 Interactive NixOS Broadcast):",
+        "🐠🕹️ About A.I. Fishtank Pinball & Story-Time (24/7 Interactive NixOS Broadcast):",
         "You are watching live Nginx origin wire traffic and AI crawler behavior while 3-voice Story-Time plays.",
-        "• Take Control from Chat: Type RESTART to rewind the current story to the top, MENU for playable episodes, any Story # to switch stories, or 911 for a live 16-lens Optics check.",
-        "• Agents sending 'Accept: text/markdown' (RFC 9110) receive clean raw Markdown.",
-        "• Agents executing JavaScript trigger the DOM trapdoor sensor.",
+        "• Pull Back the Plunger (AI Bumpers): Prompt Claude, ChatGPT, or Perplexity with any mikelev.in URL to ring live RFC 9110 Markdown bumpers on screen, or fire Grok to spot a cloaked stealth fetch in the raw log tail.",
+        "• Take Control from Chat: Type TAG ABC (3-letter arcade initials), RESTART to rewind, MENU for playable episodes, any Story # to switch stories, 418 for the Teapot trap, or 911 for a live 16-lens Optics check.",
+        "• Defeat the Final Boss (Own the Pinball Machine): Snap two Raspberry Pis inline between your fiber ONT and home WiFi router via https://sunpug.io to run your own private DMZ + NixOS AI Observatory.",
+        "• Agents sending 'Accept: text/markdown' (RFC 9110) receive clean raw Markdown; agents executing JavaScript trigger the DOM trapdoor sensor.",
         "• Zero-Agent Airlock: Reproducible NixOS + Piper TTS player piano (chat reaches a human, never an LLM shell).",
         f"• Ephemeral Broadcast: Continuous streams over 12h are not archived by YouTube. Permanent text & code: {base_url}/latest",
         f"• AI Context Manifest: {base_url}/llms.txt",
@@ -689,7 +690,7 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     li_chat_cue = f"type {art_id}, MENU, RESTART, or 911 in chat" if (art_id and art_id in playable_ids) else "type MENU, RESTART, or 911 in chat"
     li_parts.extend([
         "",
-        f"🔴 Watch/Listen 24/7 on Honeybot Storytime ({li_chat_cue}): {live_door_base}?src=linkedin",
+        f"🔴 Play/Listen 24/7 on A.I. Fishtank Pinball & Storytime ({li_chat_cue}): {live_door_base}?src=linkedin",
         "🚲 Inspect the self-replicating Nix Flake workbench: curl -fsSL https://sunpug.io | less",
         f"🟣 Join the Founding 1,000 on Discord: {DEFAULT_DISCORD_INVITE_URL}",
         f"🔭 Enterprise AI-Readiness & Edge Telemetry (RFC 9110 / ADNS / O2O): {base_url}/?src=linkedin#consulting",

@@ -46,13 +46,13 @@ REPORT_H_MARGIN = 3
 REPORT_V_MARGIN = 2
 
 WHATS_HAPPENING_BEAT = (
-    "You are watching an unmasked HTTP origin wire — no vendor dashboard, no sampling, and no proxy hiding the bots. "
-    "First, let's nix — and nip in the bud right up front — the myth that you have to self-host in a closet to get this Matrix-rain visibility: "
-    "chained DNS and Cloudflare Orange two Orange CDN log streams unlock this exact first-party wire truth on any enterprise stack, "
-    "restoring the strategic intelligence lost to not-provided keyword blindness and browser-only JavaScript beacons. "
-    "Test this instrument live right now: open ChatGPT or Claude and ask a question about mikelev.in — "
-    "the second its retrieval agent hits this server, a yellow RAG badge lights up on screen and rings the physical bell in this studio. "
-    "Keep your screenshot key ready for the chart ahead, and join the Founding 1,000 practitioners at mikelev.in/discord."
+    "Welcome to A.I. Fishtank Story-Time — the 24-hour radio drama that doubles as live A.I. Fishtank Pinball on an unmasked HTTP origin wire. "
+    "Pull back the plunger and play right now: paste any mikelev.in link into Claude, Chat G P T, or Perplexity "
+    "and watch its retrieval agent bounce off our R F C 9110 Markdown bumpers and ring the studio bell on screen — "
+    "or fire Grok's cloaked stealth crawler and watch the raw server log catch it anyway. "
+    "You don't need a closet server for this visibility at work: chained D N S and Cloudflare Orange two Orange log streams unlock the same wire truth on any enterprise stack. "
+    "And if you defeat the Final Boss here, the grand prize is owning your own Pinball Machine — "
+    "snapping two Raspberry Pis inline behind your home fiber drop via SunPug.io, and joining the Founding 1,000 at mikelev.in/discord."
 )
 
 CURRENT_ARTICLE_BEAT = "{CURRENT_ARTICLE}"
@@ -75,7 +75,7 @@ NOTES_FROM_THE_WIRE_BEAT = (
     "Superintelligent Subcontractor, Shipmunk O'Theseus, difficult to follow — and that is understandable. "
     "What to do is grab the C D rom that comes with the book at MikeLev.in slash brain dot zip — "
     "a portable zip archive you download and drop into your favorite Web ChatBot A I, "
-    "be it Claude, Chat G P T, Google Gemini, or Grok — it doesn't matter. "
+    "be it Claude, Chat G P T, Perplexity, Google Gemini, or Grok — it doesn't matter. "
     "All will be made clear to you whichever one you choose. "
     "In the mysterious caverns below the Cloud castle, your odyssey continues against the awesome forces "
     "and Infanto-Rays that oppose your digital sovereignty — so be valiant, space warrior! "
@@ -136,9 +136,10 @@ STATION_SEGMENTS = [
 
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
-    "Future-proof yourself in the Age of A I. "
-    "Type any story number, 9 1 1, 4 1 8, or TAG plus three initials in live chat "
-    "to take control and put your initials on the daily arcade leaderboard."
+    "Play A.I. Fishtank Pinball live on YouTube! "
+    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our web-log bumpers, "
+    "or type any story number, 9 1 1, 4 1 8, or TAG plus three initials in live chat "
+    "to claim the daily Ready Player One leaderboard — on your way to building your own Dual-Pi Pinball Machine."
 )
 PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
 PODCAST_BRIDGE_LINE = (
@@ -150,7 +151,9 @@ PODCAST_BRIDGE_LINE = (
 
 def format_arcade_leader_callout(lb_path: str = "/tmp/honeybot_leaderboard.json", today_s: str = "") -> str:
     """Return spoken daily #1 arcade leader callout from /tmp/honeybot_leaderboard.json, or open-cabinet invite."""
-    import datetime as _dt, json as _json, re as _re_lb
+    import datetime as _dt
+    import json as _json
+    import re as _re_lb
     from pathlib import Path as _Path
     day = today_s or _dt.datetime.now().strftime("%Y-%m-%d")
     try:
@@ -1389,7 +1392,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
             )
 
     footer = Text.from_markup(
-        "[bold bright_white]🐠 Fishtank:[/bold bright_white] [bold #ffd700]MikeLev.in[/bold #ffd700] "
+        "[bold bright_white]🐠🕹️ Pinball:[/bold bright_white] [bold #ffd700]MikeLev.in[/bold #ffd700] "
         "[dim]│[/dim] [bold #38bdf8]💬 Chat:[/bold #38bdf8] [bold bright_white]Type Story #, 911, 418 or TAG ABC[/bold bright_white] "
         "[dim]│[/dim] [bold bright_green]Tools:[/bold bright_green] [bold bright_cyan]SunPug.io[/bold bright_cyan] "
         "[dim]│[/dim] [bold bright_magenta]Discord:[/bold bright_magenta] [bold bright_white]MikeLev.in/discord[/bold bright_white]"
