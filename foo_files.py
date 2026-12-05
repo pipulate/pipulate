@@ -1284,15 +1284,15 @@ foo_files.py      #  <-- THIS file. Content compiler router. Makes it very meta.
 # scripts/articles/generate_post_nav.py  # [1,174 tokens | 4,616 bytes]
 # assets/jekyll/common-packages.nix
 # assets/jekyll/consumer-fixture/flake.nix
-# assets/jekyll/seed/_config.yml
-# assets/jekyll/seed/Gemfile
-# assets/jekyll/seed/flake.nix
-# assets/jekyll/seed/index.md
-# assets/jekyll/seed/_includes/installer.html
-# assets/jekyll/seed/_layouts/default.html
-# assets/jekyll/seed/_layouts/page.html
-# assets/jekyll/seed/_layouts/post.html
-# assets/jekyll/seed/assets/main.css
+# assets/jekyll/skyhook/_config.yml
+# assets/jekyll/skyhook/Gemfile
+# assets/jekyll/skyhook/flake.nix
+# assets/jekyll/skyhook/index.md
+# assets/jekyll/skyhook/_includes/installer.html
+# assets/jekyll/skyhook/_layouts/default.html
+# assets/jekyll/skyhook/_layouts/page.html
+# assets/jekyll/skyhook/_layouts/post.html
+# assets/jekyll/skyhook/assets/main.css
 
 # The following Jekyll files pair well with the above to show how we start various forms of tracking, and as a transition into Honeybot Nginx Broadcast Studio & telemetry.
 # release.py
