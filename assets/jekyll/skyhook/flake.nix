@@ -1,5 +1,5 @@
 {
-  description = "Minimal Sovereign Jekyll Environment Flake (Zero-Minima, Dynamic Ruby ABI)";
+  description = "Jekyll Skyhook Environment Flake (Zero-Minima, Dynamic Ruby ABI)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

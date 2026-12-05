@@ -1,7 +1,8 @@
 ---
 layout: default
 ---
-{%- assign nav = site.data.post_nav[page.url] -%}
+{%- assign nav_key = page.canonical_raw_url | default: page.url -%}
+{%- assign nav = site.data.post_nav[nav_key] -%}
 {%- capture post_nav -%}
 {%- if nav %}
 <nav class="post-navigation" aria-label="Post navigation">
@@ -60,13 +61,15 @@ layout: default
     </p>
   </header>
 
+  {%- if nav.audio_html -%}
+  {{ nav.audio_html }}
+  {%- endif -%}
   <div style="text-align: center; margin-top: 1.5rem; font-size: 0.85em; opacity: 0.8;">
     <a href="{{ page.url | relative_url }}index.md?src=a+href" rel="alternate" type="text/markdown">🤖 Read Raw Markdown</a>
     {%- if page.gdoc_url %}
     • <a href="{{ page.gdoc_url }}" rel="alternate" type="application/vnd.google-apps.document">📄 Google Doc</a>
     {%- endif %}
   </div>
-  {{ post_nav }}
   <div itemprop="articleBody">
     {{ content }}
   </div>

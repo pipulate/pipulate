@@ -450,3 +450,19 @@ footer {
   border-color: #10b981;
   color: #ffffff;
 }
+
+/* Fixed-Position POSIX Arcade Surfing Deck */
+.arcade-nav-deck { box-sizing: border-box; margin: 0.45rem 0 1.1rem 0; padding: 0.5rem 0.65rem; border-radius: 10px; border: 1px solid rgba(56, 189, 248, 0.42); background: linear-gradient(135deg, #0d1117 0%, #161b22 100%); color: #e6edf3; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34); }
+.arcade-row { display: grid; grid-template-columns: 5.5rem 5.5rem minmax(0, 1fr) 5.5rem 5.5rem; align-items: center; gap: 0.4rem; height: 2.25rem; }
+.arcade-btn { box-sizing: border-box; width: 100%; display: inline-flex; align-items: center; justify-content: center; height: 2.1rem; padding: 0 0.35rem; border-radius: 7px; border: 1px solid rgba(88, 166, 255, 0.48); background: rgba(56, 139, 253, 0.16); color: #79c0ff !important; font-size: 0.78rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; overflow: hidden; }
+.arcade-btn:visited { color: #79c0ff !important; }
+.arcade-btn:hover { background: #1f6feb; border-color: #79c0ff; color: #ffffff !important; }
+.arcade-btn.is-disabled { opacity: 0.32; border-color: rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.03); color: #8b949e !important; pointer-events: none; }
+.arcade-center { display: flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 0; overflow: hidden; }
+.arcade-home-link { color: #ffffff !important; font-size: 0.8rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arcade-home-link:hover { color: #58a6ff !important; }
+.arcade-brain-chip { flex-shrink: 0; padding: 0.18rem 0.5rem; border-radius: 999px; border: 1px solid rgba(16, 185, 129, 0.58); background: rgba(16, 185, 129, 0.18); color: #34d399 !important; font-size: 0.7rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; }
+.arcade-brain-chip:hover { background: rgba(16, 185, 129, 0.32); color: #ffffff !important; }
+.arcade-keys { margin-top: 0.34rem; padding-top: 0.28rem; border-top: 1px solid rgba(255, 255, 255, 0.08); text-align: center; font-size: 0.68rem; line-height: 1.35; font-family: monospace; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arcade-keys kbd { padding: 0.04rem 0.28rem; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.07); color: #e6edf3; font-size: 0.66rem; }
+@media (max-width: 640px) { .arcade-row { grid-template-columns: 3.6rem 4.1rem minmax(0, 1fr) 4.1rem 3.6rem; gap: 0.25rem; } .arcade-btn { font-size: 0.7rem; padding: 0 0.2rem; } .arcade-brain-chip { display: none; } }

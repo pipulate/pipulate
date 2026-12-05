@@ -12,6 +12,7 @@ installer_url: "https://example.org"
 value_prop: ""
 enable_bot_trapdoor: true
 show_consulting_cta: false
+show_brain_chip: false
 
 author:
   name: Mike Levin

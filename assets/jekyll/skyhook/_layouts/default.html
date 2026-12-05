@@ -137,7 +137,56 @@
 <body>
 <main class="page-content" aria-label="Content">
 <button class="theme-toggle" id="theme-toggle" aria-label="Toggle Dark Mode"> ◑ </button>
-<div class="wrapper">{{ content }}<hr></div>
+{%- assign nav_lookup_url = page.canonical_raw_url | default: page.url -%}
+{%- assign pnav_meta = site.data.post_nav._meta -%}
+{%- assign pnav_cur = site.data.post_nav[nav_lookup_url] -%}
+{%- assign total_posts = pnav_meta.total | default: site.posts.size -%}
+{%- assign per_p = pnav_meta.per_page | default: site.recent_posts_limit | default: 10 -%}
+{%- assign newest_u = pnav_meta.newest_url | default: site.posts.first.url | default: "" -%}
+{%- assign page2_u = pnav_meta.page2_url | default: "" -%}
+{%- assign nav_older10 = "" -%}{%- assign nav_prev1 = "" -%}{%- assign nav_next1 = "" -%}{%- assign nav_newer10 = "" -%}
+{%- if page.url == "/" -%}
+  {%- assign nav_older10 = page2_u -%}
+  {%- assign nav_prev1 = newest_u -%}
+  {%- if total_posts > 0 -%}
+    {%- assign shown_end = per_p -%}{%- if total_posts < shown_end -%}{%- assign shown_end = total_posts -%}{%- endif -%}
+    {%- assign nav_status = "🏠 Archive 1–" | append: shown_end | append: " of " | append: total_posts -%}
+  {%- else -%}
+    {%- assign nav_status = "🏠 " | append: site.title | truncate: 28 -%}
+  {%- endif -%}
+{%- elsif pnav_cur -%}
+  {%- assign nav_older10 = pnav_cur.older10_url | default: "" -%}
+  {%- assign nav_prev1 = pnav_cur.prev.url | default: "" -%}
+  {%- assign nav_next1 = pnav_cur.next.url | default: "/" -%}
+  {%- assign nav_newer10 = pnav_cur.newer10_url | default: "" -%}
+  {%- assign nav_status = "🏠 #" | append: pnav_cur.position | append: " of " | append: total_posts -%}
+{%- elsif is_post -%}
+  {%- assign nav_prev1 = page.previous.url | default: "" -%}
+  {%- assign nav_next1 = page.next.url | default: "/" -%}
+  {%- assign nav_status = "🏠 " | append: page.title | truncate: 28 -%}
+{%- elsif page.archive_page -%}
+  {%- assign nav_older10 = page.older10_url | default: "" -%}
+  {%- assign nav_prev1 = page.older_post_url | default: newest_u -%}
+  {%- assign nav_next1 = page.newer_post_url | default: "/" -%}
+  {%- assign nav_newer10 = page.newer10_url | default: "/" -%}
+  {%- assign nav_status = "🏠 Page " | append: page.archive_page | append: " / " | append: page.archive_total_pages -%}
+{%- else -%}
+  {%- assign nav_older10 = page2_u -%}
+  {%- assign nav_prev1 = page.first_article_url | default: newest_u -%}
+  {%- assign nav_next1 = "/" -%}
+  {%- assign nav_newer10 = "/" -%}
+  {%- assign nav_status = "🏠 " | append: page.title | truncate: 28 -%}
+{%- endif -%}
+<div class="wrapper"><nav id="arcade-nav-deck" class="arcade-nav-deck" aria-label="Fixed-position archive controls">
+  <div class="arcade-row">
+    {%- if nav_older10 != "" %}<a class="arcade-btn" data-nav="older10" href="{{ nav_older10 | relative_url }}" title="Jump 10 older ([ or Shift+H)">« -10</a>{% else %}<span class="arcade-btn is-disabled">« -10</span>{% endif -%}
+    {%- if nav_prev1 != "" %}<a class="arcade-btn" data-nav="prev1" href="{{ nav_prev1 | relative_url }}" rel="prev" title="Older dispatch (← or h)">← Prev</a>{% else %}<span class="arcade-btn is-disabled">← Prev</span>{% endif -%}
+    <div class="arcade-center"><a class="arcade-home-link" data-nav="home" href="{{ '/' | relative_url }}" title="Home (0)">{{ nav_status }}</a>{%- if site.show_brain_chip %}<a class="arcade-brain-chip" href="/brain.zip" download="brain.zip" title="Download brain.zip — Drop into any AI">📦 brain.zip</a>{%- endif %}</div>
+    {%- if nav_next1 != "" %}<a class="arcade-btn" data-nav="next1" href="{{ nav_next1 | relative_url }}" rel="next" title="Newer dispatch (→ or l)">Next →</a>{% else %}<span class="arcade-btn is-disabled">Next →</span>{% endif -%}
+    {%- if nav_newer10 != "" %}<a class="arcade-btn" data-nav="newer10" href="{{ nav_newer10 | relative_url }}" title="Jump 10 newer (] or Shift+L)">+10 »</a>{% else %}<span class="arcade-btn is-disabled">+10 »</span>{% endif -%}
+  </div>
+  <div class="arcade-keys"><kbd>h</kbd>/<kbd>←</kbd> Prev · <kbd>l</kbd>/<kbd>→</kbd> Next · <kbd>[</kbd>/<kbd>H</kbd> -10 · <kbd>]</kbd>/<kbd>L</kbd> +10 · <kbd>j</kbd>/<kbd>k</kbd> Scroll · <kbd>d</kbd>/<kbd>u</kbd> Page · <kbd>g</kbd>/<kbd>G</kbd> Top/End · <kbd>0</kbd> Home</div>
+</nav>{{ content }}<hr></div>
 </main>
 <footer>
     <a href="{{ '/' | relative_url }}">Home</a> |
@@ -194,6 +243,29 @@
       }
     }
   });
+  (function() {
+    document.addEventListener('keydown', function(ev) {
+      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var t = ev.target;
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'AUDIO'].indexOf(t.tagName) !== -1)) return;
+      var go = function(slot) {
+        var a = document.querySelector('#arcade-nav-deck a[data-nav="' + slot + '"]');
+        if (a && a.href) { ev.preventDefault(); window.location.href = a.href; }
+      };
+      var k = ev.key;
+      if (k === 'ArrowLeft' || k === 'h') go('prev1');
+      else if (k === 'ArrowRight' || k === 'l') go('next1');
+      else if (k === '[' || k === 'H') go('older10');
+      else if (k === ']' || k === 'L') go('newer10');
+      else if (k === '0') go('home');
+      else if (k === 'j') window.scrollBy({ top: 140, behavior: 'smooth' });
+      else if (k === 'k') window.scrollBy({ top: -140, behavior: 'smooth' });
+      else if (k === 'd') window.scrollBy({ top: Math.round(window.innerHeight * 0.55), behavior: 'smooth' });
+      else if (k === 'u') window.scrollBy({ top: -Math.round(window.innerHeight * 0.55), behavior: 'smooth' });
+      else if (k === 'g') window.scrollTo({ top: 0, behavior: 'smooth' });
+      else if (k === 'G') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+    });
+  })();
   {%- if site.enable_bot_trapdoor != false %}
   (function() {
     setTimeout(function() {
