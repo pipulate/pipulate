@@ -165,9 +165,9 @@ def _append_article_performance(script, article, is_latest=True, is_pinned=False
             "pace": "standard",
             "say": (
                 f"That concludes {article['title']}. {next_say}"
-                "Remember the two addresses: local-first A I-Readiness tools at SunPug.io, "
-                "and experience the long-form version of this story at MikeLev.in. "
-                "Join the Founding 1,000 at MikeLev.in/discord — "
+                "Ready to defeat the Final Boss and own your own Dual-Pi Pinball Machine? "
+                "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
+                "and join the Founding 1,000 at MikeLev.in/discord — "
                 "a human operator monitors this fishtank and can break in live."
             ),
         },
@@ -210,15 +210,15 @@ def get_script(breaking=False, jukebox_index=None, ab_slot=0):
             sub0 = f"{hdr} #{jb0}: {a0['raw_title']}" if (a0.get("raw_title") and jb0) else (f"Up Next: {a0['raw_title']}" if a0.get("raw_title") else "")
             role_s = "featured story" if is_pinned else ("our latest story" if other else "story")
             say0 = (
-                f"Greetings, entity. You are watching A.I. Fishtank Story-Time on Honeybot. "
-                f"Up next is {role_s} number {jb0}, titled: {a0['title']}."
+                f"Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
+                f"Pull back the plunger with Claude, Chat G P T, Perplexity, or cloaked Grok while we play {role_s} number {jb0}, titled: {a0['title']}."
                 if a0.get("title") and jb0
                 else (
-                    "Greetings, entity. You are watching A.I. Fishtank Story-Time on Honeybot. "
-                    "We are monitoring a home-hosted Nix O S web server and reading the latest Storytime entry."
+                    "Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
+                    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our live Nix O S web-log bumpers."
                 )
             )
-            script.append(("CARD", {"label": "A.I. FISHTANK\nSTORY-TIME", "subtitle": sub0, "say": say0}))
+            script.append(("CARD", {"label": "A.I. FISHTANK\nPINBALL", "subtitle": sub0, "say": say0}))
         if a0:
             _append_article_performance(script, a0, is_latest=(slot == 0), is_pinned=is_pinned, next_article=other)
         return script

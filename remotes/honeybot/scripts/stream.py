@@ -472,6 +472,7 @@ def _handle_restart_interrupt():
     """Stop BGM/overlays, announce rewind, and return ('RESTART', active_jukebox_index_or_None)."""
     stop_storytime_bgm()
     narrator.interrupt()
+    play_pinball_sfx("flipper")
     for pat in ("conjure_window_overlay", "patronus_visual_shield", "[f]alling_alice_overlay", MEDIA_OVERLAY_MARKER, "firefox"):
         subprocess.run(["pkill", "-f", pat], check=False)
     cur_jb = _active_article_meta.get("jukebox_index") if isinstance(_active_article_meta, dict) else None
@@ -576,6 +577,7 @@ _HOST_TRANSIENT_RE = (
     "we interrupt", "we now return", "scheduled station", "scheduled observatory",
     "scheduled fishtank", "fishtank notice", "welcome inside a.i. fishtank",
     "welcome inside a i fishtank", "welcome to a.i. fishtank", "welcome to a i fishtank",
+    "play a.i. fishtank", "play a i fishtank", "greetings, entity",
     "field note from the wire", "end of wire field note", "the story currently",
     "chat takeover", "switching now to story", "you can take control",
     "a new story was just published", "receiving updates", "minor maintenance", "signal check", "the article currently",
@@ -1568,6 +1570,41 @@ def stop_updating_music(proc):
         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
     except Exception:
         pass
+
+
+PINBALL_SFX_SLOTS = {
+    "plunger": "pinball_plunger.wav", "flipper": "pinball_flipper.wav",
+    "bumper": "pinball_bumper.wav", "reel": "pinball_reel.wav", "jackpot": "pinball_jackpot.wav",
+}
+
+
+def resolve_pinball_sfx(slot: str, extra_dirs=()) -> Path | None:
+    """Locate an optional CC0 pinball WAV in ~/.local/share/pipulate or assets/sounds/, else None."""
+    fname = PINBALL_SFX_SLOTS.get(str(slot or "").strip().lower())
+    if not fname:
+        return None
+    home_share = Path.home() / ".local" / "share" / "pipulate"
+    for d in (*tuple(Path(x) for x in (extra_dirs or ())), home_share, home_share / "sounds",
+              Path(__file__).resolve().parents[1] / "assets" / "sounds", Path(__file__).resolve().parents[3] / "assets" / "sounds"):
+        cand = d / fname
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
+def play_pinball_sfx(slot: str, extra_dirs=()) -> bool:
+    """Fire a non-blocking CC0 pinball foley WAV via aplay if installed on disk; silent no-op otherwise."""
+    if _shutting_down.is_set() or os.environ.get("HONEYBOT_NO_AUDIO") == "1":
+        return False
+    wav_p = resolve_pinball_sfx(slot, extra_dirs=extra_dirs)
+    if wav_p is None or not shutil.which("aplay"):
+        return False
+    cmd = ["timeout", "6", "aplay", "-q", "-D", "default", str(wav_p)] if shutil.which("timeout") else ["aplay", "-q", "-D", "default", str(wav_p)]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
 
 
 # --- The Storytime Ambient Background Loop (dripulate.wav) ---
@@ -2782,10 +2819,9 @@ _active_article_meta = {}
 TITTLE_BUMPER_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
-    "Future-proof yourself in the Age of A I. "
-    "Join us on this interactive YouTube live-streaming adventure. "
-    "Win the high-score on the daily leaderboard. "
-    "Bookmark this 24 by 7 live observatory to rejoin the game at any time."
+    "Play A.I. Fishtank Pinball live on YouTube! "
+    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our web-log bumpers, "
+    "claim the daily Ready Player One leaderboard, and build your own Dual-Pi Pinball Machine at SunPug.io."
 )
 MIN_TITTLE_BUMPER_GAP_SEC = 30.0
 TITTLE_BUMPER_LINES = (
@@ -2983,17 +3019,17 @@ def build_hud_circle_specs(mode: str = "OVERTURE", title: str = "") -> list:
     clean_mode = (mode or "OVERTURE").strip().upper()
     clean_title = (title or "our latest technical journal entry").strip()
     closing_line = (
-        f"Curtain up on Act One of: {clean_title}."
+        f"Pull back the plunger — curtain up on Act One of: {clean_title}."
         if clean_mode == "OVERTURE"
         else (
             f"That concludes our midpoint intermission for: {clean_title}. "
-            "Grab your free Sun Pug at Sun Pug dot eye oh, and join us on Discord at Mike L E V dot eye N slash discord."
+            "Ready to defeat the Final Boss and snap two Raspberry Pis inline as your own Pinball Machine? Start at Sun Pug dot eye oh, and join us at Mike L E V dot eye N slash discord."
         )
     )
     return [
         narrator._make_spec(
             "norma",
-            "Welcome inside A.I. Fishtank Story-Time. Swimming across the top glass is our live, unfiltered Engine X webserver where A I retrieval agents outpace human browsers and we take readings off the wire — the exact first-party edge telemetry enterprises unlock with chained D N S and Orange two Orange C D N streams. Orange marks A I agents, cyan tags external referrals, blue diamonds mark R F C 94 21 cryptographic signatures, and red unmasks exploit scanners.",
+            "Welcome inside A.I. Fishtank Story-Time — and live A.I. Fishtank Pinball! Swimming across the top glass is our unfiltered Engine X webserver: paste any Mike L E V dot eye N link into Claude, Chat G P T, or Perplexity to ring our R F C 91 10 Markdown bumpers live, or fire Grok's cloaked crawler and watch raw wire truth catch it anyway — the exact edge visibility enterprises unlock with chained D N S and Orange two Orange C D N streams.",
             "narrator",
             "inactive",
             "inactive",
@@ -3076,6 +3112,8 @@ def run_hud_circle_tour(mode: str, content, env, profile_dir) -> None:
         if clean_mode == "INTERMISSION":
             maybe_play_tittle_bumper(env, profile_dir, slot="pre_intermission")
             dispatch_cue("CARD", {"label": "MIDPOINT\nINTERMISSION", "say": "Midpoint intermission.", "duration": 10.0, "linger": 0.4}, env, profile_dir, pace_say=True)
+        else:
+            play_pinball_sfx("plunger")
         specs = build_hud_circle_specs(mode=clean_mode, title=title)
         _record_non_bumper_cue(len(specs))
         for spec in specs:
@@ -3783,6 +3821,7 @@ def run_rickroll_break(evt: dict, env, profile_dir) -> None:
     narrator.exclusive_mode.set()
     ensure_storytime_bgm_alive()
     try:
+        play_pinball_sfx("jackpot")
         dispatch_cue("CARD", {"label": roast["label"], "subtitle": roast["subtitle"], "say": roast["card_say"], "duration": 12.0, "linger": 0.35}, env, profile_dir, pace_say=True)
         if not (_shutting_down.is_set() or has_pending_update() or has_restart_pending()):
             for c_cmd, c_val in (vis, ("WAIT", 0.8), ("SAY", roast["roast_say"]), ("WAIT", 3.0)):
@@ -3878,6 +3917,7 @@ def perform_show(script):
             if jb_req:
                 stop_storytime_bgm()
                 narrator.interrupt()
+                play_pinball_sfx("plunger")
                 narrator.say(format_jukebox_takeover_line(jb_req, pending_dj))
                 try:
                     subprocess.run(["pkill", "firefox"], check=False)
@@ -4135,8 +4175,8 @@ def main():
 
     # Scene 3: The Deep Stream (Logs)
     NARRATOR_SAYS = (
-        "Now I read from inside the live A.I. Fishtank monitoring our origin wire. "
-        "Grab your own local-first Sun Pug at Sun Pug dot eye oh, or connect at Mike L E V dot eye N slash discord. "
+        "Now I read from inside the live A.I. Fishtank Pinball playfield monitoring our origin wire. "
+        "Bounce Claude, Chat G P T, Perplexity, or Grok off our bumpers, grab your own Sun Pug at Sun Pug dot eye oh, or connect at Mike L E V dot eye N slash discord. "
         "Now, curtain up on Story-Time! "
     )
     if not score:
