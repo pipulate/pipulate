@@ -2084,7 +2084,7 @@ apply.py
 # ============================================================================
 # Files tracked by git but not yet mixed into the palette above.
 # Move these into the active chapters to paint them onto the context canvas.
-# Coverage: 227/304 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
+# Coverage: 235/304 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
 
 # AGENTS.md  # [1,039 tokens | 4,223 bytes]
 # AUDIT.md  # [2,992 tokens | 13,897 bytes]
@@ -2104,14 +2104,6 @@ apply.py
 # apps/730_matplotlib.py  # [3,729 tokens | 16,436 bytes]
 # apps/810_webbrowser.py  # [2,813 tokens | 12,035 bytes]
 # apps/820_selenium.py  # [3,430 tokens | 15,032 bytes]
-# assets/jekyll/skyhook/_config.yml  # [322 tokens | 1,042 bytes]
-# assets/jekyll/skyhook/_includes/installer.html  # [357 tokens | 1,251 bytes]
-# assets/jekyll/skyhook/_layouts/default.html  # [2,210 tokens | 8,603 bytes]
-# assets/jekyll/skyhook/_layouts/page.html  # [60 tokens | 215 bytes]
-# assets/jekyll/skyhook/_layouts/post.html  # [918 tokens | 3,278 bytes]
-# assets/jekyll/skyhook/assets/main.css  # [3,370 tokens | 10,281 bytes]
-# assets/jekyll/skyhook/flake.nix  # [1,455 tokens | 5,731 bytes]
-# assets/jekyll/skyhook/index.md  # [348 tokens | 1,336 bytes]
 # assets/oz-effect-demo.html  # [3,847 tokens | 16,459 bytes]
 # assets/prompts/find404s.md  # [461 tokens | 2,105 bytes]
 # assets/prompts/llms_header.md  # [1,110 tokens | 5,129 bytes]
