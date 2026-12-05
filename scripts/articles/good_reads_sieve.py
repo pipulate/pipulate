@@ -109,7 +109,61 @@ def _md_to_html(md_body: str) -> str:
     return "\n".join(out)
 
 
-def _wrap_door_html(title: str, desc: str, canon_url: str, crumb_html: str, switcher_html: str, body_html: str) -> str:
+_SIEVE_NAV_CSS = (
+    "  .arcade-nav-deck { box-sizing: border-box; margin: 0.45rem 0 1.1rem; padding: 0.5rem 0.65rem; border-radius: 10px; border: 1px solid rgba(56,189,248,0.42); background: linear-gradient(135deg,#0d1117 0%,#161b22 100%); color: #e6edf3; box-shadow: 0 4px 14px rgba(0,0,0,0.34); font-family: system-ui,-apple-system,sans-serif; }\n"
+    "  .arcade-row { display: grid; grid-template-columns: 5.5rem 5.5rem minmax(0,1fr) 5.5rem 5.5rem; align-items: center; gap: 0.4rem; height: 2.25rem; }\n"
+    "  .arcade-btn { box-sizing: border-box; width: 100%; display: inline-flex; align-items: center; justify-content: center; height: 2.1rem; padding: 0 0.35rem; border-radius: 7px; border: 1px solid rgba(88,166,255,0.48); background: rgba(56,139,253,0.16); color: #79c0ff !important; font-size: 0.78rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; overflow: hidden; }\n"
+    "  .arcade-btn:visited { color: #79c0ff !important; } .arcade-btn:hover { background: #1f6feb; border-color: #79c0ff; color: #fff !important; } .arcade-btn.is-disabled { opacity: 0.32; border-color: rgba(255,255,255,0.14); background: rgba(255,255,255,0.03); color: #8b949e !important; pointer-events: none; }\n"
+    "  .arcade-center { display: flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 0; overflow: hidden; } .arcade-home-link { color: #fff !important; font-size: 0.8rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .arcade-home-link:hover { color: #58a6ff !important; }\n"
+    "  .arcade-brain-chip { flex-shrink: 0; padding: 0.18rem 0.5rem; border-radius: 999px; border: 1px solid rgba(16,185,129,0.58); background: rgba(16,185,129,0.18); color: #34d399 !important; font-size: 0.7rem; font-weight: 700; text-decoration: none !important; white-space: nowrap; } .arcade-brain-chip:hover { background: rgba(16,185,129,0.32); color: #fff !important; }\n"
+    "  .arcade-keys { margin-top: 0.34rem; padding-top: 0.28rem; border-top: 1px solid rgba(255,255,255,0.08); text-align: center; font-size: 0.68rem; line-height: 1.35; font-family: ui-monospace,monospace; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .arcade-keys kbd { padding: 0.04rem 0.28rem; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.07); color: #e6edf3; font-size: 0.66rem; }\n"
+    "  .post-navigation { display: flex; justify-content: space-between; align-items: stretch; gap: 0.75rem; margin: 1.75rem 0 1rem; font: 14px/1.35 system-ui,sans-serif; } .post-navigation a, .post-navigation .placeholder { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 0.55rem 0.75rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; color: #0f172a; text-decoration: none; }\n"
+    "  .post-navigation .nav-next { text-align: right; } .post-navigation a:hover { background: #0f172a; border-color: #0f172a; color: #fff; } .post-navigation .placeholder { background: none; border-color: transparent; } .post-navigation .nav-home { flex: 0 0 auto; align-self: center; font-weight: 700; } .post-navigation .nav-label { font-size: 0.78em; opacity: 0.72; } .post-navigation .nav-title { font-weight: 600; overflow-wrap: anywhere; }\n"
+    "  @media (max-width: 640px) { .arcade-row { grid-template-columns: 3.6rem 4.1rem minmax(0,1fr) 4.1rem 3.6rem; gap: 0.25rem; } .arcade-btn { font-size: 0.7rem; padding: 0 0.2rem; } .arcade-brain-chip { display: none; } .post-navigation { flex-direction: column; } .post-navigation .nav-next { text-align: left; } }\n"
+)
+_SIEVE_KEY_JS = (
+    "<script>(function(){document.addEventListener('keydown',function(ev){"
+    "if(ev.defaultPrevented||ev.ctrlKey||ev.metaKey||ev.altKey)return;"
+    "var t=ev.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT|AUDIO)$/.test(t.tagName)))return;"
+    "var go=function(s){var a=document.querySelector('#arcade-nav-deck a[data-nav=\"'+s+'\"]');if(a&&a.href){ev.preventDefault();window.location.href=a.href;}};"
+    "var k=ev.key;if(k==='ArrowLeft'||k==='h')go('prev1');else if(k==='ArrowRight'||k==='l')go('next1');"
+    "else if(k==='['||k==='H')go('older10');else if(k===']'||k==='L')go('newer10');else if(k==='0')go('home');"
+    "else if(k==='j')window.scrollBy({top:140,behavior:'smooth'});else if(k==='k')window.scrollBy({top:-140,behavior:'smooth'});"
+    "else if(k==='d')window.scrollBy({top:Math.round(window.innerHeight*0.55),behavior:'smooth'});else if(k==='u')window.scrollBy({top:-Math.round(window.innerHeight*0.55),behavior:'smooth'});"
+    "else if(k==='g')window.scrollTo({top:0,behavior:'smooth'});else if(k==='G')window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'});"
+    "});})();</script>"
+)
+_SIEVE_MEDIA_JS = (
+    "var box=this.closest('.sieve-audio'),au=this,ms=navigator.mediaSession;"
+    "if(ms&&box){if(typeof MediaMetadata!=='undefined'){ms.metadata=new MediaMetadata({title:box.dataset.title||document.title,artist:'Norma · Mike · Shipmunk',album:'SunPug.io Good-Reads'});}"
+    "ms.setActionHandler('previoustrack',box.dataset.prev?function(){location.href=box.dataset.prev;}:null);"
+    "ms.setActionHandler('nexttrack',box.dataset.next?function(){location.href=box.dataset.next;}:null);"
+    "ms.setActionHandler('seekbackward',function(d){au.currentTime=Math.max(0,au.currentTime-((d&&d.seekOffset)||15));});"
+    "ms.setActionHandler('seekforward',function(d){au.currentTime=Math.min(au.duration||1e9,au.currentTime+((d&&d.seekOffset)||15));});}"
+)
+def _build_arcade_deck_html(status_lbl: str, home_url: str, prev_u: str = "", next_u: str = "", old10_u: str = "", new10_u: str = "", show_brain: bool = False) -> str:
+    def _s(slot: str, u: str, lbl: str, tip: str, rel: str = "") -> str:
+        r_attr = f' rel="{rel}"' if rel else ""
+        return f'<a class="arcade-btn" data-nav="{slot}" href="{html.escape(u, quote=True)}"{r_attr} title="{html.escape(tip, quote=True)}">{lbl}</a>' if u else f'<span class="arcade-btn is-disabled">{lbl}</span>'
+    brain = '<a class="arcade-brain-chip" href="/brain.zip" download="brain.zip" title="Download brain.zip — Drop into any AI">📦 brain.zip</a>' if show_brain else ""
+    center = f'<div class="arcade-center"><a class="arcade-home-link" data-nav="home" href="{html.escape(home_url, quote=True)}" title="Index / Home (0)">{html.escape(status_lbl)}</a>{brain}</div>'
+    keys = '<div class="arcade-keys"><kbd>h</kbd>/<kbd>←</kbd> Prev · <kbd>l</kbd>/<kbd>→</kbd> Next · <kbd>[</kbd>/<kbd>H</kbd> -10 · <kbd>]</kbd>/<kbd>L</kbd> +10 · <kbd>j</kbd>/<kbd>k</kbd> Scroll · <kbd>d</kbd>/<kbd>u</kbd> Page · <kbd>g</kbd>/<kbd>G</kbd> Top/End · <kbd>0</kbd> Home</div>'
+    return f'<nav id="arcade-nav-deck" class="arcade-nav-deck" aria-label="Fixed-position archive controls"><div class="arcade-row">{_s("older10", old10_u, "« -10", "Jump 10 older ([ or Shift+H)")}{_s("prev1", prev_u, "← Prev", "Older dispatch (← or h)", "prev")}{center}{_s("next1", next_u, "Next →", "Newer dispatch (→ or l)", "next")}{_s("newer10", new10_u, "+10 »", "Jump 10 newer (] or Shift+L)")}</div>{keys}</nav>'
+def _build_post_nav(prev_t: str, prev_u: str, next_t: str, next_u: str, idx_u: str, idx_lbl: str) -> tuple[str, str]:
+    p_h = f'<a class="nav-prev" href="{html.escape(prev_u, quote=True)}" rel="prev"><span class="nav-label">← Previous</span><span class="nav-title">{html.escape(prev_t)}</span></a>' if prev_u else '<span class="nav-prev placeholder"></span>'
+    n_h = f'<a class="nav-next" href="{html.escape(next_u, quote=True)}" rel="next"><span class="nav-label">Next →</span><span class="nav-title">{html.escape(next_t)}</span></a>' if next_u else '<span class="nav-next placeholder"></span>'
+    md_nav = " · ".join(([f"[← {prev_t}]({prev_u})"] if prev_u else []) + [f"[{idx_lbl}]({idx_u})"] + ([f"[{next_t} →]({next_u})"] if next_u else []))
+    return f'<nav class="post-navigation" aria-label="Post navigation">{p_h}<a class="nav-home" href="{html.escape(idx_u, quote=True)}">{html.escape(idx_lbl)}</a>{n_h}</nav>', md_nav
+def _item_surf(urls: list[str], titles: list[str], i: int, idx_u: str, idx_lbl: str, show_brain: bool) -> tuple[str, str, str, str, str]:
+    tot = len(urls)
+    prev_u, newer_u = (urls[i + 1] if i + 1 < tot else ""), (urls[i - 1] if i > 0 else "")
+    deck_h = _build_arcade_deck_html(f"🏠 #{tot - i} of {tot}", idx_u, prev_u, newer_u or idx_u, urls[min(tot - 1, i + 10)] if i + 1 < tot else "", urls[max(0, i - 10)] if i > 0 else "", show_brain)
+    pnav_h, pnav_md = _build_post_nav(titles[i + 1] if i + 1 < tot else "", prev_u, titles[i - 1] if i > 0 else "", newer_u, idx_u, idx_lbl)
+    return prev_u, newer_u, deck_h, pnav_h, pnav_md
+def _idx_surf(urls: list[str], label: str, show_brain: bool) -> str:
+    tot = len(urls)
+    return _build_arcade_deck_html(f"🏠 {label} ({tot})", "/", urls[0] if tot else "", "/", urls[min(tot - 1, 10)] if tot > 1 else "", "", show_brain)
+def _wrap_door_html(title: str, desc: str, canon_url: str, crumb_html: str, switcher_html: str, body_html: str, nav_deck_html: str = "") -> str:
     esc_t, esc_d = html.escape(title), html.escape(desc, quote=True)
     return (
         f"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
@@ -127,9 +181,10 @@ def _wrap_door_html(title: str, desc: str, canon_url: str, crumb_html: str, swit
         "  .brain-box { margin: 2rem 0 1rem; padding: 0.8rem 1rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; font: 15px/1.45 system-ui, sans-serif; }\n"
         "  .pill-on { padding: 0.28rem 0.7rem; border-radius: 999px; background: #0f172a; color: #fff; font-weight: 700; }\n"
         "  .pill-off { padding: 0.28rem 0.7rem; border-radius: 999px; border: 1px solid #94a3b8; color: #0f172a; text-decoration: none; font-weight: 600; }\n"
-        "  .crumb { font: 14px/1.4 system-ui, sans-serif; color: #475569; margin-bottom: 0.75rem; }\n  .crumb a { color: #0f172a; }\n</style>\n"
-        f"</head>\n<body>\n<div class=\"crumb\">{crumb_html}</div>\n<h1>{esc_t}</h1>\n"
-        f"{switcher_html}\n{body_html}\n</body>\n</html>\n"
+        "  .crumb { font: 14px/1.4 system-ui, sans-serif; color: #475569; margin-bottom: 0.55rem; }\n  .crumb a { color: #0f172a; }\n"
+        + _SIEVE_NAV_CSS + "</style>\n"
+        f"</head>\n<body>\n<div class=\"crumb\">{crumb_html}</div>\n{nav_deck_html}\n<h1>{esc_t}</h1>\n"
+        f"{switcher_html}\n{body_html}\n{_SIEVE_KEY_JS}\n</body>\n</html>\n"
     )
 
 
@@ -240,12 +295,12 @@ def sync_good_read_editions(target_key: str, target_path: Path, verbose: bool = 
     return counts
 
 
-def _write_bimodal(out_dir: Path, title: str, desc: str, date_s: str, canon: str, crumb: str, sw_html: str, sw_md: str, md_body: str, foot_html: str = "", foot_md: str = "") -> None:
+def _write_bimodal(out_dir: Path, title: str, desc: str, date_s: str, canon: str, crumb: str, sw_html: str, sw_md: str, md_body: str, foot_html: str = "", foot_md: str = "", nav_deck_html: str = "") -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     md_doc = f"# {title}\n\n*{date_s}*" + (f" · {sw_md}" if sw_md else "") + f"\n\n{md_body}" + (f"\n\n---\n\n{foot_md}" if foot_md else "") + "\n"
     (out_dir / "index.md").write_text(md_doc, encoding="utf-8")
     body_h = f"<p style=\"color:#475569;font-size:0.9em;\">{html.escape(date_s)}</p>\n" + _md_to_html(md_body) + (f"\n{foot_html}" if foot_html else "")
-    (out_dir / "index.html").write_text(_wrap_door_html(title, desc, canon, crumb, sw_html, body_h), encoding="utf-8")
+    (out_dir / "index.html").write_text(_wrap_door_html(title, desc, canon, crumb, sw_html, body_h, nav_deck_html), encoding="utf-8")
 
 
 def _resolve_brief_pillars(p_meta: dict, e_meta: dict, title: str, body: str) -> set[str]:
@@ -263,7 +318,8 @@ def project_downstream_doors(posts_dir: Path, stage_root: Path = SIEVE_STAGE_DIR
     for sub in (sroot / "sunpug.io" / "stories", sroot / "rfc9110.org" / "briefs", sroot / "rfc9111.io" / "briefs"):
         if sub.exists():
             shutil.rmtree(sub)
-    sp_rows, rfc_rows = [], {"rfc9110.org": [], "rfc9111.io": []}
+    sp_origin = "https://" + "sunpug.io"
+    sp_items, sp_rows, rfc_items, rfc_rows = [], [], {"rfc9110.org": [], "rfc9111.io": []}, {"rfc9110.org": [], "rfc9111.io": []}
     candidates = []
     for md_p in pdir.glob("*.md"):
         if common._DATED_POST_RE.match(md_p.name) and ((pdir / "_abstracts" / md_p.name).is_file() or (pdir / "_briefs" / md_p.name).is_file()):
@@ -276,41 +332,48 @@ def project_downstream_doors(posts_dir: Path, stage_root: Path = SIEVE_STAGE_DIR
         n_meta, n_raw = _split_frontmatter(abs_p.read_text(encoding="utf-8", errors="replace")) if has_n else ({}, "")
         b_meta, b_raw = _split_frontmatter(brf_p.read_text(encoding="utf-8", errors="replace")) if has_b else ({}, "")
         if str(p_meta.get("sunpug", "true")).lower() not in ("false", "0", "no"):
-            sp_base = f"https://sunpug.io/stories/{slug}/"
-            crumb = '<a href="/">← Sun Pug</a> &middot; <a href="/stories/">Good-Reads</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
+            sp_base = f"{sp_origin}/stories/{slug}/"
             has_na = bool((na_p := AUDIO_CACHE_DIR / "norma" / f"{slug}.mp3").is_file() and na_p.stat().st_size > 0)
-            au_h = f'<div class="sieve-audio"><span>🎧 <strong>Listen (3-Voice Socratic Story):</strong> Norma · Mike · Shipmunk</span><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3"></audio></div>' if has_na else ""
-            sw_n = (f'<div class="sieve-bar"><span>Choose Depth:</span><span class="pill-on">🎭 Socratic Good-Read</span><a class="pill-off" href="/stories/{slug}/brief/">💼 Executive Brief</a></div>' if (has_n and has_b) else "") + au_h
-            sw_b = (f'<div class="sieve-bar"><span>Choose Depth:</span><a class="pill-off" href="/stories/{slug}/">🎭 Socratic Good-Read</a><span class="pill-on">💼 Executive Brief</span></div>' if (has_n and has_b) else "") + au_h
-            n_links_md = " · ".join(x for x in (f"[Executive Brief](/stories/{slug}/brief/)" if has_b else "", f"[Listen MP3](/audio/norma/{slug}.mp3)" if has_na else "") if x)
-            if has_n:
-                nt = _scrub_upstream(str(n_meta.get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io")
-                nd = _scrub_upstream(str(p_meta.get("meta_description") or p_meta.get("description") or ""), sp_base, "SunPug.io")
-                _write_bimodal(sroot / "sunpug.io" / "stories" / slug, nt, nd, date_s, sp_base, crumb, sw_n, n_links_md, _scrub_upstream(n_raw, sp_base, "SunPug.io"), _SUNPUG_BRAIN_HTML, _SUNPUG_BRAIN_MD)
-            if has_b:
-                bt = _scrub_upstream(str(b_meta.get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io")
-                bd = _scrub_upstream(str(b_meta.get("summary") or p_meta.get("meta_description") or ""), sp_base, "SunPug.io")
-                b_dest = (sroot / "sunpug.io" / "stories" / slug / "brief") if has_n else (sroot / "sunpug.io" / "stories" / slug)
-                _write_bimodal(b_dest, bt, bd, date_s, f"{sp_base}brief/" if has_n else sp_base, crumb, sw_b, f"[Socratic Good-Read](/stories/{slug}/)" if has_n else "", _scrub_upstream(b_raw, sp_base, "SunPug.io"), _SUNPUG_BRAIN_HTML, _SUNPUG_BRAIN_MD)
-            lead_t = _scrub_upstream(str((n_meta if has_n else b_meta).get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io")
+            nt = _scrub_upstream(str(n_meta.get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io") if has_n else ""
+            nd = _scrub_upstream(str(p_meta.get("meta_description") or p_meta.get("description") or ""), sp_base, "SunPug.io") if has_n else ""
+            bt = _scrub_upstream(str(b_meta.get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io") if has_b else ""
+            bd = _scrub_upstream(str(b_meta.get("summary") or p_meta.get("meta_description") or ""), sp_base, "SunPug.io") if has_b else ""
+            lead_t = nt if has_n else bt
             badges = " · ".join(x for x, ok in (("🎭 Socratic", has_n), ("🎧 Audio", has_na), ("💼 Brief", has_b)) if ok)
             sp_rows.append(f"- **{date_s}** — [{lead_t}](/stories/{slug}/) ({badges})")
+            sp_items.append((slug, date_s, sp_base, has_n, has_b, has_na, lead_t, nt, nd, _scrub_upstream(n_raw, sp_base, "SunPug.io") if has_n else "", bt, bd, _scrub_upstream(b_raw, sp_base, "SunPug.io") if has_b else ""))
         if has_b:
-            bt_raw = str(b_meta.get("title") or p_meta.get("title") or slug).strip()
-            bd_raw = str(b_meta.get("summary") or p_meta.get("meta_description") or "").strip()
+            bt_raw, bd_raw = str(b_meta.get("title") or p_meta.get("title") or slug).strip(), str(b_meta.get("summary") or p_meta.get("meta_description") or "").strip()
             pillars = _resolve_brief_pillars(p_meta, b_meta, bt_raw, b_raw)
             for pk, dom, lbl in (("RFC_9110", "rfc9110.org", "RFC 9110"), ("RFC_9111", "rfc9111.io", "RFC 9111")):
                 if pk in pillars:
                     rc_url = f"https://{dom}/briefs/{slug}/"
-                    bt, bd = _scrub_upstream(bt_raw, rc_url, lbl), _scrub_upstream(bd_raw, rc_url, lbl)
-                    rc_crumb = f'<a href="/">← {lbl}</a> &middot; <a href="/briefs/">Executive Briefs</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
-                    _write_bimodal(sroot / dom / "briefs" / slug, bt, bd, date_s, rc_url, rc_crumb, "", "", _scrub_upstream(b_raw, rc_url, lbl))
-                    rfc_rows[dom].append(f"- **{date_s}** — [{bt}](/briefs/{slug}/)" + (f" — {bd}" if bd else ""))
+                    bt_d, bd_d = _scrub_upstream(bt_raw, rc_url, lbl), _scrub_upstream(bd_raw, rc_url, lbl)
+                    rfc_rows[dom].append(f"- **{date_s}** — [{bt_d}](/briefs/{slug}/)" + (f" — {bd_d}" if bd_d else ""))
+                    rfc_items[dom].append((slug, date_s, rc_url, lbl, bt_d, bd_d, _scrub_upstream(b_raw, rc_url, lbl)))
+    sp_crumb = '<a href="/">← Sun Pug</a> &middot; <a href="/stories/">Good-Reads</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
+    sp_u_n, sp_u_b, sp_t = [f"/stories/{x[0]}/" for x in sp_items], [f"/stories/{x[0]}/brief/" if (x[3] and x[4]) else f"/stories/{x[0]}/" for x in sp_items], [x[6] for x in sp_items]
+    for i, (slug, date_s, sp_base, has_n, has_b, has_na, _, nt, nd, n_body, bt, bd, b_body) in enumerate(sp_items):
+        for ed, ok_ed, urls_ed, t_c, d_c, b_c in (("norma", has_n, sp_u_n, nt, nd, n_body), ("brief", has_b, sp_u_b, bt, bd, b_body)):
+            if not ok_ed:
+                continue
+            prev_u, newer_u, deck_h, pnav_h, pnav_md = _item_surf(urls_ed, sp_t, i, "/stories/", "All Good-Reads", True)
+            au_h = f'<div class="sieve-audio" data-title="{html.escape(t_c, quote=True)}" data-prev="{html.escape(prev_u, quote=True)}" data-next="{html.escape(newer_u, quote=True)}"><span>🎧 <strong>Listen (3-Voice Socratic Story):</strong> Norma · Mike · Shipmunk</span><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3" onplay="{html.escape(_SIEVE_MEDIA_JS, quote=True)}"></audio></div>' if has_na else ""
+            sw_bar = (f'<div class="sieve-bar"><span>Choose Depth:</span><span class="pill-on">🎭 Socratic Good-Read</span><a class="pill-off" href="/stories/{slug}/brief/">💼 Executive Brief</a></div>' if ed == "norma" else f'<div class="sieve-bar"><span>Choose Depth:</span><a class="pill-off" href="/stories/{slug}/">🎭 Socratic Good-Read</a><span class="pill-on">💼 Executive Brief</a></div>') if (has_n and has_b) else ""
+            sw_md = " · ".join(x for x in ((f"[Executive Brief](/stories/{slug}/brief/)" if has_b else "") if ed == "norma" else (f"[Socratic Good-Read](/stories/{slug}/)" if has_n else ""), f"[Listen MP3](/audio/norma/{slug}.mp3)" if has_na else "") if x)
+            dest = (sroot / "sunpug.io" / "stories" / slug / "brief") if (ed == "brief" and has_n) else (sroot / "sunpug.io" / "stories" / slug)
+            _write_bimodal(dest, t_c, d_c, date_s, f"{sp_base}brief/" if (ed == "brief" and has_n) else sp_base, sp_crumb, sw_bar + au_h, sw_md, b_c, f"{_SUNPUG_BRAIN_HTML}\n{pnav_h}", f"{_SUNPUG_BRAIN_MD}\n\n{pnav_md}", deck_h)
     sp_idx = "\n".join(sp_rows) or "- *Good-Read episodes populate automatically from `_posts/_abstracts/`.*"
-    _write_bimodal(sroot / "sunpug.io" / "stories", "Sun Pug Good-Reads: Socratic & Executive Editions", "Plain-English Socratic parables and architectural briefs on reproducible AI workflows.", "Updated Live", "https://sunpug.io/stories/", '<a href="/">← Sun Pug Home</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>', "", "", sp_idx, _SUNPUG_BRAIN_HTML, _SUNPUG_BRAIN_MD)
+    _write_bimodal(sroot / "sunpug.io" / "stories", "Sun Pug Good-Reads: Socratic & Executive Editions", "Plain-English Socratic parables and architectural briefs on reproducible AI workflows.", "Updated Live", f"{sp_origin}/stories/", '<a href="/">← Sun Pug Home</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>', "", "", sp_idx, _SUNPUG_BRAIN_HTML, _SUNPUG_BRAIN_MD, _idx_surf(sp_u_n, "Good-Reads", True))
     for dom, lbl in (("rfc9110.org", "RFC 9110 Executive Briefs"), ("rfc9111.io", "RFC 9111 Executive Briefs")):
+        d_items = rfc_items[dom]
+        d_urls, d_titles = [f"/briefs/{x[0]}/" for x in d_items], [x[4] for x in d_items]
+        for i, (slug, date_s, rc_url, p_lbl, bt_d, bd_d, body_d) in enumerate(d_items):
+            _, _, deck_h, pnav_h, pnav_md = _item_surf(d_urls, d_titles, i, "/briefs/", "All Briefs", False)
+            rc_crumb = f'<a href="/">← {p_lbl}</a> &middot; <a href="/briefs/">Executive Briefs</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
+            _write_bimodal(sroot / dom / "briefs" / slug, bt_d, bd_d, date_s, rc_url, rc_crumb, "", "", body_d, pnav_h, pnav_md, deck_h)
         r_idx = "\n".join(rfc_rows[dom]) or "- *Executive briefs populate automatically when `_posts/_briefs/` entries match this RFC pillar.*"
-        _write_bimodal(sroot / dom / "briefs", lbl, f"Buttoned-up architectural specifications and wire audits for {dom}.", "Updated Live", f"https://{dom}/briefs/", f'<a href="/">← {dom} Home</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>', "", "", r_idx)
+        _write_bimodal(sroot / dom / "briefs", lbl, f"Buttoned-up architectural specifications and wire audits for {dom}.", "Updated Live", f"https://{dom}/briefs/", f'<a href="/">← {dom} Home</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>', "", "", r_idx, "", "", _idx_surf(d_urls, "Briefs", False))
     leaks = sum(1 for f in sroot.rglob("*") if f.is_file() and re.search(r"mikelev\.in", f.read_text(encoding="utf-8"), re.IGNORECASE))
     res = {"sunpug": len(sp_rows), "rfc9110": len(rfc_rows["rfc9110.org"]), "rfc9111": len(rfc_rows["rfc9111.io"]), "upstream_leaks": leaks, "stage_root": str(sroot)}
     if verbose:
