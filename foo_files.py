@@ -27,7 +27,7 @@ AI_PHOOEY_CHOP = r"""#
 # Velocity: 17 published in the last 7 days
 # Markdown negotiated: 6,811 reads (0.35% of all responses)
 # DOM hydration: 16348 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
-# Honeybot telemetry fetched 2026-12-06T11:58Z
+# Honeybot telemetry fetched 2026-12-06T18:08Z
 # --- END STATS ---
 
 # Project Pipulate is known as (and installable from) various domains:
