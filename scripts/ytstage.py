@@ -20,6 +20,7 @@ import fcntl
 import json
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -40,6 +41,9 @@ STAGE_PORT = _parse_port_env("PIPULATE_STAGE_PORT", 5002)
 STAGE_DIR = Path(
     os.path.expanduser(os.environ.get("PIPULATE_STAGE_DIR", "~/.local/share/pipulate/stage"))
 )
+STAGE_MAX_AGE_SEC = int(os.environ.get("PIPULATE_STAGE_MAX_AGE", "14400"))
+STAGE_FD_RATIO_MAX = 0.65
+STAGE_HEAL_MARKER = "=== YTSTAGE STAGE SYNC"
 REMOTE_TUNNEL_PORT = 15001
 STAGE_PROFILE_DIR = "/tmp/honeybot_ytapp_profile"
 STAGE_PROFILE_PGREP = "[/]tmp/honeybot_ytapp_profile"
@@ -328,15 +332,100 @@ def _local_server_alive(port: int = LOCAL_PORT) -> bool:
         return False
 
 
+def _find_port_server_pids(port: int) -> list[int]:
+    proc_root, target, my_pid, found = Path("/proc"), str(port), os.getpid(), []
+    for entry in (proc_root.iterdir() if proc_root.is_dir() else ()):
+        if not entry.name.isdigit() or int(entry.name) == my_pid:
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+            if "server.py" not in cmd or "python" not in cmd:
+                continue
+            env_map = dict(
+                it.decode("utf-8", "ignore").split("=", 1)
+                for it in (entry / "environ").read_bytes().split(b"\x00")
+                if b"=" in it
+            )
+            p_val = env_map.get("PIPULATE_PORT", "5001").strip()
+            if (p_val if p_val.isdigit() else "5001") == target:
+                found.append(int(entry.name))
+        except OSError:
+            continue
+    return sorted(found)
+
+
+def _stage_server_health(port: int = STAGE_PORT, max_age_sec: int | None = None) -> tuple[bool, str]:
+    if not _local_server_alive(port):
+        return False, "http_down"
+    pids = _find_port_server_pids(port)
+    if not pids:
+        return True, "http_ok"
+    soft_limit, max_fds, oldest_boot = 1024, 0, time.time()
+    for pid in pids:
+        try:
+            oldest_boot = min(oldest_boot, Path(f"/proc/{pid}").stat().st_mtime)
+            max_fds = max(max_fds, len(os.listdir(f"/proc/{pid}/fd")))
+            for ln in Path(f"/proc/{pid}/limits").read_text(encoding="utf-8", errors="ignore").splitlines():
+                if ln.startswith("Max open files") and ln[14:].split()[:1] and ln[14:].split()[0].isdigit():
+                    soft_limit = int(ln[14:].split()[0])
+                    break
+        except OSError:
+            continue
+    if max_fds >= max(256, int(soft_limit * STAGE_FD_RATIO_MAX)):
+        return False, f"fd_pressure:{max_fds}/{soft_limit}"
+    stage_log = STAGE_DIR / "logs" / "server.log"
+    if port == STAGE_PORT and stage_log.is_file():
+        try:
+            with open(stage_log, "rb") as lf:
+                lf.seek(max(0, stage_log.stat().st_size - 65536))
+                tail = lf.read().decode("utf-8", errors="replace")
+            for marker in (STAGE_HEAL_MARKER, "Application startup complete", "Starting Pipulate"):
+                if marker in tail:
+                    tail = tail.rsplit(marker, 1)[-1]
+            if "Too many open files" in tail:
+                return False, "errno24_in_stage_log"
+        except OSError:
+            pass
+    age = time.time() - oldest_boot
+    if max_age_sec is not None and age >= max_age_sec:
+        return False, f"max_age:{int(age)}s"
+    return True, f"ok (pid={pids[0]}, fds={max_fds}/{soft_limit}, age={int(age)}s)"
+
+
+def _refresh_stage_server(reason: str = "self-heal", sync_head: bool = True) -> bool:
+    repo_root, stage_bin, ok = Path(__file__).resolve().parents[1], shutil.which("stage"), False
+    print(f"🩹 Self-healing Stage :{STAGE_PORT} ({reason})...", flush=True)
+    for verb in (("sync", "restart") if sync_head else ("restart", "start")):
+        if stage_bin and subprocess.run([stage_bin, verb], cwd=str(repo_root), check=False).returncode == 0 and _local_server_alive(STAGE_PORT):
+            ok = True
+            break
+    if ok:
+        try:
+            stage_log = STAGE_DIR / "logs" / "server.log"
+            stage_log.parent.mkdir(parents=True, exist_ok=True)
+            with open(stage_log, "a", encoding="utf-8") as lf:
+                lf.write(f"{STAGE_HEAL_MARKER} ({reason}) at {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
+        except OSError:
+            pass
+    return ok
+
+
 def _resolve_target_port() -> int:
-    """Prefer STAGE_PORT (default 5002) when listening on 127.0.0.1; fall back to LOCAL_PORT (5001)."""
-    if STAGE_PORT != LOCAL_PORT and _local_server_alive(STAGE_PORT):
+    """Prefer STAGE_PORT (default 5002) whenever Stage is live or provisioned; fall back to LOCAL_PORT (5001)."""
+    if STAGE_PORT != LOCAL_PORT and (_local_server_alive(STAGE_PORT) or (STAGE_DIR / ".git").exists() or bool(shutil.which("stage"))):
         return STAGE_PORT
     return LOCAL_PORT
 
 
-def _ensure_local_server(port: int = LOCAL_PORT, auto_start: bool = True, wait_sec: float = 20.0) -> bool:
-    """Ensure Pipulate FastHTML server is answering on 127.0.0.1:port; auto-launch server.py if asleep."""
+def _ensure_local_server(
+    port: int = LOCAL_PORT, auto_start: bool = True, wait_sec: float = 20.0, max_age_sec: int | None = None
+) -> bool:
+    """Ensure Pipulate FastHTML server is healthy on 127.0.0.1:port; self-heal Stage :5002 via `stage sync`."""
+    if port == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
+        healthy, reason = _stage_server_health(port, max_age_sec=max_age_sec)
+        if healthy:
+            return True
+        return _refresh_stage_server(reason=reason, sync_head=True) if auto_start else False
     if _local_server_alive(port):
         return True
     if not auto_start:
@@ -654,6 +743,10 @@ def run_ytapp(
         script_mtime = Path(__file__).stat().st_mtime
         claim_script = (
             "import json, pathlib, time\n"
+            f"lp = pathlib.Path({STREAM_LOCK_PATH!r})\n"
+            "spid = lp.read_text(encoding='utf-8', errors='ignore').strip() if lp.is_file() else ''\n"
+            "if spid.isdigit() and pathlib.Path(f'/proc/{spid}').exists():\n"
+            "    print(f'STREAM_PID={spid}')\n"
             f"p = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
             "if p.is_file():\n"
             "    d = json.loads(p.read_text(encoding='utf-8'))\n"
@@ -663,6 +756,7 @@ def run_ytapp(
             "        print('CLAIMED')\n"
         )
         idle_polls = 0
+        last_stream_pid = ""
         try:
             while True:
                 if not watch_once and Path(__file__).stat().st_mtime != script_mtime:
@@ -671,7 +765,7 @@ def run_ytapp(
                 idle_polls += 1
                 if not watch_once and idle_polls % 30 == 0:
                     wp = _resolve_target_port()
-                    if _local_server_alive(wp) and not _tunnel_pids(wp):
+                    if _ensure_local_server(wp, auto_start=True, max_age_sec=STAGE_MAX_AGE_SEC) and not _tunnel_pids(wp):
                         _ensure_reverse_tunnel(wp)
                 try:
                     chk = subprocess.run(
@@ -688,7 +782,18 @@ def run_ytapp(
                     )
                 except subprocess.TimeoutExpired:
                     continue
-                if "CLAIMED" in (chk.stdout or ""):
+                chk_out = chk.stdout or ""
+                for ln in chk_out.splitlines():
+                    if ln.startswith("STREAM_PID="):
+                        cur_spid = ln.split("=", 1)[1].strip()
+                        if last_stream_pid and cur_spid and cur_spid != last_stream_pid and "CLAIMED" not in chk_out:
+                            wp = _resolve_target_port()
+                            if wp == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
+                                _refresh_stage_server(reason=f"honeybot_4h_refresh:{last_stream_pid}->{cur_spid}", sync_head=True)
+                            _ensure_reverse_tunnel(wp)
+                        if cur_spid:
+                            last_stream_pid = cur_spid
+                if "CLAIMED" in chk_out:
                     target_port = _resolve_target_port()
                     subprocess.run(
                         [
@@ -777,6 +882,9 @@ def run_ytapp(
         print(
             f"📡 ytapp tunnel ({REMOTE_TUNNEL_PORT}->{tun_port}): {'RUNNING pid=' + ','.join(pids) if pids else 'STOPPED'}"
         )
+        if STAGE_PORT != LOCAL_PORT:
+            s_ok, s_msg = _stage_server_health(STAGE_PORT)
+            print(f"🎭 Stage :{STAGE_PORT} health       : {'HEALTHY' if s_ok else 'UNHEALTHY'} ({s_msg})")
         print(f"📺 Honeybot :10.0 stage      : {(rem.stdout or '').strip()}")
         return 0
 
@@ -839,6 +947,7 @@ def run_ytapp(
         if say_text:
             speak_on_honeybot(say_text, dry_run=False)
         if wait_for_deed:
+            deed_sealed = None
             try:
                 print(f"⏳ Waiting up to {wait_timeout}s for Ghost Driver to seal optics_deed.zip...")
                 deadline = time.time() + wait_timeout
@@ -879,6 +988,8 @@ def run_ytapp(
                     print("⚠️ Timed out waiting for fresh optics_deed.zip; releasing stage cleanly.")
             finally:
                 run_ytapp("stop", dry_run=False, keep_tunnel=keep_tunnel)
+            if not deed_sealed and target_port == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
+                _refresh_stage_server(reason="optics_deed_timeout", sync_head=True)
         else:
             print("   • Speak live stage commentary : ytapp say \"Watch Ghost Driver audit RFC 9110!\"")
             print("   • Return stream to Observatory: ytapp stop")

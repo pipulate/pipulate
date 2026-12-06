@@ -2126,6 +2126,10 @@ exit 1
     cur_max_mode, _, _ = parse_ytmax_mode()
     _sync_honeybot_no_max_sentinel(is_off=(cur_max_mode == "off"))
     _manage_ytwatch_daemon("restart")
+    import shutil as _shutil
+    stage_bin = _shutil.which("stage")
+    if stage_bin and (Path.home() / ".local" / "share" / "pipulate" / "stage" / ".git").exists():
+        subprocess.run([stage_bin, "sync"], cwd=str(repo_root), check=False)
     ytstage_script = repo_root / "scripts" / "ytstage.py"
     if ytstage_script.is_file():
         subprocess.run(
