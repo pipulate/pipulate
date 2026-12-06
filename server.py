@@ -143,9 +143,26 @@ DEBUG_MODE = False
 STATE_TABLES = False
 TABLE_LIFECYCLE_LOGGING = False  # Set to True to enable detailed table lifecycle logging
 
+def _raise_nofile_soft_limit(target_soft: int = 65536) -> tuple[int, int, int]:
+    """Lift legacy 1024 RLIMIT_NOFILE soft cap toward hard limit for long-lived Uvicorn/Stage runs."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        desired = target_soft if hard == resource.RLIM_INFINITY else min(target_soft, hard)
+        if desired > soft:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (desired, hard))
+            return soft, desired, hard
+        return soft, soft, hard
+    except Exception:
+        return -1, -1, -1
+
+
 # Initialize logger BEFORE any functions that need it
+_nofile_prev, _nofile_cur, _nofile_hard = _raise_nofile_soft_limit()
 logger = slog.setup_logging()
 logger.info('🚀 FINDER_TOKEN: EARLY_STARTUP - Logger initialized, beginning server startup sequence')
+if _nofile_cur > 0:
+    logger.info(f'📂 FINDER_TOKEN: RLIMIT_NOFILE - Open-file soft limit: {_nofile_prev} -> {_nofile_cur} (hard: {_nofile_hard})')
 
 if __name__ == '__main__':
     if DEBUG_MODE:
@@ -1064,7 +1081,7 @@ def create_chat_scripts(sortable_selector='.sortable', ghost_class='blue-backgro
 app, rt, (store, Store), (profiles, Profile), (pipeline, Pipeline) = fast_app(
     DB_FILENAME,
     exts='ws',
-    live=True,
+    live=WATCHDOG_ENABLED,
     default_hdrs=False,
     hdrs=(
         Meta(charset='utf-8'),
@@ -1340,11 +1357,7 @@ class Chat:
                     htmx_response = message
                     content = to_xml(htmx_response['content'])
                     formatted_response = f"""<div id=\"todo-{htmx_response.get('id')}\" hx-swap-oob=\"beforeend:#todo-list\">\n    {content}\n</div>"""
-                    if self.active_websockets:
-                        for ws in self.active_websockets:
-                            await ws.send_text(formatted_response)
-                    else:
-                        self.startup_messages.append(formatted_response)
+                    await self._send_or_buffer(formatted_response)
                     return
 
             formatted_msg = message if isinstance(message, str) else str(message)
@@ -1365,13 +1378,22 @@ class Chat:
                 sys.stdout.write(term_msg)
                 sys.stdout.flush()
 
-            if self.active_websockets:
-                for ws in self.active_websockets:
-                    await ws.send_text(formatted_msg)
-            else:
-                self.startup_messages.append(formatted_msg)
+            await self._send_or_buffer(formatted_msg)
         except Exception as e:
             self.logger.error(f'Error in broadcast: {e}')
+
+    async def _send_or_buffer(self, payload: str):
+        if self.active_websockets:
+            stale = []
+            for ws in list(self.active_websockets):
+                try:
+                    await ws.send_text(payload)
+                except Exception:
+                    stale.append(ws)
+            for ws in stale:
+                self.active_websockets.discard(ws)
+        elif not self.first_connection_handled and len(self.startup_messages) < 64:
+            self.startup_messages.append(payload)
 
 
 # pipulate = Pipulate(pipeline)

@@ -166,6 +166,10 @@ def _stop_scrape_music(proc, ding=False):
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except Exception:
             pass
+        try:
+            proc.wait(timeout=1)
+        except Exception:
+            pass
     try:
         subprocess.run(
             ["pkill", "-f", SCRAPE_MUSIC_MARKER],
@@ -1176,11 +1180,41 @@ async def _selenium_capture(params: dict, checkpoint=None, capture_artifacts=Tru
     finally:
         _stop_scrape_music(music_proc)
         if driver:
+            svc = getattr(driver, "service", None)
+            svc_proc = getattr(svc, "process", None) if svc else None
+            brw_proc = getattr(driver, "browser", None)
+            executor = getattr(driver, "command_executor", None)
+            pool_conn = getattr(executor, "_conn", None) if executor else None
             try:
                 driver.quit()
                 if verbose: logger.info("Browser closed.")
             except Exception as e:
                 logger.warning(f"Error while quitting browser: {e}")
+            if pool_conn is not None:
+                try:
+                    pool_conn.clear()
+                except Exception:
+                    pass
+            for proc_obj in (svc_proc, brw_proc):
+                if proc_obj is not None:
+                    for stream_attr in ("stdin", "stdout", "stderr"):
+                        st = getattr(proc_obj, stream_attr, None)
+                        if st is not None:
+                            try:
+                                st.close()
+                            except Exception:
+                                pass
+                    try:
+                        if proc_obj.poll() is None:
+                            proc_obj.kill()
+                        proc_obj.wait(timeout=2)
+                    except Exception:
+                        pass
+            for cyc_attr in ("get", "_get_cdc_props"):
+                driver.__dict__.pop(cyc_attr, None)
+            driver = None
+            import gc
+            gc.collect()
 
         if temp_profile and profile_path and os.path.exists(profile_path):
             try:

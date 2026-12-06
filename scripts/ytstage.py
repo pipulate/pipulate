@@ -43,6 +43,7 @@ STAGE_DIR = Path(
 )
 STAGE_MAX_AGE_SEC = int(os.environ.get("PIPULATE_STAGE_MAX_AGE", "14400"))
 STAGE_FD_RATIO_MAX = 0.65
+STAGE_FD_ABS_MAX = int(os.environ.get("PIPULATE_STAGE_FD_MAX", "1536"))
 STAGE_HEAL_MARKER = "=== YTSTAGE STAGE SYNC"
 REMOTE_TUNNEL_PORT = 15001
 STAGE_PROFILE_DIR = "/tmp/honeybot_ytapp_profile"
@@ -371,8 +372,9 @@ def _stage_server_health(port: int = STAGE_PORT, max_age_sec: int | None = None)
                     break
         except OSError:
             continue
-    if max_fds >= max(256, int(soft_limit * STAGE_FD_RATIO_MAX)):
-        return False, f"fd_pressure:{max_fds}/{soft_limit}"
+    fd_cap = min(max(256, int(soft_limit * STAGE_FD_RATIO_MAX)), STAGE_FD_ABS_MAX)
+    if max_fds >= fd_cap:
+        return False, f"fd_pressure:{max_fds}/{fd_cap}(soft={soft_limit})"
     stage_log = STAGE_DIR / "logs" / "server.log"
     if port == STAGE_PORT and stage_log.is_file():
         try:
