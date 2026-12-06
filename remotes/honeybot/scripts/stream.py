@@ -3748,7 +3748,7 @@ def announce_scheduled_reboot():
 
 
 RICKROLL_TRIGGER_PATH = "/tmp/honeybot_rickroll.json"
-RICKROLL_MAX_AGE_SEC = 45.0
+RICKROLL_MAX_AGE_SEC = 180.0
 _RICKROLL_DOORS = {
     "mikelev.in": "Mike L E V dot eye N", "pipulate.com": "Pipulate dot com", "sunpug.io": "Sun Pug dot eye oh",
     "npvg.org": "N P V G dot org", "qamy.ai": "Q A my dot A I", "levinix.org": "Levinix dot org",
@@ -3795,6 +3795,13 @@ def format_rickroll_roast(evt: dict) -> dict:
     p_tts = re.sub(r"\b(?:wp|php\d?|xmlrpc|sql|env)\b", lambda m: " ".join(m.group(0).upper()),
                    path_s.replace("/", " slash ").replace(".", " dot ").replace("-", " ").replace("_", " "), flags=re.I)
     h_tts = _RICKROLL_DOORS.get(host_s, host_s.replace(".", " dot "))
+    t_hits = int((evt or {}).get("teapot_hits", 1) if (evt or {}).get("teapot_hits") is not None else 1)
+    verdict_s = (
+        "Engine X just poisoned their scanner log with R F C 91 10 status 4 18, "
+        "I'm a teapot — stamping an ASCII Rickroll and this live YouTube archive link straight into their console!"
+        if t_hits > 0
+        else "Every exploit probe was caught cold on our live YouTube broadcast and logged for instant Engine X 4 18 filtering!"
+    )
     return {
         "label": "418 TEAPOT\nRICKROLLED!",
         "subtitle": f"{ip_s} -> {host_s}{path_s} ({hits_n} probes · {odds_s})",
@@ -3802,8 +3809,7 @@ def format_rickroll_roast(evt: dict) -> dict:
         "roast_say": (
             f"See that wall of crimson in the fishtank? Unmasked proxy {ip_s.replace('.', ' dot ')} just rattled "
             f"{hits_n} exploit doors on {h_tts}, hunting for {' '.join(p_tts.split())} on a declarative Nix O S static server "
-            "with zero P H P and zero WordPress to breach. Engine X just poisoned their scanner log with R F C 91 10 status 4 18, "
-            "I'm a teapot — stamping an ASCII Rickroll and this live YouTube archive link straight into their console!"
+            f"with zero P H P and zero WordPress to breach. {verdict_s}"
         ),
     }
 

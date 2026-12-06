@@ -2076,16 +2076,22 @@ class SonarApp(App):
     # -------------------------------------------------------------------------
     def anonymize_ip(self, ip_str):
         try:
-            parts = ip_str.split('.')
-            if len(parts) == 4:
+            s = str(ip_str or "").strip()
+            if s.lower().startswith("::ffff:"):
+                s = s[7:]
+            parts = s.split('.')
+            if len(parts) == 4 and all(p.isdigit() for p in parts):
                 masked = f"{parts[0]}.{parts[1]}.*.*"
-                salt = datetime.now().strftime("%Y-%m-%d")
-                hash_input = f"{ip_str}-{salt}"
-                hash_digest = hashlib.md5(hash_input.encode()).hexdigest()[:4]
-                return Text.assemble((masked, "cyan"), " ", (f"[{hash_digest}]", "bold cyan"))
-            return Text(ip_str, style="red")
-        except:
-            return Text(ip_str, style="red")
+            elif ":" in s:
+                v6 = [g for g in s.split(":") if g][:2]
+                masked = f"{':'.join(v6) or 'ipv6'}:*:*"
+            else:
+                return Text("unknown-ip", style="dim cyan")
+            salt = datetime.now().strftime("%Y-%m-%d")
+            hash_digest = hashlib.md5(f"{s}-{salt}".encode()).hexdigest()[:4]
+            return Text.assemble((masked, "cyan"), " ", (f"[{hash_digest}]", "bold cyan"))
+        except Exception:
+            return Text("unknown-ip", style="dim cyan")
 
     def parse_request(self, request_str):
         try:
@@ -2281,7 +2287,7 @@ class SonarApp(App):
         status = int(data['status'])
         if 200 <= status < 300: status_style = "bold green"
         elif 300 <= status < 400: status_style = "bold white"
-        elif 400 <= status < 500: status_style = "bold red"
+        elif 400 <= status < 500: status_style = "bold #ffae42"
         else: status_style = "white on red"
 
         method, path = self.parse_request(data['request'])
