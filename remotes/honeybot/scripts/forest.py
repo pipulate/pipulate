@@ -1046,10 +1046,16 @@ def _build_station_report_panel(mode="overview", panel_width=None):
         pirate_cond = """
             (
                 p.value LIKE '%.php%'
-                OR p.value LIKE '/wp-%'
+                OR p.value LIKE '%/wp-%'
                 OR p.value LIKE '/.%'
                 OR p.value LIKE '%/.env%'
                 OR p.value LIKE '%/.git%'
+                OR p.value LIKE '/_darcs%'
+                OR p.value LIKE '/CVS/%'
+                OR p.value LIKE '%/app/etc/local.xml%'
+                OR p.value LIKE '%/config/database.yml%'
+                OR p.value LIKE '%/config/secrets.yml%'
+                OR p.value LIKE '%env%.js'
                 OR p.value LIKE '%phpmyadmin%'
                 OR p.value LIKE '%/cgi-bin%'
                 OR p.value LIKE '%/boaform%'

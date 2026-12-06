@@ -783,15 +783,11 @@ _LEADING_AGENT_RE = re.compile(r"^([A-Za-z0-9._-]+?)(?:/[\d.]+|\s+\(|\s*$)")
 _ROLLUP_PREFIX_RE = re.compile(r"^\[(\+\d+)\]\s*")
 _PIRATE_PATH_RE = re.compile(
     r"(?:"
-    r"/wp-(?:admin|login|content|includes|json|config)"
-    r"|/xmlrpc\.php"
-    r"|/\.(?:env|git|aws|ssh|DS_Store|htaccess|svn|hg|bzr|vscode|well-known/alfacgiapi)"
-    r"|/(?:phpmyadmin|pma|myadmin|mysql|adminer|dbadmin)"
-    r"|/(?:cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp)"
-    r"|/(?:api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|login\.action)"
-    r"|/(?:shell|alfa|eval-stdin|setup\.php|config\.php|info\.php|test\.php)"
-    r"|\.\./|%2e%2e"
-    r"|\.(?:php[0-9]?|phtml|asp|aspx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini)(?:$|\?|/)"
+    r"(?:^|/)(?:wp-(?:admin|login|content|includes|json|config|blog|themes|cron|signup|trackback)|phpmyadmin|pma|myadmin|mysql|adminer|dbadmin|cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp|api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|server-info|login\.action|eval-stdin|shell|alfa|_profiler|jmx-console|invoker)(?:$|\?|/|\.)"
+    r"|(?:^|/)\.(?:env(?:$|\?|[._/-])|git(?:$|\?|/|modules\b|ignore\b|attributes\b|config\b|-credentials\b)|aws(?:$|\?|/)|ssh(?:$|\?|/)|DS_Store(?:$|\?|/)|htaccess(?:$|\?|[._/-])|htpasswd(?:$|\?|[._/-])|svn(?:$|\?|/)|hg(?:$|\?|/)|bzr(?:$|\?|/)|vscode(?:$|\?|/)|idea(?:$|\?|/)|dockerenv(?:$|\?|/)|npmrc(?:$|\?|/)|pypirc(?:$|\?|/)|netrc(?:$|\?|/)|bash_history(?:$|\?|/)|well-known/(?:alfacgiapi|security\.txt\.bak))"
+    r"|(?:^|/)(?:_darcs(?:$|\?|/)|cvs/(?:root|entries|repository)(?:$|\?|/)|(?:env(?:\.[a-z0-9_-]+)?|env-config|runtime-env)\.(?:js|json|yml|yaml|txt|xml)(?:$|\?|/)|app/etc/local\.xml(?:$|\?|/)|config/(?:database|secrets)\.ya?ml(?:$|\?|/)|sftp-config\.json(?:$|\?|/)|web\.config(?:$|\?|/))"
+    r"|/xmlrpc\.php|\.\./|%2e%2e"
+    r"|\.(?:php[0-9]?|phtml|phar|asp|aspx|ashx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini|swp)(?:$|\?|/)"
     r")",
     re.IGNORECASE,
 )
@@ -1629,9 +1625,12 @@ class SonarApp(App):
             return "rag=perplexity", "PERPLEXITY"
         return None, None
 
-    def detect_pirate_probe(self, path_str, status_code=0, ua_str=""):
-        """True when a request probes exploit paths (.php, /wp-admin, /.env, /.git), hits 418, or runs a scanner."""
+    def detect_pirate_probe(self, path_str, status_code=0, ua_str="", method_str="GET"):
+        """True when a request probes exploit paths, uses a non-static HTTP method, hits 418, or runs a scanner."""
         if int(status_code or 0) == 418:
+            return True
+        m = str(method_str or "GET").strip().upper()
+        if m and m not in ("GET", "HEAD", "OPTIONS", "???"):
             return True
         p = (path_str or "").strip()
         u = (ua_str or "").strip()
@@ -2191,7 +2190,8 @@ class SonarApp(App):
                                 clean_path += "?src=content_neg"
 
                         clean_sig = self.clean_sig_agent(data.get('sig'))
-                        is_pirate_req = self.detect_pirate_probe(clean_path, int(data['status']), data.get('ua'))
+                        req_method = data['request'].split()[0] if len(data['request'].split()) >= 2 else "GET"
+                        is_pirate_req = self.detect_pirate_probe(clean_path, int(data['status']), data.get('ua'), method_str=req_method)
                         raw_ref = data.get('referrer')
                         norm_ext = normalize_external_referrer(raw_ref, raw_path) if (not raw_ref or raw_ref == '-') else None
                         eff_referrer = norm_ext[0] if norm_ext else raw_ref
@@ -2292,7 +2292,7 @@ class SonarApp(App):
 
         method, path = self.parse_request(data['request'])
         ua = data['ua']
-        is_pirate = self.detect_pirate_probe(path, status, ua)
+        is_pirate = self.detect_pirate_probe(path, status, ua, method_str=method)
         _, term_badge = self.detect_terminal_action(
             path, ua, data.get('host'), data.get('md'), status_code=status, is_pirate=is_pirate
         )
@@ -2346,6 +2346,8 @@ class SonarApp(App):
             text.append("[🏴‍☠️ PIRATE] ", style="bold bright_white on #b00020")
         if status == 418:
             text.append("[🫖 418:RICKROLLED] ", style="bold black on #ffb300")
+        elif is_pirate and status in (301, 302, 307, 308):
+            text.append("[↪ HTTP->418] ", style="bold #ffd700 on #5a0000")
         if data.get('md') == '1':
             text.append("[RFC9110:MD] ", style="bold black on green")
         if term_badge:

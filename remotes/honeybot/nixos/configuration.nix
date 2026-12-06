@@ -320,11 +320,18 @@ in
       }
 
       # 2b. THE TEAPOT RICKROLL SENSOR (RFC 9110 Section 15.5.19 HTTP 418):
+      map $request_method $pirate_method {
+          default 1;
+          GET     0;
+          HEAD    0;
+          OPTIONS 0;
+      }
       map $uri $pirate_uri {
-          default 0;
-          "~*^/(?:wp-(?:admin|login|content|includes|json|config|blog|themes)|phpmyadmin|pma|myadmin|mysql|adminer|dbadmin|cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp|api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|login\.action|eval-stdin)(?:$|/|\.)" 1;
-          "~*^/\.(?:env|git|aws|ssh|DS_Store|htaccess|svn|hg|bzr|vscode|well-known/alfacgiapi)(?:$|/)" 1;
-          "~*(?:/xmlrpc\.php|\.\./|%2e%2e|\.(?:php[0-9]?|phtml|asp|aspx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini)(?:$|/))" 1;
+          default $pirate_method;
+          "~*(?:^|/)(?:wp-(?:admin|login|content|includes|json|config|blog|themes|cron|signup|trackback)|phpmyadmin|pma|myadmin|mysql|adminer|dbadmin|cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp|api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|server-info|login\.action|eval-stdin|shell|alfa|_profiler|jmx-console|invoker)(?:$|/|\.)" 1;
+          "~*(?:^|/)\.(?:env(?:$|[._/-])|git(?:$|/|modules\b|ignore\b|attributes\b|config\b|-credentials\b)|aws(?:$|/)|ssh(?:$|/)|DS_Store(?:$|/)|htaccess(?:$|[._/-])|htpasswd(?:$|[._/-])|svn(?:$|/)|hg(?:$|/)|bzr(?:$|/)|vscode(?:$|/)|idea(?:$|/)|dockerenv(?:$|/)|npmrc(?:$|/)|pypirc(?:$|/)|netrc(?:$|/)|bash_history(?:$|/)|well-known/(?:alfacgiapi|security\.txt\.bak))" 1;
+          "~*(?:^|/)(?:_darcs(?:$|/)|cvs/(?:root|entries|repository)(?:$|/)|(?:env(?:\.[a-z0-9_-]+)?|env-config|runtime-env)\.(?:js|json|yml|yaml|txt|xml)(?:$|/)|app/etc/local\.xml(?:$|/)|config/(?:database|secrets)\.ya?ml(?:$|/)|sftp-config\.json(?:$|/)|web\.config(?:$|/))" 1;
+          "~*(?:/xmlrpc\.php|\.\./|%2e%2e|\.(?:php[0-9]?|phtml|phar|asp|aspx|ashx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini|swp)(?:$|/))" 1;
       }
       map $http_user_agent $is_pirate_probe {
           default $pirate_uri;
