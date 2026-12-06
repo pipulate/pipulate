@@ -12,7 +12,18 @@ import sys
 import common
 
 SAFE_MAP_PATH_RE = re.compile(r"^/[A-Za-z0-9/_.-]+$")
-BOGUS_MAP_SOURCE_RE = re.compile(r"^(?:/_|.*/(?:null|undefined)(?:/|$))", re.IGNORECASE)
+BOGUS_MAP_SOURCE_RE = re.compile(
+    r"(?:"
+    r"^/_"
+    r"|/(?:null|undefined)(?:/|$)"
+    r"|(?:^|/)(?:wp-(?:admin|login|content|includes|json|config|blog|themes|cron|signup|trackback)|phpmyadmin|pma|myadmin|mysql|adminer|dbadmin|cgi-bin|vendor/phpunit|boaform|hnap1|actuator|geoserver|solr|evox|autodiscover|owa|ecp|api/session/properties|v2/_catalog|debug/default/view|telescope/requests|server-status|server-info|login\.action|eval-stdin|shell|alfa|_profiler|jmx-console|invoker)(?:$|/|\.)"
+    r"|(?:^|/)\.(?:env(?:$|[._/-])|git(?:$|/|modules\b|ignore\b|attributes\b|config\b|-credentials\b)|aws(?:$|/)|ssh(?:$|/)|DS_Store(?:$|/)|htaccess(?:$|[._/-])|htpasswd(?:$|[._/-])|svn(?:$|/)|hg(?:$|/)|bzr(?:$|/)|vscode(?:$|/)|idea(?:$|/)|dockerenv(?:$|/)|npmrc(?:$|/)|pypirc(?:$|/)|netrc(?:$|/)|bash_history(?:$|/)|well-known/(?:alfacgiapi|security\.txt\.bak))"
+    r"|(?:^|/)(?:cvs/(?:root|entries|repository)(?:$|/)|(?:env(?:\.[a-z0-9_-]+)?|env-config|runtime-env)\.(?:js|json|yml|yaml|txt|xml)(?:$|/)|app/etc/local\.xml(?:$|/)|config/(?:database|secrets)\.ya?ml(?:$|/)|sftp-config\.json(?:$|/)|web\.config(?:$|/))"
+    r"|/xmlrpc\.php"
+    r"|\.(?:php[0-9]?|phtml|phar|asp|aspx|ashx|jsp|jspx|cgi|cfm|env|sql|bak|old|orig|ini|swp)(?:$|/)"
+    r")",
+    re.IGNORECASE,
+)
 
 
 def sanitize_map_file(filepath: Path) -> None:
