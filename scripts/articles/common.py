@@ -1998,6 +1998,17 @@ def _load_standby_speech_from_stream():
     return intro, loop_lines, stream_path
 
 
+def collect_pinball_sfx_sources(repo_root=None, home_share=None) -> dict:
+    """Return {filename: Path} for optional pinball_*.wav files (~/.local/share/pipulate overrides assets/sounds)."""
+    r_root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+    h_root = Path(home_share) if home_share is not None else (Path.home() / ".local" / "share" / "pipulate")
+    return {
+        p.name: p
+        for d in (r_root / "assets" / "sounds", h_root / "sounds", h_root) if d.is_dir()
+        for p in sorted(d.glob("pinball_*.wav")) if p.is_file() and p.stat().st_size > 0
+    }
+
+
 def reboot_honeybot_stream(sync_only=False, dry_run=False):
     """Sync remotes/honeybot/scripts/ to Honeybot and optionally restart stream.py."""
     import subprocess
@@ -2029,10 +2040,10 @@ def reboot_honeybot_stream(sync_only=False, dry_run=False):
     )
     bgm_asset = repo_root / "assets" / "sounds" / "dripulate.wav"
     if bgm_asset.is_file():
-        subprocess.run(
-            ["rsync", "-aq", str(bgm_asset), f"{HONEYBOT_SSH_HOST}:~/www/mikelev.in/assets/sounds/dripulate.wav"],
-            check=False,
-        )
+        subprocess.run(["rsync", "-aq", str(bgm_asset), f"{HONEYBOT_SSH_HOST}:~/www/mikelev.in/assets/sounds/dripulate.wav"], check=False)
+    sfx_sources = collect_pinball_sfx_sources(repo_root=repo_root)
+    if sfx_sources:
+        subprocess.run(["rsync", "-aq", *(str(p) for p in sfx_sources.values()), f"{HONEYBOT_SSH_HOST}:~/www/mikelev.in/assets/sounds/"], check=False)
     _ensure_honeybot_chime_wavs(force=True)
     if sync_only:
         print("✅ Honeybot scripts synced (stream.py left running; new standby text will load on next .deploy_standby).")

@@ -51,6 +51,25 @@ RICKROLL_LONG_WINDOW_SEC = 300.0
 RICKROLL_MIN_BURST_HITS = 6
 RICKROLL_EVAL_DEBOUNCE_SEC = 45.0
 RICKROLL_COOLDOWN_SEC = 2700.0
+PINBALL_LOGS_SFX_SLOTS = {
+    "flipper": ("pinball_flipper.wav",), "bumper": ("pinball_bumper.wav",), "reel": ("pinball_reel.wav",),
+    "flipper_l": ("pinball_flipper_l.wav", "pinball_flipper.wav"),
+    "flipper_r": ("pinball_flipper_r.wav", "pinball_flipper.wav"),
+}
+PINBALL_AMBIENT_COOLDOWN_SEC, PINBALL_FLASH_HOLD_SEC, PINBALL_FLASH_DEBOUNCE_SEC = 8.0, 0.45, 2.0
+
+
+def resolve_logs_pinball_sfx(slot: str, extra_dirs=()):
+    """Locate an optional CC0 pinball WAV on Honeybot or local repo, with stereo->mono fallback."""
+    hs, sdir = os.path.expanduser("~/.local/share/pipulate"), os.path.dirname(os.path.abspath(__file__))
+    dirs = (*tuple(str(d) for d in (extra_dirs or ())), hs, os.path.join(hs, "sounds"),
+            "/home/mike/www/mikelev.in/assets/sounds", os.path.expanduser("~/www/mikelev.in/assets/sounds"),
+            os.path.join(sdir, "..", "assets", "sounds"), os.path.join(sdir, "..", "..", "..", "assets", "sounds"))
+    for fn in PINBALL_LOGS_SFX_SLOTS.get(str(slot or "").strip().lower(), ()):
+        for cand in (os.path.join(d, fn) for d in dirs):
+            if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+                return cand
+    return None
 
 
 class PirateRickrollGate:
@@ -950,6 +969,10 @@ class SonarApp(App):
         text-style: bold;
         border-bottom: solid #ffd700;
     }
+    .half_panel.flipper_flash_js { border: solid #38bdf8; }
+    .panel_header.flipper_flash_js { background: #0c2d48; color: #38bdf8; text-style: bold; border-bottom: solid #38bdf8; }
+    .half_panel.flipper_flash_md { border: solid #ffd700; }
+    .panel_header.flipper_flash_md { background: #3b2f00; color: #ffd700; text-style: bold; border-bottom: solid #ffd700; }
 
     #arcade_bar {
         height: 1;
@@ -1218,6 +1241,10 @@ class SonarApp(App):
             except Exception:
                 pass
         self.refresh_arcade_bar()
+        cur_pts = sum(int(r.get("pts") or 0) for r in ((self.lb_payload or {}).get("daily_top") or []) if isinstance(r, dict)) if (isinstance(self.lb_payload, dict) and self.lb_payload.get("day") == cur_day) else 0
+        if not init_only and cur_pts > getattr(self, "lb_total_pts", 0):
+            self.play_pinball_sfx("reel")
+        self.lb_total_pts = cur_pts
         prev_crown, crown = getattr(self, "lb_leader_card", ""), resolve_arcade_leader_card(self.lb_payload, today_s=cur_day)
         self.lb_leader_card = crown
         if init_only or crown == prev_crown:
@@ -1268,6 +1295,8 @@ class SonarApp(App):
         if clean_focus == getattr(self, "hud_tour_focus", ""):
             return
         self.hud_tour_focus = clean_focus
+        if clean_focus in ("js", "md"):
+            self.play_pinball_sfx("flipper_l" if clean_focus == "js" else "flipper_r")
         zone_map = {
             "logs": ("#log_stream",),
             "js": ("#js_panel", "#js_header"),
@@ -1596,6 +1625,8 @@ class SonarApp(App):
             return "rag=openai", "OPENAI"
         if "claude-user" in s or "claude-web" in s:
             return "rag=anthropic", "ANTHROPIC"
+        if "perplexity-user" in s:
+            return "rag=perplexity", "PERPLEXITY"
         return None, None
 
     def detect_pirate_probe(self, path_str, status_code=0, ua_str=""):
@@ -1678,8 +1709,46 @@ class SonarApp(App):
             ref_src = bell_src
         return ref_src, bell_src
 
+    def play_pinball_sfx(self, slot: str, extra_dirs=()) -> bool:
+        """Fire an optional CC0 pinball WAV via aplay if installed; 0ms silent no-op otherwise."""
+        wav_p = None if (os.environ.get("HONEYBOT_NO_AUDIO") == "1" or not shutil.which("aplay")) else resolve_logs_pinball_sfx(slot, extra_dirs=extra_dirs)
+        if not wav_p:
+            return False
+        cmd = ["timeout", "6", "aplay", "-q", "-D", "default", wav_p] if shutil.which("timeout") else ["aplay", "-q", "-D", "default", wav_p]
+        try:
+            import subprocess
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except Exception:
+            return False
+
+    def _set_hud_flipper_class(self, side: str, add: bool) -> None:
+        cls = "flipper_flash_js" if side == "js" else "flipper_flash_md"
+        for sel in (("#js_panel", "#js_header") if side == "js" else ("#md_panel", "#md_header")):
+            try:
+                getattr(self.query_one(sel), "add_class" if add else "remove_class")(cls)
+            except Exception:
+                pass
+
+    def flash_hud_flipper(self, side: str) -> bool:
+        """Briefly flash Left (#js_panel) or Right (#md_panel) HUD like a pinball flipper."""
+        if side not in ("js", "md") or self._is_stage_frozen() or getattr(self, "hud_tour_focus", ""):
+            return False
+        now_m, ts_map = time.monotonic(), (getattr(self, "_flipper_flash_ts", None) or {})
+        if (now_m - ts_map.get(side, 0.0)) < PINBALL_FLASH_DEBOUNCE_SEC:
+            return False
+        self._flipper_flash_ts = {**ts_map, side: now_m}
+        self._set_hud_flipper_class(side, True)
+        try:
+            self.set_timer(PINBALL_FLASH_HOLD_SEC, lambda s=side: self._set_hud_flipper_class(s, False))
+        except Exception:
+            pass
+        return True
+
     def ring_rag_bell(self):
-        """Play ding.wav non-blockingly on Honeybot's default ALSA audio bus for live stream listeners."""
+        """Play pinball_bumper.wav (if installed) or ding.wav non-blockingly on Honeybot's default ALSA bus."""
+        if self.play_pinball_sfx("bumper"):
+            return
         for cand in (
             "/home/mike/www/mikelev.in/assets/sounds/ding.wav",
             os.path.expanduser("~/www/mikelev.in/assets/sounds/ding.wav"),
@@ -2154,6 +2223,13 @@ class SonarApp(App):
                                 if (now_ts - last_ding) >= 15.0:
                                     self._last_rag_ding_ts = now_ts
                                     self.ring_rag_bell()
+                            if 200 <= int(data['status']) < 300 and not is_pirate_req:
+                                flip_side = "js" if "js_confirm.gif" in clean_path else ("md" if (data.get('md') == '1' or bell_src) else "")
+                                if flip_side:
+                                    self.call_from_thread(self.flash_hud_flipper, flip_side)
+                                    if not (flip_side == "md" and bell_src) and (now_ts - getattr(self, '_last_ambient_sfx_ts', 0.0)) >= PINBALL_AMBIENT_COOLDOWN_SEC:
+                                        if self.play_pinball_sfx("flipper_l" if flip_side == "js" else "bumper") or (flip_side == "md" and self.play_pinball_sfx("flipper_r")):
+                                            self._last_ambient_sfx_ts = now_ts
                             if ref_src:
                                 dedupe_cache = getattr(self, '_ref_alert_dedupe', None)
                                 if dedupe_cache is None:
