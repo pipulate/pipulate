@@ -1191,6 +1191,7 @@ class SonarApp(App):
             self.script_mtime = None
         self._sync_stage_from_file()
         self._reload_ticker_source(force=True)
+        self.set_interval(0.02, self._poll_stage_sentinel_fast)
         self.set_interval(0.08, self.tick_marquee)
         self.set_interval(1, self.update_countdown)
         self.set_interval(5, self.refresh_tables)
@@ -1506,12 +1507,24 @@ class SonarApp(App):
         self._reload_ticker_source(force=True)
         return True
 
+    def _poll_stage_sentinel_fast(self) -> bool:
+        """Poll /tmp/honeybot_stage.json at 50Hz (20ms O(1) stat) so speaker focus flips on syllable one."""
+        try:
+            st_ns = os.stat(STAGE_STATE_PATH).st_mtime_ns if os.path.exists(STAGE_STATE_PATH) else -1
+        except OSError:
+            st_ns = -1
+        c_until = float((getattr(self, "stage_payload", None) or {}).get("curtain_until") or 0.0)
+        curtain_due = c_until > 0.0 and ("curtain" in (getattr(self, "left_stage_state", ""), getattr(self, "right_stage_state", ""))) and time.time() >= c_until
+        if st_ns == getattr(self, "stage_mtime_ns", None) and not curtain_due:
+            return False
+        return self._sync_stage_from_file()
+
     def tick_marquee(self):
         """Drive #ticker_bar: fast-pathed 4.5s still-card hold with pre-baked DOOM fire frames."""
+        stage_synced = self._sync_stage_from_file()
         if is_weebo_stage_active():
             self._was_weebo_active = True
             return
-        stage_synced = self._sync_stage_from_file()
         if self._sync_ticker_override_fast():
             return
         self._lb_poll_ticks = (getattr(self, "_lb_poll_ticks", 0) + 1) % 10

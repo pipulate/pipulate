@@ -454,7 +454,7 @@ STATION_TICKER_PATH = "/tmp/honeybot_ticker.txt"
 STATION_TICKER_HEADER = "# HONEYBOT_STATION_TICKER"
 OPTICS_SLOT_PATH = "/tmp/honeybot_optics_slot.json"
 RESTART_REQUEST_PATH = os.environ.get("HONEYBOT_RESTART_FILE", "/home/mike/www/mikelev.in/.restart_request")
-STAGE_CURTAIN_SECONDS = 1.8
+STAGE_CURTAIN_SECONDS = float(os.environ.get("HONEYBOT_STAGE_CURTAIN_SEC", "0.0"))
 _station_ticker_stack = []
 _station_ticker_lock = threading.Lock()
 
@@ -646,13 +646,14 @@ _AI_MODEL_MODIFIER_TOKEN = (
     r"|pro|flash|ultra|nano|high|medium|low"
     r"|opus|sonnet|haiku|code|user|web|bot"
     r"|thinking|exp|experimental|preview|lite|mini|max|plus|turbo"
-    r"|o\d+|o'theseus"
+    r"|o\d+|o'theseus|oh|theseus|centroid"
     r"|[a-z][a-z0-9-]{1,15}(?=\s+(?:high|medium|low|pro|flash|ultra|nano|lite|mini|max|plus|thinking|preview|exp)\b))"
 )
 _AI_TURN_PREFIX_RE = re.compile(
     rf"^\s*(?:(?:gemini|claude|chat\s*g\s*p\s*t|chatgpt|openai|opus|sonnet|grok|shipmunk|chip)\b(?:\s+{_AI_MODEL_MODIFIER_TOKEN}){{0,6}}|a\s*i)\s*:\s*",
     re.IGNORECASE,
 )
+_NORMA_TURN_PREFIX_RE = re.compile(r"^\s*norma(?:\s+centroid)?\s*:\s*", re.IGNORECASE)
 _HOST_TRANSIENT_RE = (
     "we interrupt", "we now return", "scheduled station", "scheduled observatory",
     "scheduled fishtank", "fishtank notice", "welcome inside a.i. fishtank",
@@ -782,6 +783,7 @@ class Narrator(threading.Thread):
         self._play_lock = threading.Lock()
         self._onset_event = threading.Event()
         self._active_procs = []
+        self._interrupt_gen = 0
         self._tts_seq = 0
         self._cue_cache = {}
         self._cue_lock = threading.Lock()
@@ -852,16 +854,16 @@ class Narrator(threading.Thread):
         split_done = False
         for spec in specs:
             txt = (spec.get("text") or "").strip()
-            if not split_done and spec.get("voice") in ("mike", "shipmunk") and len(txt) > 110:
+            if not split_done and spec.get("voice") in ("mike", "shipmunk") and len(txt) > 65:
                 split_pos = None
-                m_sent = re.search(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bvs)[.!?]\s+(?=[A-Z0-9\"'(*`])", txt[12:170])
+                m_sent = re.search(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bvs)[.!?]\s+(?=[A-Z0-9\"'(*`])", txt[10:125])
                 if m_sent:
-                    split_pos = 12 + m_sent.end()
+                    split_pos = 10 + m_sent.end()
                 else:
-                    m_cl = re.search(r"(?:[;:]\s+|—\s*|,\s+)", txt[25:145])
+                    m_cl = re.search(r"(?:[;:]\s+|—\s*|,\s+)", txt[14:115])
                     if m_cl:
-                        split_pos = 25 + m_cl.end()
-                if split_pos and 14 <= split_pos < (len(txt) - 25):
+                        split_pos = 14 + m_cl.end()
+                if split_pos and 12 <= split_pos < (len(txt) - 20):
                     head = txt[:split_pos].strip()
                     tail = txt[split_pos:].strip()
                     if head and tail:
@@ -921,12 +923,19 @@ class Narrator(threading.Thread):
         if low.startswith(("ai editorial take", "a i editorial take", "book analysis")):
             self._stage_dialogue_role = "right"
             self._reannounce_after_break = False
-            return [self._make_spec("norma", raw, "narrator", "inactive", "curtain")]
+            return [self._make_spec("norma", raw, "narrator", "inactive", "inactive")]
         if is_heading:
             if low == "the ai-edit method" and self._stage_dialogue_role != "left":
                 self._stage_dialogue_role = "left"
                 self._reannounce_after_break = True
             return [self._make_spec("norma", raw, "narrator", "inactive", "inactive")]
+
+        m_norma = _NORMA_TURN_PREFIX_RE.match(raw)
+        if m_norma:
+            body_n = re.sub(r":\s*:", ":", raw[m_norma.end():]).strip()
+            self._stage_dialogue_role = "narrator"
+            self._reannounce_after_break = False
+            return [self._make_spec("norma", body_n, "narrator", "inactive", "inactive")] if body_n else []
 
         m_human = _HUMAN_TURN_PREFIX_RE.match(raw)
         if m_human:
@@ -936,7 +945,7 @@ class Narrator(threading.Thread):
             self._reannounce_after_break = False
             out = []
             if need_cue:
-                out.append(self._make_spec("norma", MIKE_TURN_CUE_TEXT, "narrator", "curtain", "inactive"))
+                out.append(self._make_spec("norma", MIKE_TURN_CUE_TEXT, "left", "active", "inactive"))
             if body:
                 out.append(self._make_spec("mike", body, "left", "active", "inactive"))
             return out
@@ -949,7 +958,7 @@ class Narrator(threading.Thread):
             self._reannounce_after_break = False
             out = []
             if need_cue:
-                out.append(self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "narrator", "inactive", "curtain"))
+                out.append(self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "right", "inactive", "active"))
             if body:
                 out.append(self._make_spec("shipmunk", body, "right", "inactive", "active"))
             return out
@@ -958,7 +967,7 @@ class Narrator(threading.Thread):
             self._stage_dialogue_role = "left"
             self._reannounce_after_break = False
             return [
-                self._make_spec("norma", MIKE_TURN_CUE_TEXT, "narrator", "curtain", "inactive"),
+                self._make_spec("norma", MIKE_TURN_CUE_TEXT, "left", "active", "inactive"),
                 self._make_spec("mike", raw, "left", "active", "inactive"),
             ]
         if self._stage_dialogue_role != "left" and low.startswith((
@@ -969,32 +978,34 @@ class Narrator(threading.Thread):
             self._stage_dialogue_role = "left"
             self._reannounce_after_break = False
             return [
-                self._make_spec("norma", MIKE_TURN_CUE_TEXT, "narrator", "curtain", "inactive"),
+                self._make_spec("norma", MIKE_TURN_CUE_TEXT, "left", "active", "inactive"),
                 self._make_spec("mike", raw, "left", "active", "inactive"),
             ]
         if self._stage_dialogue_role != "right" and low.startswith((
             "context verified.",
             "context verified!",
             "tool calls this turn:",
+            "tl;dr:",
+            "too long, didn't read",
         )):
             self._stage_dialogue_role = "right"
             self._reannounce_after_break = False
             return [
-                self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "narrator", "inactive", "curtain"),
+                self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "right", "inactive", "active"),
                 self._make_spec("shipmunk", raw, "right", "inactive", "active"),
             ]
         if self._stage_dialogue_role == "left":
             out = []
             if self._reannounce_after_break:
                 self._reannounce_after_break = False
-                out.append(self._make_spec("norma", MIKE_TURN_CUE_TEXT, "narrator", "curtain", "inactive"))
+                out.append(self._make_spec("norma", MIKE_TURN_CUE_TEXT, "left", "active", "inactive"))
             out.append(self._make_spec("mike", raw, "left", "active", "inactive"))
             return out
         if self._stage_dialogue_role == "right":
             out = []
             if self._reannounce_after_break:
                 self._reannounce_after_break = False
-                out.append(self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "narrator", "inactive", "curtain"))
+                out.append(self._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "right", "inactive", "active"))
             out.append(self._make_spec("shipmunk", raw, "right", "inactive", "active"))
             return out
         return [self._make_spec("norma", raw, "narrator", "inactive", "inactive")]
@@ -1217,6 +1228,7 @@ class Narrator(threading.Thread):
         """Preempt the voice: drop everything queued-but-unspoken and kill the
         audio playing RIGHT NOW, so an urgent line plays immediately instead of
         waiting behind the backlog (which is what caused the talk-over)."""
+        self._interrupt_gen += 1
         try:
             while True:
                 dropped_item = self.queue.get_nowait()
@@ -1313,54 +1325,20 @@ class Narrator(threading.Thread):
                 continue
 
     def _speak_spec_now(self, spec: dict):
-        """Synthesize and play one planned utterance spec immediately with zero-lag stage sync."""
-        if not isinstance(spec, dict) or self.stop_event.is_set():
+        """Synthesize one planned utterance spec (hitting 0ms turn-cue cache) and play with exact PCM-onset stage sync."""
+        if not isinstance(spec, dict) or self.stop_event.is_set() or _shutting_down.is_set():
             return
         spoken_text = (spec.get("text") or "").strip()
         if not spoken_text:
             return
-        model_path, spk_rate = self.resolve_voice_target(spec.get("voice", "norma"))
-        if not model_path.exists():
+        gen = self._interrupt_gen
+        raw_path, actual_rate = self._synth_raw_with_voice(spoken_text, spec.get("voice", "norma"))
+        if not raw_path:
             return
-        with self._play_lock:
-            if self.stop_event.is_set():
-                return
-            p1 = p2 = p3 = None
-            try:
-                with self._proc_lock:
-                    p1 = subprocess.Popen(["echo", spoken_text], stdout=subprocess.PIPE)
-                    p2 = subprocess.Popen(
-                        ["piper", "--model", str(model_path), "--output_raw"],
-                        stdin=p1.stdout,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    p1.stdout.close()
-                    write_stage_state(
-                        spec.get("speaker", "narrator"),
-                        spec.get("left", "inactive"),
-                        spec.get("right", "inactive"),
-                        hud_focus=spec.get("hud_focus", ""),
-                    )
-                    p3 = subprocess.Popen(
-                        ["aplay", "-r", str(spk_rate), "-f", "S16_LE", "-t", "raw"],
-                        stdin=p2.stdout,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    p2.stdout.close()
-                    self._active_procs = [p1, p2, p3]
-                p3.wait()
-            except Exception:
-                pass
-            finally:
-                with self._proc_lock:
-                    for p in (p1, p2, p3):
-                        if p and p.poll() is None:
-                            try:
-                                p.kill()
-                            except Exception:
-                                pass
-                    self._active_procs = []
+        if self.stop_event.is_set() or _shutting_down.is_set() or gen != self._interrupt_gen:
+            self._cleanup_item(("RAW", raw_path))
+            return
+        self._play_raw_now(raw_path, sample_rate=actual_rate, meta=spec)
 
     def _speak_now(self, text):
         """Plan and speak raw text across the 3-voice cast."""
@@ -3376,9 +3354,9 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
                     ):
                         narrator._reannounce_after_break = False
                         cue_spec = (
-                            narrator._make_spec("norma", MIKE_TURN_CUE_TEXT, "narrator", "curtain", "inactive")
+                            narrator._make_spec("norma", MIKE_TURN_CUE_TEXT, "left", "active", "inactive")
                             if narrator._stage_dialogue_role == "left"
-                            else narrator._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "narrator", "inactive", "curtain")
+                            else narrator._make_spec("norma", SHIPMUNK_TURN_CUE_TEXT, "right", "inactive", "active")
                         )
                         cue_batch = narrator.prep_specs_raw([cue_spec])
                         if cue_batch:
