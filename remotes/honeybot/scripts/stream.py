@@ -61,20 +61,36 @@ _shutting_down = threading.Event()
 _graceful_reboot_requested = False
 
 
+def _is_reboot_alice_cover_active(max_age: float = 300.0, stamp_path: str = "/tmp/honeybot_reboot_alice.ts") -> bool:
+    """True while /tmp/honeybot_reboot_alice.ts is fresh so BGM bridges Falling Alice reboots without dead air."""
+    p = Path(stamp_path)
+    if not p.is_file():
+        return False
+    try:
+        age = time.time() - float(p.read_text(encoding="utf-8").strip())
+        return -5.0 <= age <= float(max_age)
+    except (OSError, ValueError):
+        return False
+
+
 def _reap_orphaned_tts_and_overlays():
     """Kill orphaned TTS/overlay processes and clear stale stage/optics sentinels on boot and exit."""
     my_pid = os.getpid()
+    keep_bgm = _is_reboot_alice_cover_active()
     for p in sorted(Path("/proc").glob("[0-9]*/cmdline")):
         try:
             pid = int(p.parent.name)
             if pid == my_pid:
                 continue
             raw = p.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            is_bgm = ("honeybot-storytime-bgm" in raw) or ("aplay" in raw and "dripulate.wav" in raw)
+            if is_bgm and keep_bgm:
+                continue
             if (
                 "--conjure-media" in raw
-                or ("aplay" in raw and ("-t raw" in raw or "honeybot_tts" in raw or "tick.wav" in raw or "dripulate.wav" in raw))
+                or is_bgm
+                or ("aplay" in raw and ("-t raw" in raw or "honeybot_tts" in raw or "tick.wav" in raw))
                 or ("piper" in raw and "output_raw" in raw)
-                or ("honeybot-storytime-bgm" in raw)
                 or ("honeybot-updating-music" in raw)
             ):
                 try:
@@ -158,7 +174,7 @@ def register_signal_handlers():
 
 
 # --- Configuration ---
-SHOW_DURATION_MINUTES = 240  # Minutes for the big logfile stream
+SHOW_DURATION_MINUTES = int(os.environ.get("HONEYBOT_SHOW_DURATION_MINUTES", "720"))  # 12-hour memory refresh cycle
 REBOOT_WARN_LEAD_SECONDS = 120.0
 REBOOT_ANNOUNCE_LEAD_SECONDS = 45.0
 PITCH_INTERVAL = 420        # 7-minute Copper grid: hits Markdown -> White Rabbit -> Intermission -> JS Trapdoor -> 911 Optics
@@ -1640,8 +1656,10 @@ def _bgm_is_alive() -> bool:
 
 
 def stop_storytime_bgm(proc=None, clear_desired: bool = True):
-    """Idempotently kill any running Storytime BGM loop (singleton-owner guarded /proc sweep)."""
+    """Idempotently kill any running Storytime BGM loop (sparing live BGM across Falling Alice reboot cover)."""
     global _bgm_proc, _bgm_desired
+    if clear_desired and proc is None and _is_reboot_alice_cover_active():
+        return
     if clear_desired:
         _bgm_desired = False
     for target_p in (proc, _bgm_proc):
@@ -1677,8 +1695,11 @@ def stop_storytime_bgm(proc=None, clear_desired: bool = True):
 
 
 def start_storytime_bgm():
-    """Record _bgm_desired=True, reap any prior loop, and start a timeout-guarded ambient loop."""
+    """Record _bgm_desired=True, preserve live reboot-cover BGM if already playing, else start ambient loop."""
     global _bgm_proc, _bgm_desired
+    if _is_reboot_alice_cover_active() and _bgm_is_alive():
+        _bgm_desired = True
+        return _bgm_proc
     stop_storytime_bgm(clear_desired=False)
     _bgm_desired = True
     if os.environ.get("HONEYBOT_NO_AUDIO") == "1":
@@ -2722,7 +2743,7 @@ def conjure_window(script_name, duration=30.0, columns=100, lines=30, args=None,
     # ones.
     if safe_script == "card.py" and args:
         fig_w, fig_h = measure_figlet(str(args[0]))
-        columns = max(78, fig_w + 22)
+        columns = max(56, fig_w + 22)
         lines = max(13, fig_h + 8)
         cmd = [sys.executable, "-u", str(script_path)] + [str(a) for a in args]
     elif safe_script == "forest.py":
@@ -3716,8 +3737,10 @@ def maybe_warn_scheduled_reboot(remaining_sec: float, ticker_path: str = "/tmp/h
         os.replace(tmp, p)
     except Exception:
         pass
+    hrs = max(1, round(SHOW_DURATION_MINUTES / 60))
+    hrs_word = {4: "four-hour", 8: "eight-hour", 12: "twelve-hour", 24: "twenty-four-hour"}.get(hrs, f"{hrs}-hour")
     narrator.say(
-        "Fishtank notice: scheduled four-hour memory refresh coming up in under two minutes. "
+        f"Fishtank notice: scheduled {hrs_word} memory refresh coming up in under two minutes. "
         "Stay tuned — the live stream remains connected."
     )
     return True
@@ -3729,16 +3752,17 @@ def announce_scheduled_reboot():
     if _reboot_announced:
         return
     _reboot_announced = True
-    _shutting_down.set()
     narrator.exclusive_mode.set()
     try:
-        stop_storytime_bgm()
+        Path(REBOOT_ALICE_STAMP_PATH).write_text(f"{time.time():.3f}\n", encoding="utf-8")
+        if not _bgm_is_alive():
+            start_storytime_bgm()
+        _shutting_down.set()
         narrator.interrupt()
         for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json"):
             Path(sentinel).unlink(missing_ok=True)
         for pat in ("conjure_window_overlay", "patronus_visual_shield", "[f]alling_alice_overlay", MEDIA_OVERLAY_MARKER, "HONEYBOT_LIVE_VIM", "firefox"):
             subprocess.run(["pkill", "-f", pat], check=False)
-        Path(REBOOT_ALICE_STAMP_PATH).write_text(f"{time.time():.3f}\n", encoding="utf-8")
         _conjure_detached_alice(passes=400, duration=300.0)
         raw_path = narrator.prep_raw(REBOOT_ANNOUNCEMENT_TEXT)
         narrator.play_raw(raw_path, fallback_text=REBOOT_ANNOUNCEMENT_TEXT)
@@ -3871,7 +3895,12 @@ def perform_show(script):
         subprocess.run(["pkill", "-f", MUSIC_MARKER], check=False)
     except Exception:
         pass
-    stop_storytime_bgm()
+    if _is_reboot_alice_cover_active():
+        start_storytime_bgm()
+        dismiss_reboot_cover_alice()
+    else:
+        Path(REBOOT_ALICE_STAMP_PATH).unlink(missing_ok=True)
+        stop_storytime_bgm()
 
     # Define the environment for the browser once
     env = os.environ.copy()
@@ -4035,7 +4064,7 @@ def _sync_ab_slot_state(save_slot: int | None = None, state_path: str = AB_SLOT_
     try:
         if p.is_file():
             obj = _ajson.loads(p.read_text(encoding="utf-8"))
-            if (time.time() - float(obj.get("ts") or 0.0)) <= 14400.0 and str(obj.get("featured") or "") == feat:
+            if (time.time() - float(obj.get("ts") or 0.0)) <= max(14400.0, float(SHOW_DURATION_MINUTES * 60) + 900.0) and str(obj.get("featured") or "") == feat:
                 return int(obj.get("slot") or 0) % 2
     except Exception:
         pass
@@ -4085,7 +4114,6 @@ def start_director_track():
                 first_cycle = False
                 if reboot_cover_active:
                     wait_for_reboot_cover_alice()
-                    dismiss_reboot_cover_alice()
             result = perform_show(current_script)
             if isinstance(result, tuple) and len(result) == 2 and result[0] == "JUKEBOX":
                 jukebox_idx = int(result[1])

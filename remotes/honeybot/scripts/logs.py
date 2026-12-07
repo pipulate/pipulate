@@ -1960,7 +1960,7 @@ class SonarApp(App):
         if remaining < 0: remaining = 0
         mins, secs = divmod(int(remaining), 60)
         
-        self.countdown_str = f"{mins:02d}:{secs:02d}"
+        self.countdown_str = f"{mins // 60}:{mins % 60:02d}:{secs:02d}" if mins >= 60 else f"{mins:02d}:{secs:02d}"
         new_title = self.get_app_title()
         if self.title != new_title:
             self.title = new_title
@@ -1968,7 +1968,7 @@ class SonarApp(App):
         self.refresh_chat_sliver()
 
     def _trigger_hud_bottom_bump(self, target: str, active_table: DataTable, max_y: int):
-        """Highlight the active HUD header/table cleanly and hold steady at bottom without recoil jitter."""
+        """Highlight the active HUD header/table, flash its flipper border, and thwack its stereo flipper WAV."""
         self.hud_bump_active = True
         header_id = "#js_header" if target == "js" else "#md_header"
         bump_title = JS_BUMP_TITLE if target == "js" else MD_BUMP_TITLE
@@ -1979,6 +1979,15 @@ class SonarApp(App):
             active_table.add_class("hit_bottom")
         except Exception:
             pass
+        if target in ("js", "md"):
+            self._set_hud_flipper_class(target, True)
+            try:
+                self.set_timer(PINBALL_FLASH_HOLD_SEC, lambda s=target: self._set_hud_flipper_class(s, False))
+            except Exception:
+                pass
+            if not self._is_stage_frozen() and not os.path.exists("/tmp/honeybot_reboot_alice.ts"):
+                if self.play_pinball_sfx("flipper_l" if target == "js" else "flipper_r"):
+                    self._last_ambient_sfx_ts = time.time()
 
     def _clear_hud_bottom_bump(self):
         """Clear bottom-hit flash classes and restore standard HUD headers before baton handoff."""
