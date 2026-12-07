@@ -2009,22 +2009,31 @@ def collect_pinball_sfx_sources(repo_root=None, home_share=None) -> dict:
     }
 
 
-def reboot_honeybot_stream(sync_only=False, dry_run=False):
-    """Sync remotes/honeybot/scripts/ to Honeybot and optionally restart stream.py."""
+def reboot_honeybot_stream(sync_only=False, dry_run=False, force=False, aud_override=None):
+    """Sync remotes/honeybot/scripts/ to Honeybot and optionally restart stream.py (guarded unless force=True)."""
     import subprocess
     repo_root = Path(__file__).resolve().parents[2]
     scripts_src = f"{repo_root}/remotes/honeybot/scripts/"
     if not sync_only:
-        aud = _yt_watch.inspect_ytreboot_audience(dry_run=dry_run)
+        aud = _yt_watch.inspect_ytreboot_audience(dry_run=dry_run) if aud_override is None else dict(aud_override)
         if aud["external_knocked_off"] > 0:
+            if not force:
+                print("╔══════════════════════════════════════════════════════════════════════╗")
+                print(f"║ 🛑 YTREBOOT SAFETY LOCK: {aud['external_knocked_off']} EXTERNAL LISTENER(S) ON STREAM — ABORTED! ║")
+                print(f"║ • Viewers  : {aud['viewers']} watching (clear_max={aud['clear_max']} -> {aud['external_knocked_off']} external)")
+                print(f"║ • Wave     : {aud['presence']} | Beat: {aud['beat']} (up {aud['uptime']})")
+                print("║ • Hot-sync : `ytreboot --sync` (updates scripts/WAVs with 0 drop-off)")
+                print("║ • Override : `ytreboot --force` (restarts stream anyway)")
+                print("╚══════════════════════════════════════════════════════════════════════╝")
+                return 1
             print("╔══════════════════════════════════════════════════════════════════════╗")
-            print(f"║ ⚠️  YTREBOOT AUDIENCE IMPACT: INTERRUPTING {aud['external_knocked_off']} EXTERNAL LISTENER(S)! ║")
+            print(f"║ ⚠️  YTREBOOT --FORCE: INTERRUPTING {aud['external_knocked_off']} EXTERNAL LISTENER(S)!       ║")
             print(f"║ • Viewers : {aud['viewers']} watching (clear_max={aud['clear_max']} -> {aud['external_knocked_off']} external)")
             print(f"║ • Wave    : {aud['presence']} | Beat: {aud['beat']} (up {aud['uptime']})")
             print("╚══════════════════════════════════════════════════════════════════════╝")
             if not dry_run:
                 with open("/tmp/ytwatch.log", "a", encoding="utf-8") as yf:
-                    yf.write(f"[{_yt_watch._ytlog_ts()}] 🔄 [YTREBOOT] Interrupted {aud['external_knocked_off']} external listener(s) ({aud['viewers']} watching; {aud['presence']} | phase={aud['beat']})\n")
+                    yf.write(f"[{_yt_watch._ytlog_ts()}] 🔄 [YTREBOOT] Forced interrupt of {aud['external_knocked_off']} external listener(s) ({aud['viewers']} watching; {aud['presence']} | phase={aud['beat']})\n")
         else:
             print(f"🟢 Audience check: CLEAR — 0 external listeners interrupted ({aud['viewers']} watching <= clear_max={aud['clear_max']} · {aud['presence']} · beat={aud['beat']} · up={aud['uptime']}).")
     if dry_run:
@@ -2233,6 +2242,70 @@ def tune_storytime_bgm(arg="status", lpf=8000, dry_run=False):
         check=False,
     )
     print(f"✅ BGM volume set to {vol:g} ({gain_db:+.1f} dB, LPF={int(lpf)}Hz) & hot-swapped live on Honeybot!")
+    return 0
+
+
+FLIPPER_BASELINE_COMMIT = "7956390"
+FLIPPER_WAV_NAMES = ("pinball_flipper.wav", "pinball_flipper_l.wav", "pinball_flipper_r.wav")
+
+
+def tune_pinball_flippers(arg="status", dry_run=False, sync_remote=True, audition=True):
+    """Master CC0 pinball_flipper*.wav punch from 7956390 baseline, hot-sync to Honeybot, and audition live."""
+    import io, math, shutil, subprocess, wave
+    import numpy as np
+    repo_root = Path(__file__).resolve().parents[2]
+    sdir, stage_sdir = repo_root / "assets" / "sounds", Path.home() / ".local/share/pipulate/stage/assets/sounds"
+    tok = str(arg or "status").strip().lower()
+    if tok in ("status", "check", "info"):
+        for fn in FLIPPER_WAV_NAMES:
+            if (sdir / fn).is_file():
+                with wave.open(str(sdir / fn), "rb") as wf:
+                    a = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+                print(f"🕹️  {fn:<22s}: peak={20.0 * math.log10(max(1e-7, float(np.max(np.abs(a))))):+5.1f} dBFS | rms={20.0 * math.log10(max(1e-7, float(np.sqrt(np.mean(a * a))))):+5.1f} dBFS")
+        return 0
+    if tok not in ("test", "audition", "play"):
+        try:
+            gain_db = max(6.0, min(36.0, 24.0 if tok in ("boost", "4x", "loud", "default") else float(tok.rstrip("dbx+"))))
+        except ValueError:
+            print("Usage: common.py --broadcast flippers [24 | status | test]  (24 = +24 dB ~4x perceived punch)")
+            return 1
+        drive, lin_s = 10.0 ** (max(0.0, gain_db - 14.0) / 20.0), (10.0 ** ((gain_db - 14.0) / 20.0) if gain_db < 14.0 else 1.0)
+        if dry_run:
+            print(f"🕹️  [DRY RUN] Master {FLIPPER_WAV_NAMES} at +{gain_db:g} dB (drive={drive:.2f}x, ceil=-0.2 dBFS) -> {HONEYBOT_SSH_HOST}")
+            return 0
+        written = []
+        for fn in FLIPPER_WAV_NAMES:
+            dest = sdir / fn
+            gr = subprocess.run(["git", "-C", str(repo_root), "show", f"{FLIPPER_BASELINE_COMMIT}:assets/sounds/{fn}"], capture_output=True, check=False)
+            raw_b = gr.stdout if (gr.returncode == 0 and gr.stdout.startswith(b"RIFF")) else (dest.read_bytes() if dest.is_file() else b"")
+            if not raw_b:
+                continue
+            with wave.open(io.BytesIO(raw_b), "rb") as wf:
+                nch, sw, sr, nfr = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+                arr = np.frombuffer(wf.readframes(nfr), dtype="<i2").reshape(-1, nch).astype(np.float64) / 32768.0
+            norm, dur_s = (arr / max(1e-7, float(np.max(np.abs(arr))))) * lin_s, len(arr) / float(max(1, sr))
+            t = np.arange(len(norm), dtype=np.float64) / float(max(1, sr))
+            norm = norm * np.where(t <= 0.26, 1.0, 0.5 * (1.0 + np.cos(np.pi * np.clip((t - 0.26) / max(0.02, dur_s - 0.26), 0.0, 1.0))))[:, None]
+            env = np.max(np.abs(norm), axis=1, keepdims=True)
+            s_env = np.where(env > 1e-7, env, 1.0)
+            g_c = np.where(env > 1e-7, 0.98 * np.tanh(drive * s_env) / (s_env * np.tanh(drive)), 0.98 * drive / np.tanh(drive)) if drive > 1.001 else 0.98
+            pcm = np.clip(np.round(norm * g_c * 32767.0), -32767, 32767).astype("<i2")
+            tmp = dest.with_suffix(".tmp.wav")
+            with wave.open(str(tmp), "wb") as wf:
+                wf.setnchannels(nch); wf.setsampwidth(sw); wf.setframerate(sr); wf.writeframes(pcm.tobytes())
+            tmp.replace(dest)
+            if stage_sdir.is_dir():
+                shutil.copy2(dest, stage_sdir / fn)
+            af = pcm.astype(np.float64) / 32768.0
+            print(f"✅ Mastered {fn:<22s} -> peak={20.0 * math.log10(max(1e-7, float(np.max(np.abs(af))))):+5.1f} dBFS | rms={20.0 * math.log10(max(1e-7, float(np.sqrt(np.mean(af * af))))):+5.1f} dBFS")
+            written.append(str(dest))
+        if sync_remote and written:
+            subprocess.run(["rsync", "-aq", *written, f"{HONEYBOT_SSH_HOST}:~/www/mikelev.in/assets/sounds/"], check=False)
+            print(f"🚀 Hot-synced {len(written)} flipper WAV(s) to {HONEYBOT_SSH_HOST} (zero stream interruption).")
+    if (audition or tok in ("test", "audition", "play")) and not dry_run and sync_remote:
+        rmt_p = "export PATH=\"$PATH:/run/current-system/sw/bin\" XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; aplay -q -D default ~/www/mikelev.in/assets/sounds/pinball_flipper_l.wav; sleep 0.55; aplay -q -D default ~/www/mikelev.in/assets/sounds/pinball_flipper_r.wav"
+        subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", HONEYBOT_SSH_HOST, rmt_p], check=False)
+        print("🔊 Fired live Left -> Right stereo flipper audition on Honeybot!")
     return 0
 
 
@@ -2685,9 +2758,9 @@ if __name__ == "__main__":
     add_standard_arguments(parser)
     parser.add_argument(
         "--broadcast",
-        choices=("help", "card", "summary", "hero", "yaml", "tweet", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
+        choices=("help", "card", "summary", "hero", "yaml", "tweet", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "flippers", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
         default="card",
-        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
+        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|flippers|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
     )
     parser.add_argument(
         "--vod",
@@ -2771,6 +2844,16 @@ if __name__ == "__main__":
         "--dry-run",
         action="store_true",
         help="Print payload / verify parser without network side effects.",
+    )
+    parser.add_argument(
+        "-f", "--force",
+        action="store_true",
+        help="Override ytreboot safety lock when external listeners (> clear_max) are watching.",
+    )
+    parser.add_argument(
+        "--sync",
+        action="store_true",
+        help="Hot-sync Honeybot scripts and audio assets without restarting stream.py.",
     )
     parser.add_argument(
         "--init",
@@ -3023,8 +3106,13 @@ if __name__ == "__main__":
     if cli_args.broadcast == "bgm":
         bgm_arg = cli_args.message[0] if cli_args.message else "status"
         sys.exit(tune_storytime_bgm(arg=bgm_arg, dry_run=cli_args.dry_run))
+    if cli_args.broadcast == "flippers":
+        fl_arg = cli_args.message[0] if cli_args.message else "status"
+        no_aud = any(t.lower() in ("no-audition", "quiet", "silent") for t in cli_args.message[1:])
+        sys.exit(tune_pinball_flippers(arg=fl_arg, dry_run=cli_args.dry_run, audition=(not no_aud)))
     if cli_args.broadcast == "reboot":
-        sys.exit(reboot_honeybot_stream(sync_only=False, dry_run=cli_args.dry_run))
+        rb_toks = {t.strip().lower() for t in (cli_args.message or ())}
+        sys.exit(reboot_honeybot_stream(sync_only=bool(cli_args.sync or ("sync" in rb_toks)), dry_run=cli_args.dry_run, force=bool(cli_args.force or ("force" in rb_toks))))
     if cli_args.broadcast == "feature":
         feat_slug = cli_args.slug
         feat_vod = cli_args.vod

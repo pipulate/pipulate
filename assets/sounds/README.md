@@ -21,7 +21,7 @@ in either place means no sound.
 `relwin`'s CC0 vintage *Bally* / *Gottlieb* Freesound pack `#10675`),
 degrading silently when absent:
 
-- `pinball_flipper.wav`, `pinball_flipper_l.wav`, `pinball_flipper_r.wav`: Freesound sound `171055` (`ballspop_pc1d034_softflip.wav`, 1956 *Bally Balls-A-Poppin'*) by `relwin`, CC0 (`-14.0 dBFS`, 16-bit PCM, 22.05 kHz; centered `1.00x`, Left `#js_panel` `0.98x` `1.00:0.35`, Right `#md_panel` `1.04x` `0.35:1.00`).
+- `pinball_flipper.wav`, `pinball_flipper_l.wav`, `pinball_flipper_r.wav`: Freesound sound `171055` (`ballspop_pc1d034_softflip.wav`, 1956 *Bally Balls-A-Poppin'*) by `relwin`, CC0 (`-0.2 dBFS` peak / `~-18.5 dBFS` RMS stereo-linked soft-knee master via `python scripts/articles/common.py --broadcast flippers 24`, 16-bit PCM, 22.05 kHz; centered `1.00x`, Left `#js_panel` `0.98x` `1.00:0.35`, Right `#md_panel` `1.04x` `0.35:1.00`).
 - `pinball_plunger.wav`: Overture launch & live chat Jukebox spin.
 - `pinball_bumper.wav`: RFC 9110 Markdown / RAG agent (`Claude`, `ChatGPT`, `Perplexity`) bumper hit.
 - `pinball_reel.wav`: Score-reel tick on daily arcade leaderboard increments.
