@@ -69,6 +69,7 @@ CONSULTING_CTA_BEAT = (
 )
 
 NOTES_FROM_THE_WIRE_CARD = "NOTES FROM\nTHE WIRE"
+NOTES_FROM_THE_WIRE_TICKER = "MIKELEV.IN/BRAIN.ZIP"
 
 NOTES_FROM_THE_WIRE_BEAT = (
     "Mike-E: Many of you will find this Socratic Dialogue between me Mike E and my always-improving "
@@ -87,9 +88,10 @@ NOTES_FROM_THE_WIRE_BEAT = (
 )
 
 
-def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, post_linger=None):
+def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, post_linger=None, ticker=""):
     """Assemble a brisk station showcase bead: Title Card -> Report/Art Overlay -> Top-Level Findings."""
-    cues = [("CARD", {"label": card_label, "say": card_say}), capstone_cue, ("WAIT", 1)]
+    card_d = {"label": card_label, "say": card_say, **({"ticker": ticker} if ticker else {})}
+    cues = [("CARD", card_d), capstone_cue, ("WAIT", 1)]
     is_win = isinstance(capstone_cue, tuple) and capstone_cue[:1] == ("WINDOW",)
     is_art = isinstance(capstone_cue, tuple) and capstone_cue[:1] in (("PATRONUS",), ("MEDIA",))
     for line in forest_story_lines:
@@ -117,6 +119,7 @@ STATION_SEGMENTS = [
         [
             "{LIVE_REPORT:overview} That busts the doorway-page myth: one canonical U R L serves H T M L and R F C 9110 Markdown from the C D N edge — Bam! Did you screenshot that?",
         ],
+        ticker="SUNPUG.IO | RFC9110.ORG",
     ),
     [
         (
@@ -124,6 +127,7 @@ STATION_SEGMENTS = [
             {
                 "label": "911 LLM\nOPTICS",
                 "say": "Live fishtank showcase: 911 L L M Optics, our local-first sixteen-lens wire-truth spectrometer.",
+                "ticker": "SUNPUG.IO | QAMY.AI",
             },
         ),
         ("OPTICS_SLOT", {"handshake_wait": 12.0, "claim_grace": 40.0, "timeout": 180.0}),
@@ -135,6 +139,7 @@ STATION_SEGMENTS = [
         [
             "{LIVE_REPORT:bimodal} This contradicts the common wisdom that A I bots don't execute JavaScript. Open A I's and Facebook Meta's do — Bam! Did you screenshot that?",
         ],
+        ticker="SUNPUG.IO | RFC9111.IO",
     ),
 ]
 
@@ -178,6 +183,61 @@ def build_attract_bumper_speech(lb_path: str = "/tmp/honeybot_leaderboard.json",
     """Combine YOUTUBE_LIVE_ATTRACT_LINE with live daily #1 arcade leader callout."""
     return f"{YOUTUBE_LIVE_ATTRACT_LINE} {format_arcade_leader_callout(lb_path=lb_path, today_s=today_s)}".strip()
 
+import re as _re_tk
+
+_SPOKEN_TICKER_URL_RE = _re_tk.compile(
+    r"\b(?:"
+    r"(?P<brain>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*brain\s*(?:\.|dot)\s*zip)"
+    r"|(?P<discord>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*discord)"
+    r"|(?P<live>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*live|youtube\s*(?:\.|dot)\s*com\s*(?:/|slash)\s*(?:mikelevin|m\s*i\s*k\s*e\s*l\s*e\s*v\s*i\s*n)\s*(?:/|slash)\s*live)"
+    r"|(?P<story>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*(?P<sid>\d+|latest))"
+    r"|(?P<mikelev>mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)"
+    r"|(?P<sunpug>sun\s*pug\s*(?:\.|dot)\s*(?:io|eye\s*oh)|sunpug\.io)"
+    r"|(?P<qamy>q\s*a\s*my\s*(?:\.|dot)\s*a\s*i|qamy\.ai)"
+    r"|(?P<npvg>n\s*p\s*v\s*g\s*(?:\.|dot)\s*org|npvg\.org)"
+    r"|(?P<lpvg>l\s*p\s*v\s*g\s*(?:\.|dot)\s*org|lpvg\.org)"
+    r"|(?P<levinix>levinix\s*(?:\.|dot)\s*org|levinix\.org)"
+    r"|(?P<guerilla>guerilla\s*tech\s*(?:\.|dot)\s*com|guerillatech\.com)"
+    r"|(?P<rfc9110>r\s*f\s*c\s*91\s*10\s*(?:\.|dot)\s*org|rfc9110\.org)"
+    r"|(?P<rfc9111>r\s*f\s*c\s*91\s*11\s*(?:\.|dot)\s*(?:io|eye\s*oh)|rfc9111\.io)"
+    r")\b",
+    _re_tk.IGNORECASE,
+)
+_SPOKEN_TICKER_MAP = {
+    "brain": "MIKELEV.IN/BRAIN.ZIP", "discord": "MIKELEV.IN/DISCORD", "live": "MIKELEV.IN/LIVE",
+    "mikelev": "MIKELEV.IN", "sunpug": "SUNPUG.IO", "qamy": "QAMY.AI", "npvg": "NPVG.ORG",
+    "lpvg": "LPVG.ORG", "levinix": "LEVINIX.ORG", "guerilla": "GUERILLATECH.COM",
+    "rfc9110": "RFC9110.ORG", "rfc9111": "RFC9111.IO",
+}
+
+def extract_spoken_urls_for_ticker(text: str) -> str:
+    """Extract canonical uppercase LED Ticker URL cards from spoken or literal station-ID copy."""
+    urls = []
+    for m in _SPOKEN_TICKER_URL_RE.finditer(str(text or "")):
+        grp = m.lastgroup or ""
+        card = f"MIKELEV.IN/{m.group('sid').upper()}" if grp == "story" else _SPOKEN_TICKER_MAP.get(grp, "")
+        if card and card not in urls:
+            urls.append(card)
+    return " | ".join(urls)
+
+def resolve_bead_ticker(bead) -> str:
+    """Combine explicit CARD 'ticker' metadata and spoken URLs across a station-break bead."""
+    urls = []
+    for cmd, val in (bead or ()):
+        if cmd == "CARD" and isinstance(val, dict):
+            for part in (p.strip().upper() for p in str(val.get("ticker") or "").split("|") if p.strip()):
+                if part not in urls:
+                    urls.append(part)
+            txt = f"{val.get('label') or ''}\n{val.get('say') or ''}"
+        elif cmd == "SAY":
+            txt = str(val or "")
+        else:
+            continue
+        for part in (p.strip() for p in extract_spoken_urls_for_ticker(txt).split("|") if p.strip()):
+            if part not in urls:
+                urls.append(part)
+    return " | ".join(urls)
+
 # --- MODULAR STORYTELLING VAULT (INACTIVE IN AUTONOMOUS ROTATION, ON-DEMAND VIA `--bead <key>`) ---
 # Preserved intact so no Patronus or Rich telemetry piece is ever buried in git history.
 # Summon any archived bead live with: `ytapp tiktok`, `ytapp pachinko`, `ytapp pirates`, etc.
@@ -198,7 +258,7 @@ ARCHIVED_STATION_BEADS = {
         ("CARD", {"label": PODCAST_BRIDGE_LABEL, "pace": "fast", "say": PODCAST_BRIDGE_LINE, "duration": 35.0, "linger": 0.6}),
     ],
     "notes": [
-        ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2}),
+        ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2, "ticker": NOTES_FROM_THE_WIRE_TICKER}),
         ("SAY", NOTES_FROM_THE_WIRE_BEAT),
     ],
     "menu": _make_station_bead(
