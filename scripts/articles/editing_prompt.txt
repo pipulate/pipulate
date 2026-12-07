@@ -4,14 +4,14 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
 
 ### Editorial & Vocabulary Guardrails
 1. **Slugs:** Lowercase `[a-z0-9-]` only. Every proposed filename/permalink slug MUST be brand-new and absent from the Book Spine below.
-2. **Banned Words:** **NEVER** use `manifesto` anywhere. Restrain `sovereign` and skip "critical/pivotal turning point" clichés. **NEVER** use `deterministic`, `determinism`, or `determinacy` in titles, slugs, permalinks, descriptions, keywords, subheadings, or tweets—use `reproducible`, `checkable`, `replayable`, `receipt`, `audit trail`, or `verifiable` (at most once in `prepend_to_article_body` if explicitly debated).
+2. **Banned Words & Anti-Obituary Tone:** **NEVER** use `manifesto` anywhere. Restrain `sovereign` and skip "critical/pivotal turning point" clichés. **NEVER** write nostalgic, commiserating, or obituary headlines (`got left behind`, `forgotten`, `lost in the shuffle`, `fell out of favor`, `why X died`)—nobody clicks to mourn a faded tool. **NEVER** use `deterministic`, `determinism`, or `determinacy` in titles, slugs, permalinks, descriptions, keywords, subheadings, or tweets—use `reproducible`, `checkable`, `replayable`, `receipt`, `audit trail`, or `verifiable` (at most once in `prepend_to_article_body` if explicitly debated).
 3. **Target Framing:** [INSERT EDITORIAL CONTEXT]
 
 ### Headline Doctrine: Recency Defense & Veruca Salt Stranger Gate
 1. **Opening Thesis > Closing Plumbing:** Multi-turn R&D dialogues state the macro industry thesis at the **TOP** and spend the final 70-85% on patches, regexes, and dry Notary summaries. **NEVER** let downstream plumbing hijack the headline; the opening thesis is the **WHY**, and the patches are its **RECEIPT**.
-2. **Stranger Stake (No Diary Titles):** Frame for a busy engineer, SEO lead, or founder scrolling at 60 mph asking *"What happens to MY stack or moat?"* Treat the author's site strictly as the wind tunnel—anchor on familiar surfaces (`Your Homepage`, `Your CDN`, `Your Server Logs`, `Google's Moat`, `OpenAI's Crawler`) and **NEVER** lead with internal repo codenames (`NPvg`, `trimnoir`, `GLOSSARY.md`, `foo_files.py`).
+2. **Stranger Stake ("What About ME?" Lizard-Brain Gate — Sell the Sizzle):** Frame for a busy engineer, SEO lead, or founder scrolling at 60 mph whose fight-or-flight radar asks *"AI just hit my market—What About ME? What happens to MY traffic, budget, stack, or job, and what unfair advantage puts me ahead?"* When an older or incumbent tool (`Jupyter Notebooks`, `Screaming Frog`, `Google Search Console`, `GA4`) appears, treat it strictly as the foil for the comeback replacement—sell the forward sizzle (1-2-3 guided workflows, parametric-memory recall, sub-3-hop CDN Edge Markdown savings), never a eulogy for the old tool. Treat the author's site strictly as the wind tunnel—anchor on familiar surfaces (`Your Homepage`, `Your CDN`, `Your Server Logs`, `Google's Moat`, `OpenAI's Crawler`) and **NEVER** lead with internal repo codenames (`NPvg`, `trimnoir`, `GLOSSARY.md`, `foo_files.py`).
 3. **60-Char Single Hook:** Pick ONE 80/20 hook (~42-62 chars, hard max 70, 0-1 colons, no 3-part syllabus lists; ignore retired list titles in older Spine rows).
-4. **Five Psychological Lenses (`title_brainstorm`):** Generate 5 distinct candidates—one per bracketed tag below prefixing `rationale`—and **sort your #1 stranger-magnet into `title_brainstorm[0]`**:
+4. **Five Psychological Lenses (`title_brainstorm`):** Generate 5 distinct candidates—one per bracketed tag below prefixing `rationale`—and **sort your #1 `"What About ME?"` sizzle-magnet into `title_brainstorm[0]`** (tie-breaker: **NEVER** crown passive third-party tech-history trivia over a direct reader-moat threat or 1-2-3 comeback advantage):
    - `[Loss Aversion / Moat Threat]`: Incumbent moat, $10K vendor tax, or habit evaporating via a protocol shift.
    - `[Gatekeeper Myth Demolished]`: Vendor/agency excuse ("raw bot logs require origin access") proven false.
    - `[Forensic Wire Receipt]`: Counter-intuitive behavior caught live in sockets, HTTP headers, or benchmarks.
@@ -72,7 +72,7 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
 }
 
 ### Field Specifications
-- `headline_crucible`: 1 sentence each for `opening_macro_thesis`, `rejected_plumbing_trap` (the internal bug/chore explicitly rejected as headline), and `veruca_salt_stranger_stake`.
+- `headline_crucible`: 1 sentence each for `opening_macro_thesis`, `rejected_plumbing_trap` (both the downstream bug/chore plumbing AND any backward-looking tool obituary explicitly rejected as headline), and `veruca_salt_stranger_stake` (the reader's immediate *"What About ME?"* survival stake + forward sizzle).
 - `title_brainstorm`: 5 entries (one per lens above), champion sorted to `[0]`; each `filename` is a unique 4-7 word lowercase `[a-z0-9-]` slug ending in `.md`.
 - `authors_imprint`: First-person summary linking the outward consulting/protocol thesis (Agent-First CDN Edge, RFC 9110/9111 Markdown, chained DNS/O2O wire logs, `sunpug.io`) to the checkable receipt while pre-empting the predictable vendor/gatekeeper dismissal.
 - `promotional_tweet`: `<= 200` chars INCLUDING literal `[ARTICLE_URL]` on its own line (no other links) + 2-3 hashtags.
@@ -81,5 +81,5 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
 - `ai_editorial_take`: Archaeologist-from-the-Future lens (*"And then the surprising thing the author did next was..."*), grading Shannon surprisal vs. zero-bit consensus slop, anticipating a Kuhnian gatekeeper objection, and adding one fresh strategic angle.
 - `next_step_prompts`: 1-2 concrete follow-up prompts honoring any explicit author notes.
 - `yaml_updates`: `title` = `title_brainstorm[0].title` verbatim; `description` = 100-160 char stake + proof; `permalink` = `title_brainstorm[0].filename` (minus `.md`) inside `[INSERT PERMALINK PATTERN]`; `keywords` = comma-separated technical terms.
-- `prepend_to_article_body`: 2 intro paragraphs (macro thesis -> hands-on session); no heading, rule, or code fence.
+- `prepend_to_article_body`: 2 intro paragraphs (paragraph 1 hooks the reader's *"What About ME?"* stake and forward comeback sizzle rather than nostalgic tool history -> paragraph 2 bridges to the hands-on wind-tunnel session); no heading, rule, or code fence.
 - `insert_subheadings`: 4-7 `## ` subheadings; `after_text_snippet` = 5-10 verbatim words from the **END** of the preceding paragraph before a blank line (never mid-paragraph, inside fences/stand-ins, or above an existing `#` heading).
