@@ -1156,6 +1156,7 @@ class SonarApp(App):
             
         self.ticker_offset = 0
         self.ticker_mtime = None
+        self.ticker_mtime_ns = -1
         self.ticker_story_sig = None
         self.ticker_tick_count = 0
         self.ticker_mode = "billboard"  # "billboard" (default still+flip) | "scroll" | "small"
@@ -1419,19 +1420,19 @@ class SonarApp(App):
             except Exception:
                 pass
         try:
-            st_mtime = os.stat(TICKER_FILE_PATH).st_mtime if os.path.exists(TICKER_FILE_PATH) else -1.0
+            st_stat = os.stat(TICKER_FILE_PATH) if os.path.exists(TICKER_FILE_PATH) else None
+            st_mtime, st_ns = (st_stat.st_mtime, st_stat.st_mtime_ns) if st_stat else (-1.0, -1)
         except OSError:
-            st_mtime = -1.0
-        story_sig = resolve_active_story_ticker_meta(getattr(self, "stage_payload", None)) if st_mtime <= 0 else None
-        if not force and st_mtime == self.ticker_mtime and (st_mtime > 0 or story_sig == getattr(self, "ticker_story_sig", None)):
+            st_mtime, st_ns = -1.0, -1
+        story_sig = resolve_active_story_ticker_meta(getattr(self, "stage_payload", None)) if st_ns <= 0 else None
+        if not force and st_ns == getattr(self, "ticker_mtime_ns", -1) and (st_ns > 0 or story_sig == getattr(self, "ticker_story_sig", None)):
             return
-        self.ticker_mtime = st_mtime
-        self.ticker_story_sig = story_sig
+        self.ticker_mtime, self.ticker_mtime_ns, self.ticker_story_sig = st_mtime, st_ns, story_sig
         raw = ""
-        if st_mtime > 0:
+        if st_ns > 0:
             try:
                 with open(TICKER_FILE_PATH, "r", encoding="utf-8", errors="replace") as tf:
-                    lines = [ln.strip() for ln in tf.read().splitlines() if ln.strip()]
+                    lines = [ln.strip() for ln in tf.read().splitlines() if ln.strip() and not ln.strip().startswith("#")]
                 raw = " | ".join(lines)
             except OSError:
                 raw = ""
@@ -1441,8 +1442,6 @@ class SonarApp(App):
         if not raw:
             jb_i, jb_tag = story_sig or resolve_active_story_ticker_meta(getattr(self, "stage_payload", None))
             raw = build_jukebox_ticker_message(jb_idx=jb_i, ticker_tag=jb_tag, leader_card=crown)
-        elif crown and crown not in raw.upper():
-            raw = f"{crown} | {raw}"
         mode = "billboard"
         up = raw.upper()
         if up.startswith(("SMALL:", "1ROW:")):
@@ -1496,12 +1495,25 @@ class SonarApp(App):
         """True during the protected left-then-right HUD scroll sweep."""
         return getattr(self, "hud_scroll_phase", "relax") in ("js", "md")
 
+    def _sync_ticker_override_fast(self) -> bool:
+        """Snap #ticker_bar within 80ms whenever /tmp/honeybot_ticker.txt appears, changes, or clears."""
+        try:
+            st_ns = os.stat(TICKER_FILE_PATH).st_mtime_ns if os.path.exists(TICKER_FILE_PATH) else -1
+        except OSError:
+            st_ns = -1
+        if st_ns == getattr(self, "ticker_mtime_ns", -1):
+            return False
+        self._reload_ticker_source(force=True)
+        return True
+
     def tick_marquee(self):
         """Drive #ticker_bar: fast-pathed 4.5s still-card hold with pre-baked DOOM fire frames."""
         if is_weebo_stage_active():
             self._was_weebo_active = True
             return
         stage_synced = self._sync_stage_from_file()
+        if self._sync_ticker_override_fast():
+            return
         self._lb_poll_ticks = (getattr(self, "_lb_poll_ticks", 0) + 1) % 10
         if self._lb_poll_ticks == 0 and self._sync_leaderboard_from_file():
             return

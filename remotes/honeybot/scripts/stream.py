@@ -127,7 +127,7 @@ def _reap_orphaned_tts_and_overlays():
             pass
     try:
         tk_p = Path("/tmp/honeybot_ticker.txt")
-        if tk_p.is_file() and tk_p.read_text(encoding="utf-8", errors="ignore").strip().startswith("SCHEDULED RESET IN"):
+        if tk_p.is_file() and tk_p.read_text(encoding="utf-8", errors="ignore").lstrip().startswith(("SCHEDULED RESET IN", "# HONEYBOT_STATION_TICKER")):
             tk_p.unlink(missing_ok=True)
     except OSError:
         pass
@@ -447,10 +447,74 @@ def ensure_cast_voice_models(model_dir: Path = MODEL_DIR) -> dict:
     return status
 
 
+import contextlib
+
 STAGE_STATE_PATH = "/tmp/honeybot_stage.json"
+STATION_TICKER_PATH = "/tmp/honeybot_ticker.txt"
+STATION_TICKER_HEADER = "# HONEYBOT_STATION_TICKER"
 OPTICS_SLOT_PATH = "/tmp/honeybot_optics_slot.json"
 RESTART_REQUEST_PATH = os.environ.get("HONEYBOT_RESTART_FILE", "/home/mike/www/mikelev.in/.restart_request")
 STAGE_CURTAIN_SECONDS = 1.8
+_station_ticker_stack = []
+_station_ticker_lock = threading.Lock()
+
+
+def _extract_station_urls(text: str) -> str:
+    fn = getattr(_forest_mod, "extract_spoken_urls_for_ticker", None)
+    return fn(text) if callable(fn) else ""
+
+
+def _resolve_bead_station_urls(bead) -> str:
+    fn = getattr(_forest_mod, "resolve_bead_ticker", None)
+    return fn(bead) if callable(fn) else ""
+
+
+def _apply_station_ticker_top(ticker_path: str = STATION_TICKER_PATH) -> bool:
+    p = Path(ticker_path)
+    try:
+        if p.is_file():
+            cur = p.read_text(encoding="utf-8", errors="ignore").lstrip()
+            if cur and not cur.startswith(STATION_TICKER_HEADER):
+                return False
+        top = _station_ticker_stack[-1] if _station_ticker_stack else ""
+        if not top:
+            if p.is_file():
+                p.unlink(missing_ok=True)
+            return True
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(f"{STATION_TICKER_HEADER}\n{top}\n", encoding="utf-8")
+        os.replace(tmp, p)
+        return True
+    except OSError:
+        return False
+
+
+def push_station_ticker(ticker_text: str, ticker_path: str = STATION_TICKER_PATH) -> str:
+    clean = " | ".join(part.strip().upper() for part in str(ticker_text or "").split("|") if part.strip())
+    if not clean:
+        return ""
+    with _station_ticker_lock:
+        _station_ticker_stack.append(clean)
+        _apply_station_ticker_top(ticker_path=ticker_path)
+    return clean
+
+
+def pop_station_ticker(token: str, ticker_path: str = STATION_TICKER_PATH) -> None:
+    if not token:
+        return
+    with _station_ticker_lock:
+        if token in _station_ticker_stack:
+            _station_ticker_stack.pop(len(_station_ticker_stack) - 1 - _station_ticker_stack[::-1].index(token))
+        _apply_station_ticker_top(ticker_path=ticker_path)
+
+
+@contextlib.contextmanager
+def station_ticker_override(ticker_text: str, ticker_path: str = STATION_TICKER_PATH):
+    tok = push_station_ticker(ticker_text, ticker_path=ticker_path)
+    try:
+        yield bool(tok)
+    finally:
+        pop_station_ticker(tok, ticker_path=ticker_path)
 
 
 def has_restart_pending(req_path: str = None) -> bool:
@@ -3129,6 +3193,7 @@ def run_hud_circle_tour(mode: str, content, env, profile_dir) -> None:
         return
     was_exclusive = narrator.exclusive_mode.is_set()
     narrator.exclusive_mode.set()
+    tour_tk_tok = ""
     try:
         if clean_mode == "INTERMISSION":
             maybe_play_tittle_bumper(env, profile_dir, slot="pre_intermission")
@@ -3147,11 +3212,16 @@ def run_hud_circle_tour(mode: str, content, env, profile_dir) -> None:
                     for r_path, _, _ in raw_batch:
                         narrator._cleanup_item(("RAW", r_path))
                     break
+                pop_station_ticker(tour_tk_tok)
+                tour_tk_tok = push_station_ticker(spec.get("ticker") or _extract_station_urls(spec.get("text", "")))
                 narrator.play_specs_raw(raw_batch)
             else:
+                pop_station_ticker(tour_tk_tok)
+                tour_tk_tok = push_station_ticker(spec.get("ticker") or _extract_station_urls(spec.get("text", "")))
                 narrator.enqueue_specs([spec])
         wait_for_voice_or_live_interrupt(env, profile_dir)
     finally:
+        pop_station_ticker(tour_tk_tok)
         _in_no_max_zone = False
         write_stage_state("narrator", "inactive", "inactive", hud_focus="")
         if clean_mode == "INTERMISSION":
@@ -3348,7 +3418,10 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
         pace = str(content.get("pace") or "standard") if isinstance(content, dict) else "standard"
         label_up = str(label or "").upper()
         is_tittle_card = ("SUNPUG.IO" in label_up and "MIKELEV.IN" in label_up) or ("YOUTUBE.COM" in label_up and "MIKELEVIN" in label_up) or ("PODCAST" in label_up)
+        explicit_tk = str(content.get("ticker") or "").strip() if isinstance(content, dict) else ""
+        card_tk = explicit_tk or (_extract_station_urls(f"{label}\n{say_text}") if (is_tittle_card or narrator.exclusive_mode.is_set()) else "")
         raw_path = pre_raw if pre_raw is not None else (narrator.prep_raw(say_text) if say_text else None)
+        card_tk_tok = push_station_ticker(card_tk)
         card_handle = show_card(label, max_hold=hold, subtitle=subtitle, pace=pace)
         try:
             time.sleep(0.2)
@@ -3361,6 +3434,7 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
                 time.sleep(min(hold, max(2.5, linger)))
         finally:
             dismiss_card(card_handle)
+            pop_station_ticker(card_tk_tok)
             if is_tittle_card:
                 mark_tittle_bumper_played()
             else:
@@ -3509,6 +3583,7 @@ def run_live_message(msg, env, profile_dir):
     was_exclusive = narrator.exclusive_mode.is_set()
     prev_dialogue_role = narrator._stage_dialogue_role
     narrator.exclusive_mode.set()
+    live_tk_tok = ""
     try:
         t_cut = time.time()
         narrator.interrupt()
@@ -3517,6 +3592,8 @@ def run_live_message(msg, env, profile_dir):
         pre_pause = float(msg.get("pre_pause", 3.0)) if isinstance(msg, dict) else 3.0
         linger = float(msg.get("linger", 2.5)) if isinstance(msg, dict) else 2.5
         cues = msg.get("cues") if isinstance(msg, dict) else None
+        live_tk = _resolve_bead_station_urls(cues) if (isinstance(cues, list) and cues) else _extract_station_urls(f"{msg.get('card', '')}\n{msg.get('say', '')}" if isinstance(msg, dict) else str(msg))
+        live_tk_tok = push_station_ticker(live_tk)
         if isinstance(cues, list) and cues:
             rem = pre_pause - (time.time() - t_cut)
             if rem > 0:
@@ -3604,6 +3681,7 @@ def run_live_message(msg, env, profile_dir):
                 pace_say=True,
             )
     finally:
+        pop_station_ticker(live_tk_tok)
         narrator.live_operator_mode.clear()
         narrator._stage_dialogue_role = prev_dialogue_role
         if prev_dialogue_role in ("left", "right"):
@@ -3685,21 +3763,24 @@ def run_station_break(env, profile_dir, is_end_of_loop: bool = False) -> bool:
     ensure_storytime_bgm_alive()
     try:
         maybe_play_tittle_bumper(env, profile_dir, slot="pre_report")
-        for cue_command, cue_content in bead:
-            if has_pending_update() or has_restart_pending() or _shutting_down.is_set():
-                break
-            dispatch_cue(cue_command, cue_content, env, profile_dir, pace_say=False)
-        wait_for_voice_or_live_interrupt(env, profile_dir)
+        with station_ticker_override(_resolve_bead_station_urls(bead)):
+            for cue_command, cue_content in bead:
+                if has_pending_update() or has_restart_pending() or _shutting_down.is_set():
+                    break
+                dispatch_cue(cue_command, cue_content, env, profile_dir, pace_say=False)
+            wait_for_voice_or_live_interrupt(env, profile_dir)
         for pat in ("patronus_visual_shield", "conjure_window_overlay", MEDIA_OVERLAY_MARKER):
             subprocess.run(["pkill", "-f", pat], check=False)
         notes_beat = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_BEAT", "")
         notes_card = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_CARD", "NOTES FROM\nTHE WIRE")
+        notes_tk = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_TICKER", "MIKELEV.IN/BRAIN.ZIP")
         if notes_beat and not has_pending_update() and not has_restart_pending() and not _shutting_down.is_set():
             narrator._stage_dialogue_role = "narrator"
-            dispatch_cue("CARD", {"label": notes_card, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2}, env, profile_dir, pace_say=True)
-            if not has_pending_update() and not has_restart_pending() and not _shutting_down.is_set():
-                dispatch_cue("SAY", notes_beat, env, profile_dir, pace_say=True)
-                wait_for_voice_or_live_interrupt(env, profile_dir)
+            with station_ticker_override(notes_tk):
+                dispatch_cue("CARD", {"label": notes_card, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2, "ticker": notes_tk}, env, profile_dir, pace_say=True)
+                if not has_pending_update() and not has_restart_pending() and not _shutting_down.is_set():
+                    dispatch_cue("SAY", notes_beat, env, profile_dir, pace_say=True)
+                    wait_for_voice_or_live_interrupt(env, profile_dir)
         if _bgm_desired and not is_end_of_loop and not has_pending_update() and not has_restart_pending() and not _shutting_down.is_set():
             time.sleep(0.5)
             narrator.say("Returning to storytime.")
@@ -3987,10 +4068,11 @@ def perform_show(script):
                     narrator.exclusive_mode.set()
                     _in_new_story_wrapup = True
                     try:
-                        narrator.say(f"{standby_intro_line}{next_headline}")
-                        for line in standby_loop_lines:
-                            narrator.say(line)
-                        wait_for_voice_or_live_interrupt(env, profile_dir)
+                        with station_ticker_override(_extract_station_urls(" ".join(standby_loop_lines))):
+                            narrator.say(f"{standby_intro_line}{next_headline}")
+                            for line in standby_loop_lines:
+                                narrator.say(line)
+                            wait_for_voice_or_live_interrupt(env, profile_dir)
                     finally:
                         _in_new_story_wrapup = False
                         if not was_exclusive:
