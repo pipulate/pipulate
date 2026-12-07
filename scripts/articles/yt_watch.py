@@ -1441,11 +1441,13 @@ def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
             _save_vault_var("PIPULATE_YT_CLEAR_MAX", str(int(clear_max)))
         if is_running:
             subprocess.run(["tmux", "kill-session", "-t", "ytwatch"], check=False)
+        if log_path.is_file() and log_path.stat().st_size > 2_097_152:
+            log_path.write_bytes(log_path.read_bytes()[-1_048_576:])
         py_bin = repo_root / ".venv/bin/python"
         script_path = Path(__file__).resolve().with_name("common.py")
         cmd_str = (
             f"PYTHONUNBUFFERED=1 {py_bin} {script_path} --broadcast watch "
-            f"--loop --interval {max(5, int(interval))} 2>&1 | tee {log_path}"
+            f"--loop --interval {max(5, int(interval))} 2>&1 | tee -a {log_path}"
         )
         res = subprocess.run(
             ["tmux", "new-session", "-d", "-s", "ytwatch", "-c", str(repo_root), cmd_str],
@@ -2145,6 +2147,71 @@ def canonical_stage_article_key(raw_art: str) -> str:
     return " ".join(s.lower().split())
 
 
+_hb_last_phase = ""
+_HONEYBOT_PHASE_PY = r"""
+import json, pathlib, re, time
+now, phase, up_s, cmds = time.time(), "story", 0, []
+try:
+    sp = pathlib.Path("/tmp/honeybot-stream.py.lock").read_text("utf-8", "ignore").strip()
+    up_s = max(0, int(now - pathlib.Path(f"/proc/{sp}").stat().st_mtime)) if sp.isdigit() else 0
+except OSError: pass
+try: st = json.loads(pathlib.Path("/tmp/honeybot_stage.json").read_text("utf-8", "ignore"))
+except Exception: st = {}
+art, focus, s_raw = str(st.get("article") or "").strip(), str(st.get("hud_focus") or "").strip().lower(), str(st.get("speaker") or "").strip().lower()
+ap, tk, op = pathlib.Path("/tmp/honeybot_reboot_alice.ts"), pathlib.Path("/tmp/honeybot_ticker.txt"), pathlib.Path("/tmp/honeybot_optics_slot.json")
+try: alice_on = ap.is_file() and -5.0 <= (now - float(ap.read_text("utf-8", "ignore").strip() or 0)) <= 300.0
+except Exception: alice_on = False
+for p in (() if (alice_on or op.is_file()) else pathlib.Path("/proc").glob("[0-9]*/cmdline")):
+    try: cmds.append(p.read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore"))
+    except OSError: pass
+blob = "\n".join(cmds)
+if alice_on: phase = "reboot_alice"
+elif tk.is_file() and tk.read_text("utf-8", "ignore").strip().startswith("SCHEDULED RESET IN"): phase = "reboot_warn"
+elif op.is_file() or "/tmp/honeybot_ytapp_profile" in blob or "optics_triptych" in blob: phase = "911_optics"
+elif "HONEYBOT_LIVE_VIM" in blob: phase = "live_vim"
+elif m_r := re.search(r"(?:honeybot_report_([a-z0-9_-]+)\.ansi|forest\.py\s+([a-z0-9_-]+))", blob): phase = f"report:{m_r.group(1) or m_r.group(2)}"
+elif m_p := re.search(r"from imports\.ascii_displays import patronus.*?\s([a-z0-9_-]+)\s*$", blob, re.M): phase = f"patronus:{m_p.group(1)}"
+elif "honeybot_media_overlay" in blob: phase = "weebo_media"
+elif focus in ("logs", "js", "md", "cast"): phase = f"overture/intermission:{focus}"
+print(json.dumps({"phase": phase, "article": art, "speaker": s_raw, "uptime_s": up_s}))
+"""
+
+
+def format_honeybot_phase_tag(info: dict | None) -> str:
+    if not isinstance(info, dict) or not info:
+        return ""
+    ph = re.sub(r"\s+", "_", str(info.get("phase") or "story").strip())
+    art_k = (canonical_stage_article_key(str(info.get("article") or "")).split() or [""])[0]
+    s_raw = str(info.get("speaker") or "").strip().lower()
+    spk = {"left": "mike", "right": "shipmunk", "narrator": "norma", "transient": "signal"}.get(s_raw, s_raw)
+    return (f"{'story:' + art_k if art_k else 'story'}({spk})" if spk else (f"story:{art_k}" if art_k else "story")) if ph in ("", "story") else (f"{ph}@{art_k}" if art_k else ph)
+
+
+def probe_honeybot_live_phase(dry_run: bool = False, timeout: int = 3) -> dict:
+    if dry_run:
+        return {"phase": "story", "article": "", "speaker": "norma", "uptime_s": 0}
+    try:
+        res = subprocess.run([*_hb_ssh_args(3), "python3", "-"], input=_HONEYBOT_PHASE_PY, capture_output=True, text=True, timeout=timeout, check=False)
+        out = (res.stdout or "").strip()
+        return json.loads(out) if res.returncode == 0 and out.startswith("{") else {}
+    except Exception:
+        return {}
+
+
+def _resolve_drop_phase(fallback_art: str = "", st_obj: dict | None = None, dry_run: bool = False) -> str:
+    global _hb_last_phase
+    if isinstance(st_obj, dict):
+        foc = str(st_obj.get("hud_focus") or "").strip().lower()
+        cand = format_honeybot_phase_tag({"phase": f"overture/intermission:{foc}" if foc else "story", "article": st_obj.get("article") or fallback_art, "speaker": st_obj.get("speaker", "")})
+    else:
+        cand = format_honeybot_phase_tag(probe_honeybot_live_phase(dry_run=dry_run))
+    if cand:
+        _hb_last_phase = cand
+    elif not _hb_last_phase and fallback_art:
+        _hb_last_phase = format_honeybot_phase_tag({"phase": "story", "article": fallback_art})
+    return _hb_last_phase
+
+
 def run_youtube_watch(
     channel=None,
     loop=False,
@@ -2488,7 +2555,8 @@ def run_youtube_watch(
         p_on, summ = bool(ding and _resolve_yt_prime_chime()), presence.status_summary(now_m)
         for ev in evs:
             tag = {"ascent": "🔵 [VIEWER ARRIVE]", "ground_drop": "🟢 [GROUND STATE]", "milestone": f"🪚 [SAWTOOTH #{ev.step}]", "ground_tick": f"🧘 [GROUND #{ev.step}]"}[ev.kind]
-            print(f"[{_ytlog_ts()}] {tag} {ev.spoken} ({summ}; prime_audio={'on' if p_on else 'off'})", flush=True)
+            ph_s = f" [phase={_hb_last_phase}]" if (ev.kind == "ground_drop" and _hb_last_phase) else ""
+            print(f"[{_ytlog_ts()}] {tag} {ev.spoken}{ph_s} ({summ}; prime_audio={'on' if p_on else 'off'})", flush=True)
             if ev.kind == "ascent":
                 _play_local_arrive_chime(p_on, spoken_text=ev.spoken)
             elif ev.kind == "ground_drop":
@@ -2507,8 +2575,9 @@ def run_youtube_watch(
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
         _trigger_ytwatch_weebo()
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
+        drop_ph0 = _resolve_drop_phase(str(persisted.get("hb_stage_article") or ""))
         _play_honeybot_stream_chime("down", enabled=ding)
-        print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - state['concurrent_viewers']}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
+        print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - state['concurrent_viewers']}] {prev_viewers} -> {state['concurrent_viewers']} watching" + (f" (phase={drop_ph0})" if drop_ph0 else ""), flush=True)
     _step_presence(state["concurrent_viewers"], state["is_live"])
     prev_viewers = state["concurrent_viewers"]
     init_ts = time.time()
@@ -2627,8 +2696,10 @@ def run_youtube_watch(
                     _trigger_ytwatch_weebo()
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
+                    drop_ph = _resolve_drop_phase(hb_stage_article)
                     _play_honeybot_stream_chime("down", enabled=ding)
-                    print(f"[{_ytlog_ts()}] 📉 [FAST VIEWER -{prev_viewers - fast_v}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
+                    ph_s = f" | phase={drop_ph}" if drop_ph else ""
+                    print(f"[{_ytlog_ts()}] 📉 [FAST VIEWER -{prev_viewers - fast_v}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive{ph_s})", flush=True)
                 if changed_fast or reset_fired:
                     _sync_honeybot_viewers(fast_v, running=True, video_id=poll_vid, peak=peak_viewers, push_remote=True)
                 prev_viewers = fast_v
@@ -2703,9 +2774,11 @@ def run_youtube_watch(
                 _trigger_ytwatch_weebo()
             elif viewers < prev_viewers:
                 last_activity_ts = now
+                drop_ph = _resolve_drop_phase(hb_stage_article) if state["is_live"] else ""
                 if state["is_live"]:
                     _play_honeybot_stream_chime("down", enabled=ding)
-                print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
+                ph_s = f" | phase={drop_ph}" if drop_ph else ""
+                print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - viewers}] {prev_viewers} -> {viewers} watching ({src_cmp}{ph_s})", flush=True)
             else:
                 pres_tag = f" · 🧭 {presence.status_summary()}" if state["is_live"] and presence.in_ground is not None else ""
                 api_v = state.get("api_viewers")
@@ -2839,6 +2912,7 @@ def run_youtube_watch(
                             try:
                                 st_obj = json.loads(raw_st)
                                 new_art = str(st_obj.get("article") or "").strip()
+                                _resolve_drop_phase(new_art or hb_stage_article, st_obj=st_obj)
                                 if new_art:
                                     if hb_stage_article and canonical_stage_article_key(new_art) != canonical_stage_article_key(hb_stage_article):
                                         hb_reset_reason = f"article={new_art}"

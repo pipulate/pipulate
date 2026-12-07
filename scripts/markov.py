@@ -1008,9 +1008,9 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
             raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return {"status": "missing", "path": str(p)}
-    first_ts = last_ts = hb = ground_tick = cur_art = ""
+    first_ts = last_ts = hb = ground_tick = cur_art = last_drop_ph = ""
     ba_bing = bing_ba = max_saw = wire_n = chat_n = arcade_n = rot_n = 0
-    waves, events = [], []
+    waves, drops, events = [], [], []
     for ln in raw_lines:
         m = _YTLOG_LINE_RE.match(ln.strip())
         if not m:
@@ -1037,11 +1037,17 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
         else:
             if "🔵 [VIEWER ARRIVE]" in body:
                 ba_bing += 1
+            elif any(k in body for k in ("📉 [FAST VIEWER -", "📉 [VIEWER -", "🔄 [YTREBOOT]")):
+                if m_dp := re.search(r"\bphase=([^\s)\]]+)", body):
+                    last_drop_ph = m_dp.group(1)
+                    drops.append(f"{hm[:5]}->{last_drop_ph}")
             elif "🟢 [GROUND STATE]" in body:
                 bing_ba += 1
-                m_w = re.search(r"Solo after ([^.(]+?)\.", body)
-                if m_w:
-                    waves.append(m_w.group(1).strip())
+                m_gp = re.search(r"\[phase=([^\]]+)\]", body)
+                g_ph = m_gp.group(1).strip() if m_gp else last_drop_ph
+                if m_w := re.search(r"Solo after ([^.(\[]+?)\.", body):
+                    waves.append(f"{m_w.group(1).strip()}@{g_ph}" if g_ph else m_w.group(1).strip())
+                last_drop_ph = ""
             elif "🪚 [SAWTOOTH #" in body:
                 m_s = re.search(r"\[SAWTOOTH #(\d+)\]", body)
                 max_saw = max(max_saw, int(m_s.group(1)) if m_s else 0)
@@ -1051,7 +1057,7 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
                 arcade_n += 1
             elif any(k in body for k in ("[REFERRAL]", "[LIVE-DOOR]", "[PAID-LIVE]", "[ARCHIVE]", "[AIRLOCK]", "[INSTALL]", "[RAG]")):
                 wire_n += 1
-            clean_b = re.sub(r"\s*\((?:WAVE|GROUND)\s*\(.*\);\s*prime_audio=[^)]+\)\s*$", "", body)
+            clean_b = re.sub(r"\s*\((?:WAVE|GROUND|ACTIVE)\s*\(.*\);\s*prime_audio=[^)]+\)\s*$", "", body)
             events.append(f"[{hm}] {clean_b[:112]}")
     if not last_ts:
         return {"status": "empty", "path": str(p)}
@@ -1059,7 +1065,7 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
     tail_ev = events[-max(1, int(max_events)):] or ([ground_tick] if ground_tick else [])
     return {
         "status": "ok", "path": str(p), "span": span_s, "heartbeat": hb, "article": cur_art,
-        "ba_bing": ba_bing, "bing_ba": bing_ba, "max_sawtooth": max_saw, "waves": waves[-5:],
+        "ba_bing": ba_bing, "bing_ba": bing_ba, "max_sawtooth": max_saw, "waves": waves[-5:], "drops": drops[-5:],
         "wire_clicks": wire_n, "chat_cmds": chat_n, "arcade_hits": arcade_n, "rotations": rot_n, "events": tail_ev,
     }
 
@@ -1083,7 +1089,8 @@ def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
     art_s = f" | story={yt['article']}" if yt.get("article") else ""
     if yt.get("heartbeat"):
         print(f"  • {yt['heartbeat']}{art_s}")
-    wv_s, arc_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""), (f", arcade={yt['arcade_hits']}" if yt.get("arcade_hits") else "")
+    wv_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
+    arc_s = f", arcade={yt['arcade_hits']}" if yt.get("arcade_hits") else ""
     print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
     if arc_ln := format_arcade_leaderboard_line():
         print(f"  • {arc_ln}")
@@ -1100,7 +1107,7 @@ def run_ytlog_compass(log_path: str | None = None, top_k: int = 15) -> int:
     print(f"# 🔔 HONEYBOT LIVE BROADCAST CYBERNETICS — ytlog ({yt['span']}{art_s})")
     if yt.get("heartbeat"):
         print(f"# {yt['heartbeat']}")
-    wv_s = f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else ""
+    wv_s = (f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
     print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
     for ev in yt.get("events") or []:
         print(f"  • {ev}")
