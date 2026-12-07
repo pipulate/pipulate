@@ -2212,6 +2212,22 @@ def _resolve_drop_phase(fallback_art: str = "", st_obj: dict | None = None, dry_
     return _hb_last_phase
 
 
+def inspect_ytreboot_audience(dry_run: bool = False, state_override: dict | None = None, phase_override: dict | None = None) -> dict:
+    st = dict(_load_ytwatch_state() if state_override is None else state_override)
+    cm, vid, cur_v = max(0, _resolve_yt_clear_max()), str(st.get("video_id") or "").strip(), int(st.get("concurrent_viewers") or 0)
+    if not dry_run and state_override is None and vid:
+        fv = _fetch_yt_concurrent_viewers_keepalive(vid)[0]
+        cur_v = int(fv) if fv is not None else cur_v
+    pm = _restore_presence_machine(st, time.monotonic(), clear_max=cm, max_age=43200.0)
+    if pm.in_ground is None:
+        pm.observe(cur_v, time.monotonic())
+    ph_info = probe_honeybot_live_phase(dry_run=dry_run) if phase_override is None else phase_override
+    beat = format_honeybot_phase_tag(ph_info) or canonical_stage_article_key(str(st.get("hb_stage_article") or "")) or "unknown"
+    up_s = int((ph_info or {}).get("uptime_s") or 0)
+    up_lbl = f"{up_s // 3600}h {(up_s % 3600) // 60}m" if up_s >= 3600 else (f"{up_s // 60}m {up_s % 60}s" if up_s >= 60 else f"{up_s}s")
+    return {"viewers": cur_v, "clear_max": cm, "external_knocked_off": max(0, cur_v - cm), "presence": pm.status_summary(), "beat": beat, "uptime": up_lbl}
+
+
 def run_youtube_watch(
     channel=None,
     loop=False,

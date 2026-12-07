@@ -2014,6 +2014,19 @@ def reboot_honeybot_stream(sync_only=False, dry_run=False):
     import subprocess
     repo_root = Path(__file__).resolve().parents[2]
     scripts_src = f"{repo_root}/remotes/honeybot/scripts/"
+    if not sync_only:
+        aud = _yt_watch.inspect_ytreboot_audience(dry_run=dry_run)
+        if aud["external_knocked_off"] > 0:
+            print("╔══════════════════════════════════════════════════════════════════════╗")
+            print(f"║ ⚠️  YTREBOOT AUDIENCE IMPACT: INTERRUPTING {aud['external_knocked_off']} EXTERNAL LISTENER(S)! ║")
+            print(f"║ • Viewers : {aud['viewers']} watching (clear_max={aud['clear_max']} -> {aud['external_knocked_off']} external)")
+            print(f"║ • Wave    : {aud['presence']} | Beat: {aud['beat']} (up {aud['uptime']})")
+            print("╚══════════════════════════════════════════════════════════════════════╝")
+            if not dry_run:
+                with open("/tmp/ytwatch.log", "a", encoding="utf-8") as yf:
+                    yf.write(f"[{_yt_watch._ytlog_ts()}] 🔄 [YTREBOOT] Interrupted {aud['external_knocked_off']} external listener(s) ({aud['viewers']} watching; {aud['presence']} | phase={aud['beat']})\n")
+        else:
+            print(f"🟢 Audience check: CLEAR — 0 external listeners interrupted ({aud['viewers']} watching <= clear_max={aud['clear_max']} · {aud['presence']} · beat={aud['beat']} · up={aud['uptime']}).")
     if dry_run:
         mode_lbl = "sync-only" if sync_only else "sync + restart stream.py"
         print(f"🔄 [DRY RUN] Honeybot Stream Reboot ({mode_lbl}): rsync {scripts_src} -> {HONEYBOT_SSH_HOST}:~/www/mikelev.in/scripts/")

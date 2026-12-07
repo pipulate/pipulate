@@ -41,7 +41,7 @@ STAGE_PORT = _parse_port_env("PIPULATE_STAGE_PORT", 5002)
 STAGE_DIR = Path(
     os.path.expanduser(os.environ.get("PIPULATE_STAGE_DIR", "~/.local/share/pipulate/stage"))
 )
-STAGE_MAX_AGE_SEC = int(os.environ.get("PIPULATE_STAGE_MAX_AGE", "14400"))
+STAGE_MAX_AGE_SEC = int(os.environ.get("PIPULATE_STAGE_MAX_AGE", "43200"))
 STAGE_FD_RATIO_MAX = 0.65
 STAGE_FD_ABS_MAX = int(os.environ.get("PIPULATE_STAGE_FD_MAX", "1536"))
 STAGE_HEAL_MARKER = "=== YTSTAGE STAGE SYNC"
@@ -791,7 +791,7 @@ def run_ytapp(
                         if last_stream_pid and cur_spid and cur_spid != last_stream_pid and "CLAIMED" not in chk_out:
                             wp = _resolve_target_port()
                             if wp == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
-                                _refresh_stage_server(reason=f"honeybot_4h_refresh:{last_stream_pid}->{cur_spid}", sync_head=True)
+                                _refresh_stage_server(reason=f"honeybot_stream_refresh:{last_stream_pid}->{cur_spid}", sync_head=True)
                             _ensure_reverse_tunnel(wp)
                         if cur_spid:
                             last_stream_pid = cur_spid
