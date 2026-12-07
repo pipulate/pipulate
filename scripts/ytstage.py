@@ -91,7 +91,7 @@ DEFAULT_OPTICS_OUTRO_TEXT = (
     # "Every tool you just watched can be yours right now, in this single sitting. "
     # "Go get your own Sun Pug at Sun Pug dot I O "
     # "and join us on Discord at Mike Lev dot I N slash discord. "
-    "Returning now to the AI Fishtank with Storytime."
+    "Returning now to the AI Fishtank Pinball Machine with Storytime."
 )
 
 
