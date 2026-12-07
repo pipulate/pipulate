@@ -1512,7 +1512,7 @@ def resolve_patronus_key(name: str) -> str:
 
 
 REBOOT_ALICE_STAMP_PATH = "/tmp/honeybot_reboot_alice.ts"
-REBOOT_ALICE_MIN_COVER_SEC = 65.0
+REBOOT_ALICE_MIN_COVER_SEC = float(os.environ.get("HONEYBOT_REBOOT_COVER_SEC", "18.0"))
 
 def _conjure_detached_alice(passes: int = 120, duration: float = 120.0) -> None:
     """Spawn detached opacity=0.0 #ffffff Falling Alice in its own POSIX session on :10.0."""
@@ -1736,10 +1736,10 @@ def stop_storytime_bgm(proc=None, clear_desired: bool = True):
             continue
 
 
-def start_storytime_bgm():
-    """Record _bgm_desired=True, preserve live reboot-cover BGM if already playing, else start ambient loop."""
+def start_storytime_bgm(force_restart: bool = False):
+    """Record _bgm_desired=True, preserve any already-playing BGM loop seamlessly, else start ambient loop."""
     global _bgm_proc, _bgm_desired
-    if _is_reboot_alice_cover_active() and _bgm_is_alive():
+    if not force_restart and _bgm_is_alive():
         _bgm_desired = True
         return _bgm_proc
     stop_storytime_bgm(clear_desired=False)
@@ -3776,7 +3776,7 @@ def run_station_break(env, profile_dir, is_end_of_loop: bool = False) -> bool:
 
 REBOOT_ANNOUNCEMENT_TEXT = (
     "Scheduled fishtank refresh. "
-    "Clearing memory now — stay tuned, the live stream stays connected and Story-Time resumes in about a minute."
+    "Clearing memory now — stay tuned, the live stream stays connected and Story-Time resumes in just a moment."
 )
 _process_boot_ts = time.time()
 _reboot_warned = False
@@ -3935,6 +3935,8 @@ def run_rickroll_break(evt: dict, env, profile_dir) -> None:
 def perform_show(script):
     """Reads the sheet music list and executes it."""
     global _station_index
+    if _shutting_down.is_set():
+        return False
     # Idempotent safety net: whenever we start performing ANY fresh script --
     # normal playlist progression, a breaking-news restart, anything -- make
     # sure no stale "UPDATING" sentinel card is still lingering on screen.
@@ -3954,9 +3956,11 @@ def perform_show(script):
         subprocess.run(["pkill", "-f", MUSIC_MARKER], check=False)
     except Exception:
         pass
+    hold_alice_until_cue1 = False
     if _is_reboot_alice_cover_active():
         start_storytime_bgm()
-        dismiss_reboot_cover_alice()
+        Path(REBOOT_ALICE_STAMP_PATH).unlink(missing_ok=True)
+        hold_alice_until_cue1 = True
     else:
         Path(REBOOT_ALICE_STAMP_PATH).unlink(missing_ok=True)
         stop_storytime_bgm()
@@ -4083,7 +4087,12 @@ def perform_show(script):
                 # wandering position. next_slot() reads the grid instead.
                 next_pitch_time = next_slot(start_time, PITCH_INTERVAL, time.time())
 
+            if hold_alice_until_cue1 and command not in ("CARD", "BUMPER"):
+                dismiss_reboot_cover_alice()
             dispatch_cue(command, content, env, profile_dir, pace_say=True)
+            if hold_alice_until_cue1:
+                hold_alice_until_cue1 = False
+                dismiss_reboot_cover_alice()
             ensure_storytime_bgm_alive()
             if command in ("OVERTURE", "INTERMISSION"):
                 next_pitch_time = next_slot(start_time, PITCH_INTERVAL, time.time() + 180.0)
@@ -4134,14 +4143,16 @@ def _sync_ab_slot_state(save_slot: int | None = None, state_path: str = AB_SLOT_
 def start_director_track():
     """The Script for the Show. Runs in parallel to the Log Stream."""
     t_boot = time.time()
-    reboot_cover_active = Path(REBOOT_ALICE_STAMP_PATH).is_file()
+    reboot_cover_active = _is_reboot_alice_cover_active()
     if reboot_cover_active:
         start_storytime_bgm()
     ensure_cast_voice_models()
     narrator.warm_turn_cues()
     rem_boot = 5.0 - (time.time() - t_boot)
-    if rem_boot > 0:
+    if rem_boot > 0 and not _shutting_down.is_set():
         time.sleep(rem_boot)
+    if _shutting_down.is_set():
+        return
     if not reboot_cover_active:
         dismiss_reboot_cover_alice()
 
@@ -4157,7 +4168,7 @@ def start_director_track():
     is_jukebox_detour = False
     ab_slot = _sync_ab_slot_state(0) if breaking else _sync_ab_slot_state(None)
     first_cycle = True
-    while True:
+    while not _shutting_down.is_set():
         if score:
             try:
                 import importlib
@@ -4174,6 +4185,8 @@ def start_director_track():
                 first_cycle = False
                 if reboot_cover_active:
                     wait_for_reboot_cover_alice()
+            if _shutting_down.is_set():
+                break
             result = perform_show(current_script)
             if isinstance(result, tuple) and len(result) == 2 and result[0] == "JUKEBOX":
                 jukebox_idx = int(result[1])

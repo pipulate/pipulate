@@ -2117,8 +2117,8 @@ done
 pkill -9 -f "aplay.*-t raw|honeybot_tts|honeybot_cue|piper.*output_raw" 2>/dev/null || true
 rm -f /tmp/honeybot_tts_*.raw /tmp/honeybot_cue_*.raw /tmp/honeybot_weebo_active /tmp/honeybot_optics_slot.json /tmp/honeybot_ytstage_paused.json 2>/dev/null || true
 pkill -f "[/]tmp/honeybot_ytapp_profile|HONEYBOT_LIVE_VIM|honeybot_media_overlay|conjure_window_overlay|patronus_visual_shield" 2>/dev/null || true
-pkill -f "/home/mike/www/mikelev[.]in/scripts/logs[.]py" 2>/dev/null || true
-pkill -f "tail -f /var/log/nginx/access[.]log" 2>/dev/null || true
+pkill -P 1 -f "/home/mike/www/mikelev[.]in/scripts/logs[.]py" 2>/dev/null || true
+pkill -P 1 -f "tail -f /var/log/nginx/access[.]log" 2>/dev/null || true
 for i in $(seq 1 14); do
     sleep 1
     cand_pids=$(pgrep -f -- "$pattern" || true)
@@ -2137,7 +2137,9 @@ for i in $(seq 1 14); do
     done
     fresh_pids=$(echo "$fresh_pids" | sed 's/^ *//;s/ *$//')
     if [ -n "$fresh_pids" ]; then
-        echo "✅ Stream watchdog relaunched fresh stream.py (pid=${fresh_pids} after ${i}s)."
+        alice_st="OFF"; pgrep -f "[f]alling_alice_overlay" >/dev/null 2>&1 && alice_st="ON"
+        bgm_st="OFF"; pgrep -f "honeybot-storytime-bgm|aplay.*dripulate[.]wav" >/dev/null 2>&1 && bgm_st="ON"
+        echo "✅ Stream watchdog relaunched fresh stream.py (pid=${fresh_pids} after ${i}s; alice_cover=${alice_st}, bgm=${bgm_st})."
         exit 0
     fi
 done
@@ -2251,7 +2253,11 @@ FLIPPER_WAV_NAMES = ("pinball_flipper.wav", "pinball_flipper_l.wav", "pinball_fl
 
 def tune_pinball_flippers(arg="status", dry_run=False, sync_remote=True, audition=True):
     """Master CC0 pinball_flipper*.wav punch from 7956390 baseline, hot-sync to Honeybot, and audition live."""
-    import io, math, shutil, subprocess, wave
+    import io
+    import math
+    import shutil
+    import subprocess
+    import wave
     import numpy as np
     repo_root = Path(__file__).resolve().parents[2]
     sdir, stage_sdir = repo_root / "assets" / "sounds", Path.home() / ".local/share/pipulate/stage/assets/sounds"
@@ -2292,7 +2298,10 @@ def tune_pinball_flippers(arg="status", dry_run=False, sync_remote=True, auditio
             pcm = np.clip(np.round(norm * g_c * 32767.0), -32767, 32767).astype("<i2")
             tmp = dest.with_suffix(".tmp.wav")
             with wave.open(str(tmp), "wb") as wf:
-                wf.setnchannels(nch); wf.setsampwidth(sw); wf.setframerate(sr); wf.writeframes(pcm.tobytes())
+                wf.setnchannels(nch)
+                wf.setsampwidth(sw)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
             tmp.replace(dest)
             if stage_sdir.is_dir():
                 shutil.copy2(dest, stage_sdir / fn)
