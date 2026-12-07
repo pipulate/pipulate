@@ -142,8 +142,11 @@ YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
     "Play A.I. Fishtank Pinball live on YouTube! "
     "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our web-log bumpers, "
-    "or type any story number, 9 1 1, 4 1 8, or TAG plus three initials in live chat "
-    "to claim the daily Ready Player One leaderboard — on your way to building your own Dual-Pi Pinball Machine."
+    "or type any story number, 9 1 1, 4 1 8, or T A G plus three initials in live chat "
+    "to claim the daily Ready Player One leaderboard — on your way to having your own "
+    "home-hosted AI fishtank observatory and Pinball Machine. "
+    "Developing the same competency you see demonstrated here -- which is not vibe-coding. "
+    "Start building your own competitive moat in the Age of AI, today!"
 )
 PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
 PODCAST_BRIDGE_LINE = (
