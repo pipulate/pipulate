@@ -420,7 +420,7 @@ def _resolve_target_port() -> int:
 
 
 def _ensure_local_server(
-    port: int = LOCAL_PORT, auto_start: bool = True, wait_sec: float = 20.0, max_age_sec: int | None = None
+    port: int = LOCAL_PORT, auto_start: bool = True, wait_sec: float = 30.0, max_age_sec: int | None = None
 ) -> bool:
     """Ensure Pipulate FastHTML server is healthy on 127.0.0.1:port; self-heal Stage :5002 via `stage sync`."""
     if port == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
@@ -954,7 +954,8 @@ def run_ytapp(
                 print(f"⏳ Waiting up to {wait_timeout}s for Ghost Driver to seal optics_deed.zip...")
                 deadline = time.time() + wait_timeout
                 deed_sealed = None
-                sift_spoken = bool(say_text)
+                demo_owns_voice = ("demo=1" in clean_path) and (not mute_stage)
+                sift_spoken = bool(say_text) or demo_owns_voice
                 repo_root = Path(__file__).resolve().parents[1]
                 candidate_roots = [STAGE_DIR, repo_root] if target_port == STAGE_PORT else [repo_root, STAGE_DIR]
                 watch_roots = [
@@ -981,9 +982,9 @@ def run_ytapp(
                         break
                     time.sleep(1.0)
                 if deed_sealed:
-                    print(f"✅ Fresh Optics Deed sealed ({deed_sealed.stat().st_size:,} B). Holding 7s for gold button flash...")
-                    time.sleep(7.0)
-                    _wait_for_local_voice_idle(max_wait=20.0)
+                    print(f"✅ Fresh Optics Deed sealed ({deed_sealed.stat().st_size:,} B). Holding 4s for Download + Share flashes...")
+                    time.sleep(4.0)
+                    _wait_for_local_voice_idle(max_wait=25.0)
                     if outro_text:
                         speak_on_honeybot(outro_text, dry_run=False)
                 else:
