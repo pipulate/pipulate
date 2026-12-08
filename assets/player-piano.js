@@ -3100,10 +3100,13 @@ async function addDemoMessage(role, content) {
         formData.append('role', role);
         formData.append('content', content);
         
+        const logCtrl = new AbortController();
+        const logTimer = setTimeout(() => logCtrl.abort(), 4000);
         await fetch('/log-demo-message', {
             method: 'POST',
-            body: formData
-        });
+            body: formData,
+            signal: logCtrl.signal
+        }).finally(() => clearTimeout(logTimer));
         
         // We do NOT append to DOM here. We wait for the server to broadcast it back via WebSocket.
     } catch (error) {

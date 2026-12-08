@@ -80,7 +80,7 @@
         "action": "click",
         "selector": "[data-rg-filter='internal']",
         "message_template": "🕸️ **Step 3 — D3 Force-Radial Graph:** Clustering internal links by parent DOM landmark.",
-        "timing": { "delay_before": 200, "delay_after": 1100 },
+        "timing": { "delay_before": 200, "delay_after": 1800 },
         "description": "Filter internal links on above-the-fold D3 radial graph"
       },
       {
@@ -89,7 +89,7 @@
         "action": "click",
         "selector": "[data-rg-reset='1']",
         "message_template": "🌐 **Full Radial Link-Graph:** Wire Internal, Wire External, and ⚡ JS-Only hydrated anchors.",
-        "timing": { "delay_before": 500, "delay_after": 1300 },
+        "timing": { "delay_before": 500, "delay_after": 2200 },
         "description": "Bloom full D3 force-radial link graph"
       },
       {
