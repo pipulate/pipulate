@@ -3222,7 +3222,7 @@ def run_optics_station_slot(content, env, profile_dir) -> None:
     slot_p = Path(OPTICS_SLOT_PATH)
     ensure_storytime_bgm_alive()
     _conjure_detached_alice(passes=120, duration=max(90.0, handshake_wait + claim_grace + 20.0))
-    narrator.say("Checking Pipulate Prime for a live 911 L L M Optics spectrometer demonstration.")
+    narrator.say("Checking self-hosted, vendor-independent Sun Pug instance for a live 911 L L M Optics spectrometer one-page crawl AI-Readiness demonstration.")
     wait_for_voice_or_live_interrupt(env, profile_dir)
     if has_pending_update():
         return
