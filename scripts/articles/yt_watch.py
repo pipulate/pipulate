@@ -496,7 +496,9 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
     elif kind == "jukebox":
         jb_json = json.dumps({"index": int(arg), "ts": int(now_ts), **({"dj_tag": dj_tag} if dj_tag else {})})
         remote_cmd = f"printf '%s\\n' {jb_json!r} > ~/www/mikelev.in/.jukebox_request.tmp && mv ~/www/mikelev.in/.jukebox_request.tmp ~/www/mikelev.in/.jukebox_request"
-    elif kind in ("tag", "teapot"):
+    elif kind == "teapot":
+        remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead rickroll >/dev/null 2>&1"
+    elif kind == "tag":
         remote_cmd = ""
     else:
         return False
@@ -1973,7 +1975,7 @@ def _build_yt_chat_pulses(msg: dict, channel_author: str = "", parsed_cmd=None, 
     pulses = [("yt_chat", "", msg_ts, atag)]
     if parsed_cmd:
         kind, arg = parsed_cmd
-        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("rewind" if kind == "restart" else ""))
+        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("rewind" if kind == "restart" else "")))
         pulses.append((f"yt_cmd:{kind}", cmd_dim, msg_ts, atag))
     return pulses
 
