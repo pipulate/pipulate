@@ -1038,7 +1038,7 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
             if "🔵 [VIEWER ARRIVE]" in body:
                 ba_bing += 1
             elif any(k in body for k in ("📉 [FAST VIEWER -", "📉 [VIEWER -", "🔄 [YTREBOOT]")):
-                if m_dp := re.search(r"\bphase=([^\s)\]]+)", body):
+                if m_dp := re.search(r"\bphase=([^\s()\[\]]+(?:\([^\s()\[\]]*\))?)", body):
                     last_drop_ph = m_dp.group(1)
                     drops.append(f"{hm[:5]}->{last_drop_ph}")
             elif "🟢 [GROUND STATE]" in body:
