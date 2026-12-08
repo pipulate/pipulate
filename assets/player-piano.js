@@ -1240,6 +1240,16 @@ async function speakDemoStepSynchronously(rawText) {
 async function executeMcpToolCallStep(step) {
     console.log('🎯 Executing MCP tool call:', step.tool_name);
     if (step.tool_name === 'voice_synthesis') {
+        if (window._pendingDemoVoicePromise) {
+            const prevVoice = window._pendingDemoVoicePromise;
+            window._pendingDemoVoicePromise = null;
+            await prevVoice;
+        }
+        if (step.tool_args && step.tool_args.wait === false) {
+            window._pendingDemoVoicePromise = speakDemoStepSynchronously(step.tool_args?.text || '');
+            console.log('🎤 Concurrent voice_synthesis launched (wait=false)');
+            return { success: true, async: true };
+        }
         const voiceRes = await speakDemoStepSynchronously(step.tool_args?.text || '');
         console.log('🎤 Synchronous voice_synthesis completed:', voiceRes);
         return voiceRes;
@@ -1968,6 +1978,11 @@ async function executeStepsWithBranching(steps, demoScript) {
         
         // Check if this step ends the demo
         if (step.end_demo) {
+            if (window._pendingDemoVoicePromise) {
+                const tailVoice = window._pendingDemoVoicePromise;
+                window._pendingDemoVoicePromise = null;
+                await tailVoice;
+            }
             console.log('🎯 Demo ended by step:', step.step_id);
             // Reset page to normal color state after demo completion
             console.log('🎬 Resetting page to normal color state after demo completion');
@@ -1983,11 +1998,6 @@ async function executeStepsWithBranching(steps, demoScript) {
 // Execute DOM action step - Ghost Driver capability
 async function executeDomActionStep(step) {
     console.log('🎯 Executing DOM action:', step.action);
-    
-    // Wait for delay before step
-    if (step.timing && step.timing.delay_before) {
-        await new Promise(resolve => setTimeout(resolve, step.timing.delay_before));
-    }
 
     // Polling wait for element
     let target = document.querySelector(step.selector);
@@ -2058,8 +2068,11 @@ async function executeDomActionStep(step) {
         await addDemoMessage('assistant', message);
     }
     
-    // Wait for UI update
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    // Wait for UI update (allow snappy scenarios to override via timing.delay_after)
+    const postDelay = (step.timing && typeof step.timing.delay_after === 'number') ? step.timing.delay_after : 1000;
+    if (postDelay > 0) {
+        await new Promise(resolve => setTimeout(resolve, postDelay));
+    }
     return true;
 }
 
@@ -2133,6 +2146,16 @@ async function executeCleanSystemReplyStep(step) {
 async function executeCleanMcpToolCallStep(step) {
     console.log('🎯 Executing clean MCP tool call:', step.tool_name);
     if (step.tool_name === 'voice_synthesis') {
+        if (window._pendingDemoVoicePromise) {
+            const prevVoice = window._pendingDemoVoicePromise;
+            window._pendingDemoVoicePromise = null;
+            await prevVoice;
+        }
+        if (step.tool_args && step.tool_args.wait === false) {
+            window._pendingDemoVoicePromise = speakDemoStepSynchronously(step.tool_args?.text || '');
+            console.log('🎤 Concurrent voice_synthesis (fallback) launched (wait=false)');
+            return { success: true, async: true };
+        }
         const voiceRes = await speakDemoStepSynchronously(step.tool_args?.text || '');
         console.log('🎤 Synchronous voice_synthesis (fallback) completed:', voiceRes);
         return voiceRes;

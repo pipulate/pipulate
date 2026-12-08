@@ -126,7 +126,7 @@ STATION_SEGMENTS = [
             "CARD",
             {
                 "label": "911 LLM\nOPTICS",
-                "say": "Live fishtank showcase: 911 L L M Optics, our local-first sixteen-lens wire-truth spectrometer.",
+                "say": "Live fishtank showcase: 911 L L M Optics — the free, one-two-three A I Readiness audit at Sun Pug dot eye oh that replaces the five-hundred-page S E O crawl.",
                 "ticker": "SUNPUG.IO | QAMY.AI",
             },
         ),
