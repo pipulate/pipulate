@@ -1443,34 +1443,68 @@ class OpticsWorkflow:
                     content: "▾ ";
                 }
             """)
+            dom_ratio_s = f"{hyd_bytes / src_bytes:.2f}x JS growth" if (src_bytes > 0 and hyd_bytes > 0) else "wire snapshot"
+            md_ratio_s = f"{hyd_bytes / md_bytes:.1f}x leaner than DOM" if (md_negotiated and md_bytes > 0 and hyd_bytes > 0) else "100% HTML div-soup tax"
+            pill_css = "background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:0.55rem 0.75rem;line-height:1.35;"
             return Div(
                 accordion_css,
                 Article(
                     H3(f'{self.ui["EMOJIS"]["GREETING"]} {self.wand.fmt(step.id)}: {step.show}'),
-                    P(f"Wire Truth Provenance: {provenance.upper()}", cls='text-muted'),
+                    P(f"Wire Truth Provenance: {provenance.upper()}", cls='text-muted', style='margin-bottom:0.5rem;font-size:0.8rem;'),
                     Div(
-                        Strong("📊 Executive AI-Readiness Verdict: "),
-                        Span(f"Wire HTML: {src_bytes:,} B vs. Hydrated DOM: {hyd_bytes:,} B | "),
-                        Span(f"{md_badge} | "),
-                        Span(f"JS-Only Links: {hydration_only_links} | "),
-                        Span(vary_badge),
+                        Div(
+                            Strong("A. HTML / JS Tax", style="display:block;color:#8be9fd;font-size:0.76rem;letter-spacing:0.02em;"),
+                            Span(f"Wire: {src_bytes:,} B → DOM: {hyd_bytes:,} B ({dom_ratio_s})", style="font-size:0.82rem;"),
+                            style=pill_css,
+                        ),
+                        Div(
+                            Strong("B. RFC 9110 Markdown", style="display:block;color:#50fa7b;font-size:0.76rem;letter-spacing:0.02em;"),
+                            Span(f"{md_badge} ({md_ratio_s})", style="font-size:0.82rem;"),
+                            style=pill_css,
+                        ),
+                        Div(
+                            Strong("C. RFC 9111 Cache & Links", style="display:block;color:#ffb86c;font-size:0.76rem;letter-spacing:0.02em;"),
+                            Span(f"{vary_badge} · JS-Only: {hydration_only_links}", style="font-size:0.82rem;"),
+                            style=pill_css,
+                        ),
                         id='optics-executive-verdict',
-                        style='background: #161b22; color: #f0f6fc; border: 1px solid #30363d; border-left: 4px solid #50fa7b; padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: 0.85rem;'
+                        style='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.55rem;background:#161b22;color:#f0f6fc;border:1px solid #30363d;border-left:4px solid #50fa7b;padding:0.65rem 0.75rem;border-radius:8px;margin-bottom:0.85rem;'
                     ),
-                    H4("1. RFC 9110 / 9111 Wire Headers (Semantics & Caching)"),
-                    Pre(
-                        Code(rfc_headers_text, cls='language-yaml'),
-                        cls='language-yaml',
-                        style='max-height: 180px; overflow-y: auto; border-radius: 4px; font-size: 0.78rem;'
-                    ),
-                    H4("2. DOM Structural Diff (Source vs. Hydrated)"),
-                    self._render_colored_diff(diff_text),
-                    H4("3. Radial DOM Link-Graph & Anchor Accounting"),
+                    H4("1. 1-Page Radial DOM Link-Graph (Wire HTML vs. Hydrated JS)", style="margin-bottom:0.45rem;"),
                     self._render_radial_dom_graph(dom_graph_data, f"optics_rg_{pipeline_id.replace('-', '_')}"),
-                    self._render_markdown_lens(links_text, f"optics-links-{pipeline_id.replace('-', '_')}"),
-                    H4("4. Colorized DOM Hierarchy Tree & ASCII Layout Boxes"),
+                    H4("2. RFC 9110 / 9111 Wire Evidence & Markdown Payloads", style="margin-bottom:0.45rem;"),
                     Details(
-                        Summary("View Hydrated DOM Hierarchy Tree (🌐 Document Root — Monokai Color)", id='optics-tree-summary', style='font-size: 0.84rem; cursor: pointer; color: #f1fa8c; margin-bottom: 0.4rem;'),
+                        Summary("View RFC 9110 / 9111 Wire Headers (Semantics & Caching)", id='optics-headers-summary', style='font-size: 0.84rem; cursor: pointer; color: #8be9fd; margin-bottom: 0.4rem;'),
+                        Pre(
+                            Code(rfc_headers_text, cls='language-yaml'),
+                            cls='language-yaml',
+                            style='max-height: 180px; overflow-y: auto; border-radius: 4px; font-size: 0.78rem;'
+                        ),
+                        id='optics-headers-details'
+                    ),
+                    Details(
+                        Summary("View RFC 9110 Negotiated Origin Markdown (origin_markdown.md)", id='optics-origin-md-summary', style='font-size: 0.84rem; cursor: pointer; color: #50fa7b; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
+                        self._render_markdown_lens(origin_md_text, f"optics-origin-md-{pipeline_id.replace('-', '_')}"),
+                        id='optics-origin-md-details'
+                    ),
+                    Details(
+                        Summary("View Distilled DOM Markdown Payload (seo.md)", id='optics-seo-summary', style='font-size: 0.84rem; cursor: pointer; color: #bd93f9; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
+                        self._render_markdown_lens(seo_md_text, f"optics-seo-{pipeline_id.replace('-', '_')}"),
+                        id='optics-seo-details'
+                    ),
+                    Details(
+                        Summary("View Link Lens Anchor Accounting (links.md)", id='optics-links-summary', style='font-size: 0.84rem; cursor: pointer; color: #22d3ee; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
+                        self._render_markdown_lens(links_text, f"optics-links-{pipeline_id.replace('-', '_')}"),
+                        id='optics-links-details'
+                    ),
+                    H4("3. Structural DOM Diffs, Hierarchy Tree & ASCII Layout Boxes", style="margin-top:0.75rem;margin-bottom:0.45rem;"),
+                    Details(
+                        Summary("View DOM Structural Diff (Source vs. Hydrated)", id='optics-dom-diff-summary', style='font-size: 0.84rem; cursor: pointer; color: #ff79c6; margin-bottom: 0.4rem;'),
+                        self._render_colored_diff(diff_text),
+                        id='optics-dom-diff-details'
+                    ),
+                    Details(
+                        Summary("View Hydrated DOM Hierarchy Tree (🌐 Document Root — Monokai Color)", id='optics-tree-summary', style='font-size: 0.84rem; cursor: pointer; color: #f1fa8c; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
                         self._render_rich_html_lens(hier_tree_html, hier_tree_text, "optics_tree"),
                         id='optics-tree-details'
                     ),
@@ -1488,17 +1522,6 @@ class OpticsWorkflow:
                         Summary("View ASCII Layout Boxes Diff (Source vs. Hydrated Boxes)", id='optics-boxes-diff-summary', style='font-size: 0.84rem; cursor: pointer; color: #ffb86c; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
                         self._render_colored_diff(boxes_diff_text),
                         id='optics-boxes-diff-details'
-                    ),
-                    H4("5. RFC 9110 Origin Markdown vs. Distilled DOM Markdown"),
-                    Details(
-                        Summary("View RFC 9110 Negotiated Origin Markdown (origin_markdown.md)", id='optics-origin-md-summary', style='font-size: 0.84rem; cursor: pointer; color: #50fa7b; margin-bottom: 0.4rem;'),
-                        self._render_markdown_lens(origin_md_text, f"optics-origin-md-{pipeline_id.replace('-', '_')}"),
-                        id='optics-origin-md-details'
-                    ),
-                    Details(
-                        Summary("View Distilled DOM Markdown Payload (seo.md)", id='optics-seo-summary', style='font-size: 0.84rem; cursor: pointer; color: #bd93f9; margin-top: 0.4rem; margin-bottom: 0.4rem;'),
-                        self._render_markdown_lens(seo_md_text, f"optics-seo-{pipeline_id.replace('-', '_')}"),
-                        id='optics-seo-details'
                     ),
                     Form(
                         Button("Accept Optical Findings & Seal ▸", type='submit', cls=self.ui['BUTTON_STYLES']['PRIMARY'], id='optics-step03-accept-btn'),
