@@ -325,9 +325,9 @@ if text:
 """
 
 
-def _local_server_alive(port: int = LOCAL_PORT) -> bool:
+def _local_server_alive(port: int = LOCAL_PORT, timeout: float = 6.0) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=2) as resp:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=timeout) as resp:
             return resp.status < 500
     except Exception:
         return False
@@ -356,9 +356,10 @@ def _find_port_server_pids(port: int) -> list[int]:
 
 
 def _stage_server_health(port: int = STAGE_PORT, max_age_sec: int | None = None) -> tuple[bool, str]:
-    if not _local_server_alive(port):
-        return False, "http_down"
     pids = _find_port_server_pids(port)
+    if not _local_server_alive(port, timeout=6.0):
+        if not (pids and _local_server_alive(port, timeout=8.0)):
+            return False, "http_down"
     if not pids:
         return True, "http_ok"
     soft_limit, max_fds, oldest_boot = 1024, 0, time.time()
@@ -678,7 +679,8 @@ prof = pathlib.Path({STAGE_PROFILE_DIR!r})
 prof.mkdir(parents=True, exist_ok=True)
 for stale_name in (".parentlock", "lock", "sessionstore.jsonlz4"):
     (prof / stale_name).unlink(missing_ok=True)
-shutil.rmtree(prof / "sessionstore-backups", ignore_errors=True)
+for stale_dir in ("sessionstore-backups", "cache2", "startupCache"):
+    shutil.rmtree(prof / stale_dir, ignore_errors=True)
 chrome_dir = prof / "chrome"
 chrome_dir.mkdir(parents=True, exist_ok=True)
 (prof / "user.js").write_text({DARK_FIREFOX_PREFS!r}, encoding="utf-8")
@@ -765,7 +767,7 @@ def run_ytapp(
                     print("🔄 [HOT-RELOAD] ytstage.py updated on disk — re-execing ytbreaks watcher...", flush=True)
                     os.execv(sys.executable, [sys.executable, *sys.argv])
                 idle_polls += 1
-                if not watch_once and idle_polls % 30 == 0:
+                if not watch_once and idle_polls % 30 == 0 and not Path(STAGE_AUDIO_BRIDGE_FILE).is_file():
                     wp = _resolve_target_port()
                     if _ensure_local_server(wp, auto_start=True, max_age_sec=STAGE_MAX_AGE_SEC) and not _tunnel_pids(wp):
                         _ensure_reverse_tunnel(wp)
@@ -909,10 +911,20 @@ def run_ytapp(
             check=False,
         )
         _clear_stage_audio_bridge()
-        if not keep_tunnel:
+        watcher_on = (
+            subprocess.run(
+                ["tmux", "has-session", "-t", YTBREAKS_TMUX_SESSION],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        )
+        hold_tun = bool(keep_tunnel or watcher_on)
+        if not hold_tun:
             for pid in _tunnel_pids():
                 subprocess.run(["kill", pid], check=False)
-        tun_note = "kept warm SSH tunnel" if keep_tunnel else "closed SSH tunnel"
+        tun_note = "kept warm SSH tunnel" if hold_tun else "closed SSH tunnel"
         print(f"🛑 Dismissed Honeybot FastHTML stage window, cleared sentinel pause, resumed Storytime, & {tun_note}.")
         return 0
 
