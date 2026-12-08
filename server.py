@@ -3157,6 +3157,9 @@ async def oz_door_grayscale_clear():
         return JSONResponse({"success": False, "error": str(e)})
 
 
+_voice_synthesis_endpoint_lock = asyncio.Lock()
+
+
 @app.post('/test-voice-synthesis')
 async def test_voice_synthesis_endpoint(request):
     """Test voice synthesis endpoint for debugging - callable via Ctrl+Alt+v"""
@@ -3176,14 +3179,13 @@ async def test_voice_synthesis_endpoint(request):
             logger.error("🎤 Voice synthesis not available")
             return JSONResponse({"success": False, "error": "Voice synthesis not available"})
 
-        # Check if voice system is ready
-        if not chip_voice_system.can_speak():
-            logger.error("🎤 Voice system not ready")
-            return JSONResponse({"success": False, "error": "Voice system not ready"})
-
-        # Test voice synthesis
-        logger.info("🎤 Attempting voice synthesis...")
-        result = chip_voice_system.speak_text(test_text)
+        # Offload blocking subprocess/ONNX/SSH audio playback off Uvicorn's asyncio loop
+        async with _voice_synthesis_endpoint_lock:
+            if not await asyncio.to_thread(chip_voice_system.can_speak):
+                logger.error("🎤 Voice system not ready")
+                return JSONResponse({"success": False, "error": "Voice system not ready"})
+            logger.info("🎤 Attempting voice synthesis...")
+            result = await asyncio.to_thread(chip_voice_system.speak_text, test_text)
 
         logger.info(f"🎤 Voice synthesis result: {result}")
 
