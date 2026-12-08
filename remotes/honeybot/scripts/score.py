@@ -165,7 +165,7 @@ def _append_article_performance(script, article, is_latest=True, is_pinned=False
             "pace": "standard",
             "say": (
                 f"That concludes {article['title']}. {next_say}"
-                "Ready to defeat the Final Boss and own your own Dual-Pi Pinball Machine? "
+                "Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Dual-Pi Pinball Machine? "
                 "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
                 "and join the Founding 1,000 at MikeLev.in/discord — "
                 "a human operator monitors this fishtank and can break in live."
