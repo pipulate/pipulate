@@ -177,7 +177,7 @@ def format_arcade_leader_callout(lb_path: str = "/tmp/honeybot_leaderboard.json"
     if isinstance(ldr, dict) and int(ldr.get("pts") or 0) > 0:
         tag = _re_lb.sub(r"[^A-Z0-9]", "", str(ldr.get("tag") or "PLY").upper())[:3] or "PLY"
         return f"Today's number one arcade leader is {' '.join(tag)} with {int(ldr['pts']):,} points."
-    return "The high-score cabinet is open — drop the first command in chat to claim number one."
+    return "The high-score-board is ready for you to drop your initials — type the letters T A G followed by your initials to graffiti the board."
 
 def build_attract_bumper_speech(lb_path: str = "/tmp/honeybot_leaderboard.json", today_s: str = "") -> str:
     """Combine YOUTUBE_LIVE_ATTRACT_LINE with live daily #1 arcade leader callout."""
