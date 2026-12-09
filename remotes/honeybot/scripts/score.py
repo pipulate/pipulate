@@ -91,9 +91,75 @@ GLOBAL_WEEBO_SAY = (
     "time-sharing and called it the Cloud: scrape the public commons for free, freeze it into locked "
     "weights, and charge rent per click."
 )
+LINEAGE_CODA_STATE_PATH = Path("/tmp/honeybot_lineage_coda_idx")
+LINEAGE_WEEBO_CODAS = (
+    {
+        "stem": GLOBAL_WEEBO_STEM,
+        "duration": GLOBAL_WEEBO_DURATION,
+        "heading": GLOBAL_WEEBO_HEADING,
+        "say": GLOBAL_WEEBO_SAY,
+    },
+    {
+        "stem": "ada-lovelace-grace-hopper-diptych",
+        "duration": 30.0,
+        "heading": "The Software and Compiler Pioneers",
+        "say": (
+            "Gemini: Long before cloud dashboards hid the machine, two pioneers turned raw hardware into human language. "
+            "In 1843, Ada Lovelace looked past Charles Babbage's brass gears in Note G and saw that stepped punch-card "
+            "algorithms could weave symbolic logic, inventing software itself. A century later, Rear Admiral Grace Hopper "
+            "pulled an actual moth from the Mark Two relay logbook, handed skeptics eleven-point-eight-inch nanosecond wires, "
+            "and built the A-Zero compiler — proving we could program computers in plain words instead of raw octal codes."
+        ),
+    },
+    {
+        "stem": "alan-turing-alonzo-church-diptych",
+        "duration": 30.0,
+        "heading": "The 1936 Computability Twins",
+        "say": (
+            "Gemini: In 1936, Alan Turing and Alonzo Church solved the bedrock riddle of computation from opposite sides. "
+            "At Cambridge, Turing imagined a mechanical head stepping along an explicit paper tape of ones and zeros. "
+            "At Princeton, Church built lambda calculus — pure mathematical functions transforming inputs without hidden side effects. "
+            "The Church-Turing Thesis proved both paths compute the exact same universe — and this sovereign stack marries both: "
+            "Church's pure functional Nix flakes pinning the environment, and Turing's inspectable local state tape recording every step."
+        ),
+    },
+)
+LOOP_SIGNOFF_STEM = "SUNPUG-dot-io-Entertaining-Ermine-Productions-diptych"
+LOOP_SIGNOFF_DURATION = 18.0
+LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
+LOOP_SIGNOFF_SAY = (
+    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — web development that resists obsolescence — "
+    "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued twenty-seventeen "
+    "closet laptop that escaped Windows Eleven by switching to Nix O S."
+)
 
 
-def _append_article_performance(script, article, is_latest=True, is_pinned=False, next_article=None):
+def _next_lineage_coda(coda_index=None, state_path=LINEAGE_CODA_STATE_PATH):
+    """Select 1-in-3 intellectual-lineage diptych deterministically across reloads."""
+    n = len(LINEAGE_WEEBO_CODAS)
+    if coda_index is not None:
+        return LINEAGE_WEEBO_CODAS[int(coda_index) % n]
+    idx = 0
+    p = Path(state_path)
+    try:
+        if p.is_file():
+            idx = int(p.read_text(encoding="utf-8").strip() or "0")
+    except Exception:
+        idx = 0
+    chosen = LINEAGE_WEEBO_CODAS[idx % n]
+    try:
+        tmp_p = p.with_name(f".{p.name}.tmp")
+        tmp_p.write_text(f"{(idx + 1) % n}\n", encoding="utf-8")
+        tmp_p.replace(p)
+    except Exception:
+        pass
+    return chosen
+
+
+def _append_article_performance(
+    script, article, is_latest=True, is_pinned=False, next_article=None,
+    is_loop_end=False, coda_index=None, coda_state_path=LINEAGE_CODA_STATE_PATH,
+):
     """Emit symmetrical Opening Overture + Act I + Midpoint Intermission + Act II."""
     jb_idx = int(article.get("jukebox_index") or 0)
     ticker_tag = str(article.get("ticker_tag") or "").strip()
@@ -149,12 +215,13 @@ def _append_article_performance(script, article, is_latest=True, is_pinned=False
         script.extend(body_cues[split_idx:])
     else:
         script.extend(body_cues)
-    if GLOBAL_WEEBO_SAY:
-        if GLOBAL_WEEBO_HEADING:
-            script.append(("SAY", f"[[HEADING]] {GLOBAL_WEEBO_HEADING}"))
-        if GLOBAL_WEEBO_STEM:
-            script.append(("MEDIA", {"path": GLOBAL_WEEBO_STEM, "duration": GLOBAL_WEEBO_DURATION, "overlay": True}))
-        script.append(("SAY", GLOBAL_WEEBO_SAY))
+    coda = _next_lineage_coda(coda_index=coda_index, state_path=coda_state_path)
+    if coda and coda.get("say"):
+        if coda.get("heading"):
+            script.append(("SAY", f"[[HEADING]] {coda['heading']}"))
+        if coda.get("stem"):
+            script.append(("MEDIA", {"path": coda["stem"], "duration": coda["duration"], "overlay": True}))
+        script.append(("SAY", coda["say"]))
     n_jb = int((next_article or {}).get("jukebox_index") or 0)
     n_tt = str((next_article or {}).get("title") or "").strip()
     next_say = f"Up next in our alternating rotation is story number {n_jb}, {n_tt}. " if (n_jb and n_tt) else ""
@@ -173,9 +240,16 @@ def _append_article_performance(script, article, is_latest=True, is_pinned=False
         },
     ))
     script.append(("WAIT", 1))
+    if is_loop_end and LOOP_SIGNOFF_SAY:
+        if LOOP_SIGNOFF_HEADING:
+            script.append(("SAY", f"[[HEADING]] {LOOP_SIGNOFF_HEADING}"))
+        if LOOP_SIGNOFF_STEM:
+            script.append(("MEDIA", {"path": LOOP_SIGNOFF_STEM, "duration": LOOP_SIGNOFF_DURATION, "overlay": True}))
+        script.append(("SAY", LOOP_SIGNOFF_SAY))
+        script.append(("WAIT", 1))
 
 
-def get_script(breaking=False, jukebox_index=None, ab_slot=0):
+def get_script(breaking=False, jukebox_index=None, ab_slot=0, coda_index=None, coda_state_path=LINEAGE_CODA_STATE_PATH):
     """Generate the Honeybot playlist (or a specific 1..N Jukebox selection)."""
     script = [("BUMPER", {"slot": "pre_intro"})]
 
@@ -220,7 +294,17 @@ def get_script(breaking=False, jukebox_index=None, ab_slot=0):
             )
             script.append(("CARD", {"label": "A.I. FISHTANK\nPINBALL", "subtitle": sub0, "say": say0}))
         if a0:
-            _append_article_performance(script, a0, is_latest=(slot == 0), is_pinned=is_pinned, next_article=other)
+            loop_done = (not breaking) and bool(articles) and (slot == len(articles) - 1)
+            _append_article_performance(
+                script,
+                a0,
+                is_latest=(slot == 0),
+                is_pinned=is_pinned,
+                next_article=other,
+                is_loop_end=loop_done,
+                coda_index=coda_index,
+                coda_state_path=coda_state_path,
+            )
         return script
 
     # Optional legacy archive walk (only reached when ARCHIVE_WALK = True)
