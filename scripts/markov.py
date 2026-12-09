@@ -36,6 +36,7 @@ if str(_REPO_ROOT) not in sys.path:
 from imports.ascii_displays import compute_ols_velocity, render_sparkline
 
 CONFIG_DIR = Path.home() / ".config" / "pipulate"
+GSC_PORTAL_CACHE_FILE = Path(os.environ.get("PIPULATE_GSC_PORTAL_CACHE", CONFIG_DIR / "gsc_portal_cache.json")).expanduser()
 TARGETS_FILE = Path(
     os.environ.get("PIPULATE_BLOGS_CONFIG", CONFIG_DIR / "blogs.json")
 ).expanduser()
@@ -227,6 +228,131 @@ def _match_path_keywords(path_str: str, slug_map: dict) -> list[str]:
         return ["Home Observatory", "SunPug.io", "RFC 9110"]
     rec = slug_map.get(clean.rsplit("/", 1)[-1].lower())
     return rec["kws"][:4] if rec else []
+
+
+def _norm_site_path(raw_url_or_path: str) -> str:
+    s = re.sub(r"^https?://[^/]+", "", str(raw_url_or_path or "").strip(), flags=re.IGNORECASE)
+    s = re.sub(r"(?:/index\.md|\.html)$", "/", s.split("?", 1)[0].split("#", 1)[0])
+    return "/" if s.strip("/") == "" else f"/{s.strip('/')}/"
+
+
+def _load_gsc_portal_cache() -> dict:
+    try:
+        d = json.loads(GSC_PORTAL_CACHE_FILE.read_text(encoding="utf-8")) if GSC_PORTAL_CACHE_FILE.is_file() else {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, max_rows: int = 250) -> dict:
+    import datetime as _dt
+    import socket
+    try:
+        from connectors import gsc as _gsc
+        from googleapiclient.discovery import build
+        from googleapiclient.errors import HttpError
+    except Exception as exc:
+        return {"status": "import_error", "reason": str(exc)[:180]}
+    creds, reason = _gsc._load_creds()
+    if creds is None:
+        return {"status": "no_token", "reason": reason}
+    eff_days, end_d = max(7, int(days or 28)), (_dt.date.today() - _dt.timedelta(days=3))
+    start_d = end_d - _dt.timedelta(days=eff_days - 1)
+    span = [(start_d + _dt.timedelta(days=i)).isoformat() for i in range(eff_days)]
+    idx_m = {d: i for i, d in enumerate(span)}
+    socket.setdefaulttimeout(15)
+    service = build("webmasters", "v3", credentials=creds)
+    used_site, d_rows, p_rows, last_err = site, None, None, ""
+    for cand in ([site, "https://mikelev.in/"] if site == "sc-domain:mikelev.in" else [site]):
+        try:
+            r_d = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["date"], "rowLimit": eff_days + 5}).execute()
+            r_p = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["page"], "rowLimit": int(max_rows)}).execute()
+            used_site, d_rows, p_rows = cand, (r_d.get("rows") or []), (r_p.get("rows") or [])
+            break
+        except HttpError as exc:
+            last_err = str(exc)[:220]
+        except Exception as exc:
+            return {"status": "transport_error", "reason": str(exc)[:220]}
+    if d_rows is None:
+        return {"status": "api_error", "reason": last_err or "GSC query rejected"}
+    impr_d, clk_d, by_p = [0] * eff_days, [0] * eff_days, {}
+    for r in d_rows:
+        dy = str((r.get("keys") or [""])[0])
+        if dy in idx_m:
+            impr_d[idx_m[dy]], clk_d[idx_m[dy]] = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0)))
+    for r in p_rows:
+        np = _norm_site_path((r.get("keys") or ["/"])[0])
+        im_i, cl_i, pos_f = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0))), float(r.get("position") or 0.0)
+        cur = by_p.get(np)
+        by_p[np] = [im_i, cl_i, pos_f * max(1, im_i)] if cur is None else [cur[0] + im_i, cur[1] + cl_i, cur[2] + pos_f * max(1, im_i)]
+    pages = sorted(([p_k, int(v[0]), int(v[1]), round(100.0 * v[1] / max(1, v[0]), 2), round(v[2] / max(1, v[0]), 1)] for p_k, v in by_p.items()), key=lambda x: (x[1] - x[2], x[1], x[2]), reverse=True)
+    payload = {"status": "ok", "site": used_site, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start": span[0], "end": span[-1], "span": span, "total_impr": sum(impr_d), "total_clicks": sum(clk_d), "impr_daily": impr_d, "clicks_daily": clk_d, "pages": pages[:max_rows]}
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_p = GSC_PORTAL_CACHE_FILE.with_suffix(".tmp")
+    tmp_p.write_text(json.dumps(payload), encoding="utf-8")
+    os.chmod(tmp_p, 0o600)
+    tmp_p.replace(GSC_PORTAL_CACHE_FILE)
+    return payload
+
+
+def _wire_human_by_path(ext: dict) -> Counter:
+    wh: Counter = Counter()
+    dom_i, path_i, hum_i = (2, 3, 5) if ext.get("edges") else (1, 2, 4)
+    for row in (ext.get("edges") or ext.get("demand") or []):
+        if str(row[dom_i] or "").lower().rstrip(".").removeprefix("www.") == "mikelev.in":
+            wh[_norm_site_path(row[path_i])] += int(row[hum_i] or 0)
+    return wh
+
+
+def _print_gsc_portal_subblock(ext: dict, slug_map: dict, top_k: int = 3) -> None:
+    gsc_c = _load_gsc_portal_cache()
+    if not gsc_c.get("pages") and not gsc_c.get("impr_daily"):
+        print("  • [gsc-portal      | cache=unseeded] Run 'markov.py --gsc' after 'warm gsc' to cache 28d unclicked impressions")
+        return
+    im_14 = (gsc_c.get("impr_daily") or [0, 0])[-14:]
+    st_i, tot_i, tot_c = compute_ols_velocity(im_14), int(gsc_c.get("total_impr") or 0), int(gsc_c.get("total_clicks") or 0)
+    wh = _wire_human_by_path(ext)
+    print(f"  • [gsc-portal 28d  | impr={tot_i:,}, clk={tot_c:,} ({100.0 * max(0, tot_i - tot_c) / max(1, tot_i):.1f}% zero-click)] 14d {(render_sparkline(im_14, width=14) or '—')} {st_i['arrow']} {st_i['slope']:+.1f}/d ({gsc_c.get('start', '')}..{gsc_c.get('end', '')})")
+    for p_s, im_n, cl_n, _, pos_f in (gsc_c.get("pages") or [])[:top_k]:
+        kws = ", ".join(_match_path_keywords(p_s, slug_map)) or "non-post surface"
+        print(f"  • [gsc-unclicked   | impr={int(im_n):4d}, clk={int(cl_n):2d}, pos={float(pos_f):4.1f}, wire={wh[_norm_site_path(p_s)]:2d}] mikelev.in{p_s} -> ({kws})")
+
+
+def run_gsc_portal_radar(target_spec: str = "1", days: int = 28, top_k: int = 12, offline: bool = False) -> int:
+    slug_map = {}
+    for t_cfg in _resolve_targets(target_spec):
+        c_dir = t_cfg["posts_dir"] / "_context"
+        for jf in (c_dir.glob("*.json") if c_dir.is_dir() else ()):
+            if m := _DATED_STEM_RE.match(jf.stem):
+                try:
+                    d = json.loads(jf.read_text(encoding="utf-8"))
+                    slug_map[m.group(2).lower()] = {"kws": [_norm_topic(k) for k in (d.get("kw") or []) if _norm_topic(k) and not _is_internal_artifact(k)]}
+                except Exception:
+                    pass
+    sync_res = {"status": "offline_flag"} if offline else sync_gsc_portal_cache(days=days)
+    snap = sync_res if sync_res.get("status") == "ok" else _load_gsc_portal_cache()
+    st_lbl = "live_synced" if sync_res.get("status") == "ok" else (f"cached ({sync_res.get('status')})" if snap else f"unseeded ({sync_res.get('status')}: {sync_res.get('reason', '')})")
+    print(f"# 🔭 GSC UNCLICKED DEMAND vs. HONEYBOT WIRE PORTAL-TAX RADAR ({days}d | status={st_lbl})")
+    if not snap:
+        print("  • (Finish Desktop OAuth setup -> 'warm gsc' -> re-run '.venv/bin/python scripts/markov.py --gsc')")
+        return 0
+    im_d, cl_d = snap.get("impr_daily") or [0, 0], snap.get("clicks_daily") or [0, 0]
+    st_i, st_c, tot_i, tot_c = compute_ols_velocity(im_d[-14:]), compute_ols_velocity(cl_d[-14:]), int(snap.get("total_impr") or 0), int(snap.get("total_clicks") or 0)
+    print(f"# Window: {snap.get('start')}..{snap.get('end')} | site={snap.get('site')} | total_impr={tot_i:,} | total_clicks={tot_c:,} | zero_click_tax={100.0 * max(0, tot_i - tot_c) / max(1, tot_i):.1f}%")
+    print(f"  • gsc_impr_14d     {(render_sparkline(im_d[-14:], width=14) or '—'):<14s} {st_i['arrow']} {st_i['slope']:+6.1f}/d | river_t+1={_river_next_day(im_d[-14:]):6.1f}")
+    print(f"  • gsc_clicks_14d   {(render_sparkline(cl_d[-14:], width=14) or '—'):<14s} {st_c['arrow']} {st_c['slope']:+6.2f}/d | river_t+1={_river_next_day(cl_d[-14:]):6.2f}")
+    wh, kw_impr = _wire_human_by_path(_fetch_honeybot_referrals(days=max(28, days), limit=80, force_refresh=False)), Counter()
+    print("\n## 1. Top Portal-Intercepted Pages (High GSC Impressions vs. GSC Clicks & First-Party Wire Referrals)")
+    for idx, (p_s, im_n, cl_n, ctr_p, pos_f) in enumerate((snap.get("pages") or [])[:top_k], 1):
+        kws = _match_path_keywords(p_s, slug_map)
+        for k in (x for x in kws if not _is_internal_artifact(x)):
+            kw_impr[k] += max(0, int(im_n) - int(cl_n))
+        print(f"  {idx:2d}. impr={int(im_n):5d} | gsc_clk={int(cl_n):3d} ({float(ctr_p):4.1f}%) | pos={float(pos_f):4.1f} | wire_hum={wh[_norm_site_path(p_s)]:3d} | mikelev.in{p_s} -> ({', '.join(kws[:3]) or 'surface'})")
+    if kw_impr:
+        print("\n## 2. Unclicked Shard-Topic Demand (Markov Priority Boost Candidates)")
+        for k, gap_n in kw_impr.most_common(min(6, top_k)):
+            print(f"  • [unclicked_impr={gap_n:5d}] {k}")
+    return 0
 
 
 def _print_cross_lane_diff(records: list[dict], targets_list: list[dict], top_k: int = 5) -> None:
@@ -462,6 +588,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
             print("  • (Honeybot referrer_radar sync pending — run ytreboot to backfill honeybot.db)")
         else:
             print(f"  • (No external human referrals in window; source={ext.get('status', 'offline')})")
+        if "mikelev.in" in pub_doms:
+            _print_gsc_portal_subblock(ext, slug_map, top_k=min(3, top_k))
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
     yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
     _print_ytlog_section(sec_num=yt_sec, top_k=top_k)
@@ -1156,10 +1284,15 @@ def main() -> int:
     parser.add_argument("--ytlog-file", type=str, default="", help="Override ytwatch.log path for --ytlog testing.")
     parser.add_argument("--stdin", action="store_true", help="Read series observations from stdin.")
     parser.add_argument("--outlines", action="store_true", help="Show 80/20 OUTLINE.md & shard matrix across Jekyll tracks.")
+    parser.add_argument("--gsc", action="store_true", help="Sync (when warm) & cross-join 28d GSC unclicked impressions vs. Honeybot wire demand.")
+    parser.add_argument("--gsc-offline", action="store_true", help="Read cached GSC portal data without attempting headless OAuth refresh.")
     parser.add_argument("--demo-series", action="store_true", help="Run built-in numeric time-series verification.")
     args = parser.parse_args()
     target_spec = ",".join(args.target) if args.target else "1"
     src_cmd = (args.source or "").strip().lower()
+    if args.gsc or args.gsc_offline or (src_cmd == "gsc" and not Path(args.source).is_file()):
+        gsc_days = 28 if "--days" not in sys.argv else args.days
+        return run_gsc_portal_radar(target_spec=target_spec, days=gsc_days, top_k=max(10, args.top), offline=args.gsc_offline)
     if args.ytlog or (src_cmd == "ytlog" and not Path(args.source).is_file()):
         yt_top = 15 if ("-k" not in sys.argv and "--top" not in sys.argv) else args.top
         return run_ytlog_compass(log_path=args.ytlog_file or None, top_k=yt_top)
