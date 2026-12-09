@@ -2888,9 +2888,9 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
 )
 MIN_TITTLE_BUMPER_GAP_SEC = 30.0
 TITTLE_BUMPER_LINES = (
-    "A I-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
+    "AI-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
     "Grab the free tools at SunPug.io. Get the zip-file for AI at MikeLev.in. ",
-    "Self-replicating tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
+    "Next generation S E O tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
 )
 PODCAST_BRIDGE_LABEL = getattr(_forest_mod, "PODCAST_BRIDGE_LABEL", "MIKELEV.IN\nPODCAST")
 PODCAST_BRIDGE_LINE = getattr(_forest_mod, "PODCAST_BRIDGE_LINE", "Every story plays on demand at MikeLev.in — lock your phone screen like a podcast or grab MikeLev.in slash brain dot zip.")
