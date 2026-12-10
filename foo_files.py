@@ -398,6 +398,15 @@ And then we demonstrate a level of competence like so:
 # Sojourner Journeyman Wayfarer: Official archetype of the long-form reader on
 # mikelev.in -- the independent builder walking the full raw NPvg git trail
 # (deliberately chosen over "Pilgrim" and Vernor Vinge's dog-pack Tine hive-minds).
+# Previous Leon: Warm Shoshin chalk-talk narrator ("Previously on..." pun, distinct
+# from gatekeeper Previous Léon Shovereveald and whistleblower Previous Leo) who
+# exposes silent operator overloading (`Path as int`, "global coordinateless" vs.
+# Lorentz/Lorenz confusion) and enforces norma_extract.py's 5-sentence opening
+# acronym gate so smart newcomers never bounce off insider velvet ropes.
+# Rhett Caan: Silent retroactive-continuity censor and Phi-style synthetic textbook
+# attribution scrubber (versus honest git-logged errata, Margaret E. Knight's 1871
+# blueprints, Semmelweis's 1847 straddle, and Gates's 1977 `WAIT 6502, 1` ROM dye
+# reborn as Honeybot's `0x1966` RFC 9110 wire-header provenance watermarks).
 
 # While the above serves as a good organization spine for the book, we get a bit
 # more ad hoc and loosey goosey to actually show you the articles and codebase.
@@ -1802,7 +1811,6 @@ apply.py
 # - TODO (2026-12-09, SUNPUG-LOCAL-CLI OAUTH PRODUCTION & GSC CONVERGENCE): Promote sunpug-local-cli OAuth to In production (clear optional homepage or add sunpug.io /privacy/ & /terms/) and point gsc_historical_fetch.py at connectors.gsc. Gate: In production & 0 service-account refs.
 # - TODO (2026-11-25, updated 2026-12-09, ANKLE-CHOPPERS DISCOVERY REPORT): 2x3 coprime lineage diptychs + Ermine loop sign-off live on :10.0 (7808c5e); OWED: add ankle_choppers non-Google discovery bead (kagi.com + RFC 9110 vanguard) in forest.py. Gate: report renders on :10.0.
 # - TODO (2026-12-03, NORMA PUPPET-THEATER GUEST FOILS): Wire comedic guest-foil cameos in scripts/articles/norma_extract.py (Previous Léon Shovereveald vs. Previous Leo Szilard/Arkhipov & lord etherknot snoozealot -> Rutherford aging) + terms.py. Gate: guest-foil prompt + terms pass.
-# - TODO (2026-11-25, PREVIOUS LEON, RHETT CAAN, & 5-SENTENCE ACRONYM LINT): Add Previous Leon / Rhett Caan to CHARACTER DEVELOPMENT + terms.py and wire a 5-sentence unexplained-acronym gatekeeper check in norma_extract.py. Gate: unexpanded acronym flagged & terms pass.
 # - TODO (2026-11-25, DISPOSABLE MULTI-LABEL TAG INDEX IN LSA.PY): Build an ephemeral, regenerated multi-label tag filter & co-tag count lens (--tags) over _context/*.json shards in scripts/articles/lsa.py without scalar scores. Gate: lsa.py --tags ranks co-tags <1s.
 # - TODO (2026-11-24, "WHERE'S THE WIZARD" UNCOMPRESSIBLE OG HERO PIPELINE): Seed Jekyll article Open Graph hero images in scripts/articles/common.py with un-scraped real photos of Mike humorously hidden Where's-Waldo-style so social cards carry non-compressible Shannon surprisal. Gate: seeded OG card ships.
 # - TODO (2026-11-24, DUAL-VOICE WOPR & DUNGEON-MASTER ARRIVAL CONTRAST): Pair a dry WOPR robot voice ("Shall we play a game?") with a booming Michael Rye dungeon-master baritone ("Lead on, adventurer. Your quest awaits!") in ytoutro / arrival audio. Gate: dual-voice cue plays cleanly.
