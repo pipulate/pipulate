@@ -137,6 +137,7 @@ REGEX_TERMS = (
     (re.compile(r"\bVMs?\b(?=\s*\(\s*Virtual Machine)", re.IGNORECASE), "V M"),
     (re.compile(r"\bdx/dy\b", re.IGNORECASE), "D X over D Y"),
     (re.compile(r"\bdy/dx\b", re.IGNORECASE), "D Y over D X"),
+    (re.compile(r"\bER\s*=\s*EPR\b"), "E R equals E P R"),
     (re.compile(r"(?<![<=-])<=(?!=)\s*(?=\$?\d|[A-Za-z])"), "less than or equal to "),
     (re.compile(r"(?<![>=-])>=(?!=)\s*(?=\$?\d|[A-Za-z])"), "greater than or equal to "),
     # Raspberry Pi / Slice-O'Pi / RasPi / Dual-Pi ("Pie" / "Pies", never "pees" / "piss")
@@ -310,6 +311,15 @@ CASE_INSENSITIVE_TERMS = (
     ("Weebo", "Wee-boh"),
     ("Gleick", "Glike"),
     ("Wiener", "Wee-ner"),
+    ("Previous Léon", "Previous Lay-on"),
+    ("Previous Leon", "Previous Lee-on"),
+    ("Rhett Caan", "Rhett Kahn"),
+    ("Eelco", "Eel-koh"),
+    ("Dolstra", "Dole-struh"),
+    ("Leibniz", "Libe-nitz"),
+    ("Lorentz", "Lor-ents"),
+    ("Lorenz", "Lor-enz"),
+    ("Sapir-Whorf", "Suh-peer Worf"),
     ("Multics", "Mull-ticks"),
     ("Unics", "Yoo-nicks"),
     ("Tramiel", "Trah-mell"),
@@ -466,6 +476,7 @@ EXACT_CASE_TERMS = (
     ("SVGs", "S V Gs"),
     ("SVG", "S V G"),
     ("D3", "D 3"),
+    ("EPR", "E P R"),
     ("GKAAUAH", "G K A A U A H"),
 )
 
