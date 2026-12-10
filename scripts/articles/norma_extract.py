@@ -75,6 +75,78 @@ _TICKER_STOPWORDS = frozenset({
     "WERE", "BE", "IT", "ITS", "AS", "VS", "VIA", "KILL", "KILLING", "KILLS", "RETIRE",
     "RETIRING", "AUTOMATED", "BUILDING", "MAKING", "USING", "TURNING",
 })
+_OPENING_ACRONYM_ALLOWLIST = _TICKER_STOPWORDS | frozenset({
+    "AI", "ALL", "ALWAYS", "AM", "ANY", "BIG", "BOTH", "CA", "CEO", "DC", "DO", "DONE",
+    "DR", "END", "EU", "EVEN", "EVER", "FAST", "FIRST", "FREE", "FULL", "GO", "GOOD",
+    "HERE", "HIGH", "HUGE", "ID", "II", "III", "IV", "JUST", "LAST", "LIVE", "LONG",
+    "MENU", "MORE", "MOST", "MR", "MRS", "MS", "MUCH", "MUST", "NEVER", "NEW", "NEXT",
+    "NO", "NONE", "NOT", "NOW", "NY", "OFF", "OK", "OLD", "ONE", "ONLY", "OPEN", "OS",
+    "OUT", "OWN", "PAGE", "PC", "PM", "PURE", "REAL", "SAME", "SEE", "SO", "STILL",
+    "STOP", "SURE", "THEN", "TIME", "TOO", "TOP", "TRUE", "TV", "TWO", "UK", "UN",
+    "UP", "US", "USA", "VERY", "VI", "WAIT", "WAY", "WELL", "WORK", "YES", "YET",
+    "YOU", "ZERO",
+})
+_ACRONYM_TOKEN_RE = re.compile(r"\b(?:[A-Z]{2,6}|[A-Z]\d[A-Z0-9]{1,4}|[A-Z]{2,4}\d{1,2})\b")
+
+
+def _has_nearby_initial_expansion(window: str, acr: str, match_span: tuple[int, int]) -> bool:
+    target = [("t" if c == "2" else ("f" if c == "4" else c.lower())) for c in acr if c.isalpha() or c in "24"]
+    if len(target) < 2 or len(target) != len(acr):
+        return False
+    left_w = re.findall(r"[A-Za-z0-9]+", window[: match_span[0]])[-10:]
+    right_w = re.findall(r"[A-Za-z0-9]+", window[match_span[1] :])[:10]
+    words = [w for w in (left_w + right_w) if w != acr]
+    n_t = len(target)
+    for i in range(len(words)):
+        chunk = words[i : i + n_t + 2]
+        if len(chunk) < n_t:
+            break
+        t_idx, matched = 0, []
+        for w in chunk:
+            if w[0].lower() == target[t_idx]:
+                matched.append(w)
+                t_idx += 1
+                if t_idx == n_t:
+                    break
+        if t_idx == n_t and sum(1 for w in matched if w[0].isupper() or len(w) >= 4) >= max(1, n_t - 1):
+            return True
+    return False
+
+
+def find_unexplained_opening_acronyms(text: str, max_sentences: int = 5) -> list[str]:
+    """Return technical acronyms used in the first N prose sentences without plain-English expansion."""
+    raw = (text or "").replace("\r\n", "\n").strip()
+    body = raw.split("\n---\n", 1)[1] if raw.startswith("---\n") and "\n---\n" in raw[4:] else raw
+    body = re.sub(r"(?ms)^[ \t]*`{3,}[^\n]*\n.*?^[ \t]*`{3,}[ \t]*$", " ", body)
+    body = _WEEBO_CUE_RE.sub(" ", body)
+    body = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+.*$", " ", body)
+    body = re.sub(r"(?m)^\*\*(?:Me|Gemini[^*]*|Mike[^*]*)\*\*\s*:\s*", "", body)
+    body = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", body)
+    prose = " ".join(body.split())
+    if not prose:
+        return []
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", prose) if s.strip()]
+    window = " ".join(sents[: max(1, int(max_sentences))])
+    flagged, seen = [], set()
+    for m in _ACRONYM_TOKEN_RE.finditer(window):
+        acr = m.group(0)
+        if acr in _OPENING_ACRONYM_ALLOWLIST or acr in seen:
+            continue
+        seen.add(acr)
+        esc = re.escape(acr)
+        glossed = bool(
+            re.search(rf"\b{esc}(?:\s+\d+)?\s*\([^)]{{4,}}\)", window)
+            or re.search(rf"\w+\s+\w+\s*\(\s*{esc}(?:\s+\d+)?\s*\)", window)
+            or re.search(
+                rf"\b{esc}(?:\s+\d+)?\s*(?:—|--|,?\s+(?:meaning|short for|stands for|which stands for|which means|the standard|or\s+a\b|or\s+the\b))",
+                window,
+                re.IGNORECASE,
+            )
+            or _has_nearby_initial_expansion(window, acr, m.span())
+        )
+        if not glossed:
+            flagged.append(acr)
+    return flagged
 
 
 def derive_ticker_tag(meta: dict, title: str = "", slug: str = "", max_chars: int = 18) -> str:
@@ -325,6 +397,9 @@ def build_extraction_prompt(md_path: Path) -> dict:
         "  sentence with curiosity, clarity, and Norma's sawtooth 'And then the surprising thing the\n"
         "  author did...' momentum. When RFC 9110, RFC 9111, or SunPug ARE naturally present in the seed,\n"
         "  connect them plainly; when they are not, let the article's true human story stand on its own.\n"
+        "- Previous Leon 5-Sentence Acronym Gate (Anti-Rhett-Caan Rule): In the opening 5 sentences of\n"
+        "  the episode (Prologue + first turn), spell out or gloss every technical acronym in plain\n"
+        "  English on first mention — never drop cold insider club-isms assuming 'if you know, you know'.\n"
         "- Only if the post is pure housekeeping/changelog noise with zero human parable, reply ONLY:\n"
         f"SKIP_CANDIDATE #{aid}: <one-sentence reason>\n\n"
         "3-VOICE PUPPET-THEATER MARKDOWN CONTRACT (ENCLOSE ENTIRE REPLY IN ONE ```markdown FENCE):\n"
@@ -411,7 +486,8 @@ def save_abstract_for_post(md_path: Path, raw_text: str) -> dict:
     words = len(re.findall(r"\b\w+\b", spoken_body))
     w_cues = extract_weebo_cues(text)
     w_brief = extract_weebo_brief(_read_header_and_preview(dest)["meta"], text)
-    return {"ok": True, "abstract_path": str(dest), "coin_status": coin_st, "words": words, "article_id": aid, "ticker_tag": t_tag, "weebo_cues": w_cues, "weebo_brief": w_brief}
+    unexplained_acr = find_unexplained_opening_acronyms(body_only)
+    return {"ok": True, "abstract_path": str(dest), "coin_status": coin_st, "words": words, "article_id": aid, "ticker_tag": t_tag, "weebo_cues": w_cues, "weebo_brief": w_brief, "unexplained_opening_acronyms": unexplained_acr}
 
 
 def build_csuite_prompt(md_path: Path) -> dict:
@@ -483,12 +559,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--copy", action="store_true", help="Copy the assembled extraction prompt to the clipboard.")
     parser.add_argument("--save-clipboard", action="store_true", help="Validate & save Socratic abstract from clipboard into `_posts/_abstracts/` + stamp coin.")
     parser.add_argument("--weebo", action="store_true", help="Inspect Weebo cues, search brief, & local enrollment for a saved Storytime abstract.")
+    parser.add_argument("--lint", action="store_true", help="Run Previous Leon 5-sentence unexplained-acronym check on a saved Storytime abstract.")
     parser.add_argument("--csuite", action="store_true", help="Build or list Buttoned-Up C-Suite Executive Briefs (`_posts/_briefs/`).")
     parser.add_argument("--stamp-coin", action="store_true", help="Stamp `jukebox_coin: true` on -s <post>.")
-    parser.add_argument("extra", nargs="*", help="Optional subcommand (`weebo [#ID]` or `csuite [#ID|next]`).")
+    parser.add_argument("extra", nargs="*", help="Optional subcommand (`weebo [#ID]`, `lint [#ID]`, or `csuite [#ID|next]`).")
     args = parser.parse_args(argv)
     if args.extra and args.extra[0].lower() in ("weebo", "brief"):
         args.weebo = True
+        if len(args.extra) > 1 and not args.slug:
+            args.slug = args.extra[1]
+    elif args.extra and args.extra[0].lower() == "lint":
+        args.lint = True
         if len(args.extra) > 1 and not args.slug:
             args.slug = args.extra[1]
     elif args.extra and args.extra[0].lower() == "csuite":
@@ -499,6 +580,23 @@ def main(argv: list[str] | None = None) -> int:
             args.slug = args.extra[1]
 
     posts_dir = common.get_target_path(args)
+    if args.lint:
+        abs_dir = posts_dir / ABSTRACTS_SUBDIR
+        if args.slug:
+            post_p, _ = common._latest_post_for_target(args.target, slug_match=args.slug)
+            abs_p = abstract_path_for_post(post_p) if post_p else None
+        else:
+            abs_files = sorted(abs_dir.glob("*.md")) if abs_dir.is_dir() else []
+            abs_p = abs_files[-1] if abs_files else None
+        if not abs_p or not abs_p.is_file():
+            print("⚠️ No saved `_posts/_abstracts/` file matched for 5-sentence acronym lint.")
+            return 1
+        flagged = find_unexplained_opening_acronyms(abs_p.read_text(encoding="utf-8", errors="replace"))
+        if flagged:
+            print(f"⚠️  [Previous Leon 5-Sentence Acronym Lint] {abs_p.name}: unexplained opening acronym(s): {', '.join(flagged)}")
+        else:
+            print(f"✅ [Previous Leon 5-Sentence Acronym Lint] {abs_p.name}: clean (all opening acronyms expanded or glossed).")
+        return 0
     if args.weebo:
         abs_dir = posts_dir / ABSTRACTS_SUBDIR
         if args.slug:
@@ -550,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"💼 Saved C-Suite Executive Brief ({res['words']} words) -> {res['brief_path']} & [{res['brief_status']}] csuite_brief on #{res['article_id']}!")
         else:
             print(f"🎭 Saved 3-voice Socratic abstract ({res['words']} words, ticker_tag={res.get('ticker_tag')!r}, weebo_cues={len(res.get('weebo_cues', []))}) -> {res['abstract_path']} & [{res['coin_status']}] jukebox_coin on #{res['article_id']}!")
+            if res.get("unexplained_opening_acronyms"):
+                print(f"⚠️  [Previous Leon 5-Sentence Acronym Lint] Unexplained opening acronym(s): {', '.join(res['unexplained_opening_acronyms'])} — consider glossing on first mention.")
             if res.get("weebo_brief"):
                 print(format_weebo_brief_report(res["weebo_brief"], res["article_id"]))
         nxt = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=is_cs)
