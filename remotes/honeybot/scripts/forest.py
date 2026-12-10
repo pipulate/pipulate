@@ -72,7 +72,7 @@ NOTES_FROM_THE_WIRE_CARD = "NOTES FROM\nTHE WIRE"
 NOTES_FROM_THE_WIRE_TICKER = "MIKELEV.IN/BRAIN.ZIP"
 
 NOTES_FROM_THE_WIRE_BEAT = (
-    "Mike-E: Many of you will find this Socratic Dialogue between me Mike E and my always-improving "
+    "Mike-E: Many of you will find this Socratic Dialogue between me Mike E and my always getting better "
     "Super-intelligent sub-contractor, Shipmunk O'Theseus, difficult to follow — and that is understandable. "
     "This site is ground zero for the transformation of the field of S E O into A I Readiness. "
     "There will always be a man in the middle now in search, that man being a machine, "
