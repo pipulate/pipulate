@@ -296,6 +296,28 @@ Entries are alphabetical, numbers spelled as spoken.
   2026-11-09, articulation-banked.
 - **Ghost Driver** -- *scripted deterministic UI scenario.* JSON-driven
   end-to-end playback: test coverage, demo, training material, and floor wax.
+- **Global coordinateless (Lorentz vs. Lorenz)** -- *absence of a master cosmic
+  coordinate grid, paired with the anti-gatekeeper rule against silent operator
+  overloading.* Tossing keys straight up inside a 60 mph car traces a vertical
+  line in your lap and a 44-foot parabola from the roadside (Galileo, 1632);
+  adding headlights that every moving observer clocks at the exact same 11.8
+  inches per nanosecond forces local rulers and wristwatches to flex (**Hendrik
+  Lorentz**, with a `t`, 1853-1928: *Lorentz invariance*, never to be confused
+  with MIT chaos-theory meteorologist **Edward Lorenz**, no `t`, 1917-2008, of
+  1963 Strange Attractors and the butterfly effect); and snapping Einstein's
+  1907 elevator cable shows curved spacetime allows only stitched local frames
+  with no master 3D graph paper anywhere -- six plain syllables (*"global
+  coordinateless"*) replacing academia's ten-syllable *"diffeomorphism
+  invariance"*. Exposes the guild parlor trick captured by `from pathlib import
+  Path as int` (`10 / 2` silently switching from `5.0` division to
+  `PosixPath('10/2')`), the same unannounced symbol switch behind `ER = EPR`
+  and telling Calculus I students Leibniz's `dy/dx` fraction (championed by
+  Babbage and John Herschel's 1812 *"pure d-ism vs. dot-age"* club) is *"not
+  division"* until Week 7 multiplies by `dx`. RENT THIS PAYS: it predicts that
+  1-in-4 to 1-in-3 STEM attrition tracks hidden `import` headers rather than
+  aptitude, and requires every technical explanation to print its symbol switch
+  in plain sight. Sibling of H.M. Wogglebug, T.E., Previous Leon, and Shoshin
+  Stewardship for the Newcomer. Banked 2026-12-09, articulation-banked.
 - **Golden Path** -- *the sanctioned progressive on-ramp.* Two of them, one per
   execution surface: the Prompt Fu compile lane and the MCP/FastHTML runtime
   lane. Identify the surface before recommending the actuator.
@@ -573,6 +595,23 @@ Entries are alphabetical, numbers spelled as spoken.
 - **Player piano** -- *deterministic actuator replaying a score.* Honest only
   when it says it is scripted; the opposite pole from a model, per
   ATTRIBUTED-VOICE.
+- **Previous Leon** -- *beginner's-mind Shoshin chalk-talk narrator who exposes
+  hidden `import` headers and bans cold opening acronyms.* Named as a playful
+  phonetic pun on TV's *"Previously on..."* recaps (and sharply distinguished
+  from both **Previous Léon Shovereveald**, Niels Bohr's gatekeeping enforcer
+  Léon Rosenfeld, and **Previous Leo**, chain-reaction whistleblowers Leo
+  Szilard and Vasili Arkhipov), Previous Leon steps to the chalkboard whenever
+  an essay or Storytime episode risks losing smart newcomers to Skippy's gap
+  (*"catching up on references"*) or insider club-isms. Mechanically enforced
+  in `scripts/articles/norma_extract.py` (`find_unexplained_opening_acronyms`
+  and `--lint`, commit `addf1fe`) and `remotes/honeybot/scripts/terms.py`
+  (`e9e1650`): the opening five prose sentences of every Storytime parable must
+  expand or gloss every technical acronym in plain English on first mention.
+  RENT THIS PAYS: it predicts that cold acronyms in paragraph one bounce
+  capable outsiders at the velvet rope, whereas showing the observable car-toss
+  or `curl` byte stream before the jargon keeps both the Newcomer and the
+  Wayfarer. Sibling of Exposition (Tevye's Rule), The New-B Gradient Rule, and
+  Great Explainer. Banked 2026-12-09, receipt-backed (`addf1fe`).
 - **Price list** -- *the cache-versus-probe partition, by the cost of a
   probe.* Hume's problem is not solved here; it is priced. Every cache is an
   induction with a TTL (MtimeMemo trusts an mtime, the Honeybot block a
@@ -702,6 +741,26 @@ Entries are alphabetical, numbers spelled as spoken.
   ugly curly-cues on the immutable `.git` tape and compacting the lesson via
   `forget` pays Landauer's tax honestly. Banked 2026-11-09,
   articulation-banked.
+- **Rhett Caan** -- *silent retroactive-continuity censor and synthetic
+  textbook attribution scrubber.* Borrowed from *Rick and Morty*'s meta-villain
+  (a pun on *retcon*) whose utterances rewrite reality into *"having always
+  been that way,"* deleting the transition seam. Contrasts an honest,
+  `git`-logged erratum (fixing a typo in `Eelco Dolstra` where the commit diff
+  preserves when and why) against institutional seam-erasure across three
+  layers: (1) compliance bowdlerization (muting moving cartoon lips on a
+  57-year-old *Frosty* broadcast without an editor's note); (2) Margaret W.
+  Rossiter's **Matilda Effect** and guild credit theft (Charles Annan vs.
+  Margaret E. Knight's 1871 blueprints, or Vienna's doctors rejecting Ignaz
+  Semmelweis's 1847 handwashing mortality straddle); and (3) Thomas Kuhn's
+  Chapter XI textbook rewrites industrialized by Phi-style *"Textbooks Are All
+  You Need"* synthetic training pipelines and RLHF *verisimilitude* smoothing.
+  Countered here by forward-only `_posts/` + `.git` DAGs, `0x1966` RFC 9110
+  wire-header dyes, multi-model open-weight fan-outs, and RLVR executable
+  code straddles. RENT THIS PAYS: it distinguishes transparent errata (diff on
+  the tape) from gaslighting retcons (seam erased), predicting that un-dyed
+  prose credit vanishes in synthetic summaries while executable straddles and
+  sealed deeds survive. Sibling of Recompense remembrance (Previous Léon
+  Shovereveald) and Retconning. Banked 2026-12-09, articulation-banked.
 - **Ride / turn** -- *one discussion, and one cycle inside it.* A ride is
   one discussion, mount to dismount. A turn is one Probe, Patch, Prompt
   cycle inside it, and every turn ends in one compile. A ride leaves three
