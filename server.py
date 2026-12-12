@@ -1500,11 +1500,11 @@ def populate_initial_data():
         logger.bind(lifecycle=True).info('POPULATE_INITIAL_DATA: Starting.')
         slog.log_dynamic_table_state('profiles', lambda: profiles(), title_prefix='POPULATE_INITIAL_DATA: Profiles BEFORE')
         slog.log_dictlike_db_to_lifecycle('db', db, title_prefix='POPULATE_INITIAL_DATA: db BEFORE')
+    default_profile_name_for_db_entry = 'Profile 1'
     if not profiles():
-        default_profile_name_for_db_entry = 'Default Profile'
         existing_default_list = list(profiles('name=?', (default_profile_name_for_db_entry,)))
         if not existing_default_list:
-            default_profile_data = {'name': default_profile_name_for_db_entry, 'real_name': 'Default User', 'address': '', 'code': '', 'active': True, 'priority': 0}
+            default_profile_data = {'name': default_profile_name_for_db_entry, 'real_name': '', 'address': '', 'code': '', 'active': True, 'priority': 0}
             default_profile = profiles.insert(default_profile_data)
             logger.debug(f'Inserted default profile: {default_profile} with data {default_profile_data}')
             if default_profile and hasattr(default_profile, 'id'):
@@ -1517,13 +1517,23 @@ def populate_initial_data():
             if 'last_profile_id' not in db and existing_default_list:
                 pipulate.db['last_profile_id'] = str(existing_default_list[0].id)
                 logger.debug(f'Set last_profile_id to existing default: {existing_default_list[0].id}')
-    elif 'last_profile_id' not in db:
-        first_profile_list = list(profiles(order_by='priority, id', limit=1))
-        if first_profile_list:
-            pipulate.db['last_profile_id'] = str(first_profile_list[0].id)
-            logger.debug(f'Set last_profile_id to first available profile: {first_profile_list[0].id}')
-        else:
-            logger.warning("No profiles exist and 'last_profile_id' was not set. This might occur if default creation failed or DB is empty.")
+    else:
+        if not list(profiles('name=?', (default_profile_name_for_db_entry,))):
+            legacy_defaults = list(profiles('name=?', ('Default Profile',)))
+            if legacy_defaults:
+                legacy_prof = legacy_defaults[0]
+                legacy_prof.name = default_profile_name_for_db_entry
+                if legacy_prof.real_name == 'Default User':
+                    legacy_prof.real_name = ''
+                profiles.update(legacy_prof)
+                logger.info(f"Upgraded legacy 'Default Profile' (id={legacy_prof.id}) to '{default_profile_name_for_db_entry}'.")
+        if 'last_profile_id' not in db:
+            first_profile_list = list(profiles(order_by='priority, id', limit=1))
+            if first_profile_list:
+                pipulate.db['last_profile_id'] = str(first_profile_list[0].id)
+                logger.debug(f'Set last_profile_id to first available profile: {first_profile_list[0].id}')
+            else:
+                logger.warning("No profiles exist and 'last_profile_id' was not set. This might occur if default creation failed or DB is empty.")
     if 'last_app_choice' not in db:
         pipulate.db['last_app_choice'] = ''
         logger.debug('Initialized last_app_choice to empty string')
