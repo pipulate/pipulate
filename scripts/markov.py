@@ -188,7 +188,14 @@ for ap, dom, p_s, hits, hum, ips, h7, p_days, f_seen, f_ref, l_ref, s_ref in d_r
 edges.sort(key=lambda x: (x[4], x[5], x[6], x[7], x[9]), reverse=True)
 doms = [[a, c[0], c[1], c[2], c[4], int(dom_days.get(a, 1)), c[5], c[6][2], c[6][3], *_vel(c[0], c[3])] for a, c in by_dom.items()]
 doms.sort(key=lambda x: (x[1], x[2], x[3], x[4], x[6]), reverse=True)
-print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim]}))
+span14 = [(today - datetime.timedelta(days=13 - i)).isoformat() for i in range(14)]
+idx14, s14_map = {d: i for i, d in enumerate(span14)}, {}
+for dy, ap, dom, p_s, hum in conn.execute("SELECT rdl.date, rdl.ref_apex, d.value, p.value, SUM(rdl.human_count) FROM referrer_daily_logs rdl JOIN domains d ON rdl.domain_id = d.id JOIN paths p ON rdl.path_id = p.id WHERE rdl.date >= ? AND rdl.human_count > 0 GROUP BY rdl.date, rdl.ref_apex, rdl.domain_id, rdl.path_id", (span14[0],)):
+    a14 = (ap or "").lower()
+    if str(dy) in idx14 and a14 and a14 not in _NOISE_APEX:
+        s14_map.setdefault((a14, (dom or "").lower(), p_s), [0] * 14)[idx14[str(dy)]] += int(hum or 0)
+daily14 = sorted(([ap, dom, p_s, arr] for (ap, dom, p_s), arr in s14_map.items() if sum(arr) >= 2), key=lambda x: (sum(x[3][-7:]), sum(x[3])), reverse=True)[:120]
+print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14}))
 """
 
 
@@ -200,7 +207,9 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     cache_p = CONFIG_DIR / "honeybot_referrals_cache.json"
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
-            return json.loads(cache_p.read_text(encoding="utf-8"))
+            cached = json.loads(cache_p.read_text(encoding="utf-8"))
+            if "daily14" in cached:
+                return cached
         except Exception:
             pass
     host = os.environ.get("PIPULATE_HONEYBOT_HOST", "honeybot")
@@ -262,11 +271,18 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
     idx_m = {d: i for i, d in enumerate(span)}
     socket.setdefaulttimeout(15)
     service = build("webmasters", "v3", credentials=creds)
-    used_site, d_rows, p_rows, last_err = site, None, None, ""
+    half = max(1, eff_days // 2)
+    used_site, d_rows, p_rows, q0_rows, q1_rows, qp_rows, last_err = site, None, None, [], [], [], ""
     for cand in ([site, "https://mikelev.in/"] if site == "sc-domain:mikelev.in" else [site]):
         try:
             r_d = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["date"], "rowLimit": eff_days + 5}).execute()
             r_p = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["page"], "rowLimit": int(max_rows)}).execute()
+            try:
+                q0_rows = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[half - 1], "dimensions": ["query"], "rowLimit": int(max_rows) * 2}).execute().get("rows") or []
+                q1_rows = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[half], "endDate": span[-1], "dimensions": ["query"], "rowLimit": int(max_rows) * 2}).execute().get("rows") or []
+                qp_rows = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["query", "page"], "rowLimit": int(max_rows) * 2}).execute().get("rows") or []
+            except Exception:
+                q0_rows, q1_rows, qp_rows = [], [], []
             used_site, d_rows, p_rows = cand, (r_d.get("rows") or []), (r_p.get("rows") or [])
             break
         except HttpError as exc:
@@ -275,7 +291,7 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
             return {"status": "transport_error", "reason": str(exc)[:220]}
     if d_rows is None:
         return {"status": "api_error", "reason": last_err or "GSC query rejected"}
-    impr_d, clk_d, by_p = [0] * eff_days, [0] * eff_days, {}
+    impr_d, clk_d, by_p, q_best_p, by_q = [0] * eff_days, [0] * eff_days, {}, {}, {}
     for r in d_rows:
         dy = str((r.get("keys") or [""])[0])
         if dy in idx_m:
@@ -285,8 +301,23 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
         im_i, cl_i, pos_f = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0))), float(r.get("position") or 0.0)
         cur = by_p.get(np)
         by_p[np] = [im_i, cl_i, pos_f * max(1, im_i)] if cur is None else [cur[0] + im_i, cur[1] + cl_i, cur[2] + pos_f * max(1, im_i)]
+    for r in qp_rows:
+        ks = r.get("keys") or ["", "/"]
+        qk, im_q = " ".join(str(ks[0]).strip().split()).lower(), int(round(float(r.get("impressions") or 0)))
+        if qk and (qk not in q_best_p or im_q > q_best_p[qk][0]):
+            q_best_p[qk] = (im_q, _norm_site_path(ks[1] if len(ks) > 1 else "/"))
+    for w_idx, q_list in ((0, q0_rows), (3, q1_rows)):
+        for r in q_list:
+            q_raw = " ".join(str((r.get("keys") or [""])[0]).strip().split())
+            qk = q_raw.lower()
+            if not qk or "@" in qk or len(q_raw) > 100:
+                continue
+            im_q, cl_q, pos_q = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0))), float(r.get("position") or 0.0)
+            rec_q = by_q.setdefault(qk, [0, 0, 0.0, 0, 0, 0.0, q_raw])
+            rec_q[w_idx], rec_q[w_idx + 1], rec_q[w_idx + 2] = rec_q[w_idx] + im_q, rec_q[w_idx + 1] + cl_q, rec_q[w_idx + 2] + pos_q * max(1, im_q)
+    queries = sorted(([v[6], v[0] + v[3], v[1] + v[4], round((v[5] / v[3]) if v[3] > 0 else (v[2] / max(1, v[0])), 1), v[0], v[3], v[1], v[4], q_best_p.get(qk, (0, "/"))[1]] for qk, v in by_q.items()), key=lambda x: (1 if (3.0 <= x[3] <= 30.0 and (x[5] > x[4] or x[7] > x[6])) else 0, 1 if 3.0 <= x[3] <= 30.0 else 0, x[5] - x[4], x[1] - x[2], x[1]), reverse=True)
     pages = sorted(([p_k, int(v[0]), int(v[1]), round(100.0 * v[1] / max(1, v[0]), 2), round(v[2] / max(1, v[0]), 1)] for p_k, v in by_p.items()), key=lambda x: (x[1] - x[2], x[1], x[2]), reverse=True)
-    payload = {"status": "ok", "site": used_site, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start": span[0], "end": span[-1], "span": span, "total_impr": sum(impr_d), "total_clicks": sum(clk_d), "impr_daily": impr_d, "clicks_daily": clk_d, "pages": pages[:max_rows]}
+    payload = {"status": "ok", "site": used_site, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start": span[0], "end": span[-1], "span": span, "total_impr": sum(impr_d), "total_clicks": sum(clk_d), "impr_daily": impr_d, "clicks_daily": clk_d, "pages": pages[:max_rows], "queries": queries[:max_rows]}
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     tmp_p = GSC_PORTAL_CACHE_FILE.with_suffix(".tmp")
     tmp_p.write_text(json.dumps(payload), encoding="utf-8")
@@ -352,6 +383,10 @@ def run_gsc_portal_radar(target_spec: str = "1", days: int = 28, top_k: int = 12
         print("\n## 2. Unclicked Shard-Topic Demand (Markov Priority Boost Candidates)")
         for k, gap_n in kw_impr.most_common(min(6, top_k)):
             print(f"  • [unclicked_impr={gap_n:5d}] {k}")
+    if snap.get("queries"):
+        print("\n## 3. Striking-Distance & Rising GSC Queries (Prior 14d -> Recent 14d)")
+        for q_s, im_t, cl_t, pos_f, im0, im1, cl0, cl1, bp in (snap.get("queries") or [])[:top_k]:
+            print(f"  • [pos={float(pos_f):4.1f} | impr {int(im0):3d}->{int(im1):3d} (Σ{int(im_t):4d}), clk {int(cl0)}->{int(cl1)}] \"{q_s}\" => mikelev.in{bp}")
     return 0
 
 
