@@ -666,8 +666,9 @@ class HoneyDB:
                     conn.execute("DELETE FROM referrer_daily_ip_gate WHERE date < ?", (date_str,))
                     self._ip_gate_date = date_str
                 new_ip = 1 if conn.execute("INSERT OR IGNORE INTO referrer_daily_ip_gate VALUES (?, ?, ?, ?, ?)", (date_str, ref_apex, dom_id_r, r_pid, ip_id)).rowcount > 0 else 0
-                conn.execute("INSERT INTO external_referrers (referrer, ref_host, ref_apex) VALUES (?, ?, ?) ON CONFLICT(referrer) DO UPDATE SET last_seen = CURRENT_TIMESTAMP", (canon_ref, ref_host, ref_apex))
-                conn.execute("INSERT INTO referrer_radar (ref_apex, domain_id, path_id, first_referrer, last_referrer, total_count, human_count, bot_count) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(ref_apex, domain_id, path_id) DO UPDATE SET last_referrer = excluded.last_referrer, last_seen = CURRENT_TIMESTAMP, total_count = total_count + 1, human_count = human_count + excluded.human_count, bot_count = bot_count + excluded.bot_count", (ref_apex, dom_id_r, r_pid, canon_ref, canon_ref, is_hum, 1 - is_hum))
+                seen_ts = datetime.datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M:%S") if ts is not None else (f"{date_str} {time.strftime('%H:%M:%S')}" if date_str == datetime.date.today().isoformat() else f"{date_str} 00:00:00")
+                conn.execute("INSERT INTO external_referrers (referrer, ref_host, ref_apex, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(referrer) DO UPDATE SET first_seen = MIN(external_referrers.first_seen, excluded.first_seen), last_seen = MAX(external_referrers.last_seen, excluded.last_seen)", (canon_ref, ref_host, ref_apex, seen_ts, seen_ts))
+                conn.execute("INSERT INTO referrer_radar (ref_apex, domain_id, path_id, first_referrer, last_referrer, first_seen, last_seen, total_count, human_count, bot_count) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(ref_apex, domain_id, path_id) DO UPDATE SET first_referrer = CASE WHEN excluded.first_seen < referrer_radar.first_seen THEN excluded.first_referrer ELSE referrer_radar.first_referrer END, last_referrer = CASE WHEN excluded.last_seen >= referrer_radar.last_seen THEN excluded.last_referrer ELSE referrer_radar.last_referrer END, first_seen = MIN(referrer_radar.first_seen, excluded.first_seen), last_seen = MAX(referrer_radar.last_seen, excluded.last_seen), total_count = total_count + 1, human_count = human_count + excluded.human_count, bot_count = bot_count + excluded.bot_count", (ref_apex, dom_id_r, r_pid, canon_ref, canon_ref, seen_ts, seen_ts, is_hum, 1 - is_hum))
                 conn.execute("INSERT INTO referrer_daily_logs (date, ref_apex, domain_id, path_id, sample_referrer, count, human_count, bot_count, unique_ips) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?) ON CONFLICT(date, ref_apex, domain_id, path_id) DO UPDATE SET sample_referrer = CASE WHEN length(excluded.sample_referrer) > length(referrer_daily_logs.sample_referrer) THEN excluded.sample_referrer ELSE referrer_daily_logs.sample_referrer END, count = count + 1, human_count = human_count + excluded.human_count, bot_count = bot_count + excluded.bot_count, unique_ips = unique_ips + excluded.unique_ips, last_updated = CURRENT_TIMESTAMP", (date_str, ref_apex, dom_id_r, r_pid, canon_ref, is_hum, 1 - is_hum, new_ip))
 
         # 8. Handle Orthogonal AI/Bot Agent Compound-Key Radar (Referer-less Ingestion & Live-RAG)
@@ -751,7 +752,7 @@ class HoneyDB:
             ua_map = {int(uid): info for uid, uval in cur.execute("SELECT id, value FROM user_agents").fetchall() if (info := self._classify_radar_agent(uval)) is not None}
             if not ua_map:
                 return
-            dom_id, agg, md_agg, ua_ids = self._get_or_create_id("domains", "mikelev.in"), {}, {}, list(ua_map)
+            agg, md_agg, ua_ids = {}, {}, list(ua_map)
             for idx in range(0, len(ua_ids), 300):
                 chunk = ua_ids[idx : idx + 300]
                 ph = ",".join("?" for _ in chunk)
@@ -762,19 +763,30 @@ class HoneyDB:
                     if cp in ("/robots.txt", "/favicon.ico"):
                         continue
                     ag_k, is_r = ua_map[int(uid)]
-                    k = (ag_k, cp)
-                    rec = agg.setdefault(k, [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
+                    rec = agg.setdefault((ag_k, "mikelev.in", cp), [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
+                    rec[0], rec[1], rec[2], rec[4] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r)
+                    rec[3].add(d_s)
+                for d_s, dm_v, uid, p_v, cnt in cur.execute(f"SELECT ddl.date, d.value, ddl.ua_id, p.value, SUM(ddl.count) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id WHERE ddl.ua_id IN ({ph}) AND ddl.status BETWEEN 200 AND 299 AND d.value != 'mikelev.in' GROUP BY ddl.date, d.value, ddl.ua_id, p.value", chunk).fetchall():
+                    dm_clean = (dm_v or "").strip().lower()
+                    if dm_clean not in INTERNAL_DOMAINS or _STATIC_SUBRESOURCE_RE.search(p_v or "") or _PIRATE_TARGET_RE.search(p_v or ""):
+                        continue
+                    cp = self._canonical_radar_path(p_v or "/")
+                    if cp in ("/robots.txt", "/favicon.ico"):
+                        continue
+                    ag_k, is_r = ua_map[int(uid)]
+                    rec = agg.setdefault((ag_k, dm_clean, cp), [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
                     rec[0], rec[1], rec[2], rec[4] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r)
                     rec[3].add(d_s)
                 for d_s, uid, p_v, cnt in cur.execute(f"SELECT t.date, t.ua_id, p.value, SUM(t.count) FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN ips i ON t.ip_id = i.id WHERE t.served_md = 1 AND t.ua_id IN ({ph}) AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY t.date, t.ua_id, p.value", chunk).fetchall():
                     cp = self._canonical_radar_path(p_v or "/")
                     if cp not in ("/robots.txt", "/favicon.ico") and not _STATIC_SUBRESOURCE_RE.search(p_v or ""):
                         md_agg[(ua_map[int(uid)][0], cp)] = md_agg.get((ua_map[int(uid)][0], cp), 0) + int(cnt or 0)
+            dom_ids = {dm: self._get_or_create_id("domains", dm) for dm in {k[1] for k in agg}}
             rows_out = []
-            for (ag_k, cp), (f_s, l_s, tot, days_set, is_r, path_is_md) in agg.items():
+            for (ag_k, dm_s, cp), (f_s, l_s, tot, days_set, is_r, path_is_md) in agg.items():
                 pid = self._get_or_create_id("paths", cp)
-                md_c = max(md_agg.get((ag_k, cp), 0), tot if path_is_md else 0)
-                rows_out.append((ag_k, dom_id, pid, f_s, l_s, tot, min(tot, md_c), len(days_set), is_r))
+                md_c = max(md_agg.get((ag_k, cp), 0) if dm_s == "mikelev.in" else 0, tot if path_is_md else 0)
+                rows_out.append((ag_k, dom_ids[dm_s], pid, f_s, l_s, tot, min(tot, md_c), len(days_set), is_r))
             conn.executemany("INSERT OR REPLACE INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_out)
             conn.commit()
         except Exception:
