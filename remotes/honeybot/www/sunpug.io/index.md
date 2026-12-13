@@ -1,4 +1,9 @@
-# Sun Pug (sunpug.io): The Software Von Neumann Probe & True WORA
+# SUNPUG.io — Stop Flying Blind: AI-Readiness & First-Party Wire Truth
+
+> **— STOP FLYING BLIND —**
+> **AI-Readiness & First-Party Wire Truth** *(In the sky, never trapped in the cloud—zero vendor dogma.)*
+
+Client-side JavaScript analytics miss non-browser AI crawlers, zero-click search portals starve organic clicks, and decoy rankings poison third-party scrapers. **Sun Pug** (`sunpug.io`) restores checkable first-party wire truth—pairing one-page **911 LLM Optics** AI-readiness audits and bimodal **RFC 9110** Markdown delivery with an auditable local workbench you run on your own hardware.
 
 Good engineering governance never pipes an uninspected script into a shell. Before provisioning anything, audit the entire bootstrap contract in your terminal pager.
 
