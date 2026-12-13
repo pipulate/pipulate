@@ -195,7 +195,15 @@ for dy, ap, dom, p_s, hum in conn.execute("SELECT rdl.date, rdl.ref_apex, d.valu
     if str(dy) in idx14 and a14 and a14 not in _NOISE_APEX:
         s14_map.setdefault((a14, (dom or "").lower(), p_s), [0] * 14)[idx14[str(dy)]] += int(hum or 0)
 daily14 = sorted(([ap, dom, p_s, arr] for (ap, dom, p_s), arr in s14_map.items() if sum(arr) >= 2), key=lambda x: (sum(x[3][-7:]), sum(x[3])), reverse=True)[:120]
-print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14}))
+cut_14 = span14[0]
+has_ar = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_radar'").fetchone())
+ar_tot = int(conn.execute("SELECT COUNT(*) FROM agent_radar").fetchone()[0]) if has_ar else 0
+new_src = [list(r) for r in conn.execute("SELECT rr.ref_apex, MIN(substr(rr.first_seen, 1, 10)) as f0, MAX(substr(rr.last_seen, 1, 10)) as l0, SUM(rr.human_count) as hum, COUNT(DISTINCT rr.path_id) FROM referrer_radar rr WHERE rr.human_count > 0 AND rr.ref_apex NOT IN ('nip.io', 'sslip.io', 'verizon.net', 'netcraft.com') GROUP BY rr.ref_apex HAVING f0 >= ? AND hum >= 2 ORDER BY hum DESC, f0 DESC LIMIT 8", (cut_14,)).fetchall()]
+multi_ref = [list(r) for r in conn.execute("SELECT rr.ref_apex, d.value, p.value, substr(rr.first_seen, 1, 10), substr(rr.last_seen, 1, 10), rr.human_count FROM referrer_radar rr JOIN domains d ON rr.domain_id = d.id JOIN paths p ON rr.path_id = p.id WHERE rr.human_count >= 2 AND substr(rr.last_seen, 1, 10) >= ? AND substr(rr.last_seen, 1, 10) > substr(rr.first_seen, 1, 10) AND p.value NOT IN ('/', '/live', '/live/', '/discord', '/discord/') ORDER BY substr(rr.first_seen, 1, 10) DESC, rr.human_count DESC LIMIT 12", (cut_7d,)).fetchall()]
+ag_cracks = [list(r) for r in conn.execute("SELECT ar.agent_key, d.value, p.value, substr(ar.first_seen, 1, 10), substr(ar.last_seen, 1, 10), ar.total_count, ar.md_count, ar.active_days, ar.is_rag FROM agent_radar ar JOIN domains d ON ar.domain_id = d.id JOIN paths p ON ar.path_id = p.id WHERE substr(ar.last_seen, 1, 10) >= ? AND p.value NOT IN ('/', '/llms.txt', '/feed.xml', '/sitemap.xml') AND (ar.is_rag = 1 OR (ar.md_count >= 2 AND ar.active_days >= 2)) ORDER BY ar.is_rag DESC, (substr(ar.first_seen, 1, 10) >= ?) DESC, ar.active_days DESC, ar.md_count DESC LIMIT 12", (cut_7d, cut_14)).fetchall()] if has_ar else []
+conv = [list(r) for r in conn.execute("SELECT d.value, p.value, COUNT(DISTINCT rr.ref_apex) as ref_n, SUM(rr.human_count) as hum_n, COALESCE((SELECT COUNT(DISTINCT ar.agent_key) FROM agent_radar ar WHERE ar.domain_id = rr.domain_id AND ar.path_id = rr.path_id), 0) as ag_n, COALESCE((SELECT SUM(ar.md_count) FROM agent_radar ar WHERE ar.domain_id = rr.domain_id AND ar.path_id = rr.path_id), 0) as md_n FROM referrer_radar rr JOIN domains d ON rr.domain_id = d.id JOIN paths p ON rr.path_id = p.id WHERE rr.human_count > 0 AND substr(rr.last_seen, 1, 10) >= ? AND p.value NOT IN ('/', '/live', '/live/', '/discord', '/discord/') GROUP BY rr.domain_id, rr.path_id HAVING (ref_n >= 2 OR (ref_n >= 1 AND ag_n >= 1)) ORDER BY (ref_n * 2 + ag_n) DESC, hum_n DESC LIMIT 10", (cut_14,)).fetchall()] if has_ar else []
+compound_cracks = {"agent_rows": ar_tot, "new_sources": new_src, "multi_day_referrals": multi_ref, "agent_cracks": ag_cracks, "convergent_paths": conv}
+print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "compound_cracks": compound_cracks}))
 """
 
 
@@ -208,7 +216,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached:
+            if "daily14" in cached and "compound_cracks" in cached:
                 return cached
         except Exception:
             pass
@@ -1347,21 +1355,38 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
     out, pub_doms = [], _target_public_domains(targets_list)
     if pub_doms:
         ext, cracks, kw_14 = _fetch_honeybot_referrals(days=30, limit=max(30, top_k * 6), force_refresh=False), [], {}
+        cc, span14 = (ext.get("compound_cracks") or {}), (ext.get("span14") or [])
+        s14_0, s14_7 = (span14[0] if len(span14) >= 14 else ""), (span14[7] if len(span14) >= 14 else "")
+        new_src_rows = cc.get("new_sources") or []
+        new_src_set = {str(r[0]).lower() for r in new_src_rows}
         for ap, dom, p_s, arr in (ext.get("daily14") or []):
             if str(dom or "").lower().rstrip(".").removeprefix("www.") not in pub_doms or p_s in ("/live", "/live/", "/discord", "/discord/"):
                 continue
             kws = _match_path_keywords(p_s, slug_map)
             for k in kws[:3]:
                 kw_14[k] = [a + b for a, b in zip(kw_14.get(k, [0] * len(arr)), arr)]
+            if sum(arr[-3:]) <= 0:
+                continue
+            sl_k = re.sub(r"(?:/index\.md|\.html)$", "", (p_s or "").split("?", 1)[0]).strip("/").rsplit("/", 1)[-1].lower()
+            art_dt = (slug_map.get(sl_k) or {}).get("date", "")
+            is_fresh, is_sleeper = bool(s14_7 and art_dt >= s14_7), bool(s14_0 and art_dt and art_dt < s14_0)
             st, nz, p7, r7 = compute_ols_velocity(arr), [v for v in arr if v > 0], sum(arr[:7]), sum(arr[7:])
-            dbl_b, dbl_w, new_m = (len(nz) >= 2 and nz[-1] >= 2 * nz[-2]), (p7 >= 1 and r7 >= 2 * p7), (p7 == 0 and r7 >= 2 and len(nz) >= 2)
+            dbl_b = len(nz) >= 2 and nz[-1] >= 2 * nz[-2] and arr[-1] >= arr[-2]
+            dbl_w = p7 >= 1 and r7 >= 2 * p7
+            new_m = p7 == 0 and r7 >= 2 and len(nz) >= 2 and (ap in new_src_set or not is_fresh)
             if st["slope"] > 0 and (dbl_b or dbl_w or new_m):
-                tag = f"burst {nz[-2]}->{nz[-1]}" if dbl_b else (f"7d {p7}->{r7}" if dbl_w else f"new 0->{r7}")
-                cracks.append((dbl_b, r7 - p7, st["slope"], f"  - [CRACK {tag} | {ap}] {render_sparkline(arr, width=14)} {st['arrow']} {st['slope']:+.2f}/d (t+1={_river_next_day(arr):.1f}) -> {p_s} ({', '.join(kws[:3]) or 'surface'})"))
-        kw_vel = sorted(((compute_ols_velocity(v)["slope"], sum(v[7:]), k, v) for k, v in kw_14.items() if compute_ols_velocity(v)["slope"] > 0 and sum(v) >= 2), reverse=True)[:min(4, top_k)]
-        if cracks or kw_vel:
-            out.append("1. EARLY-PHASE DIRECTIONAL CRACKS (14d Sparkline, OLS Slope > 0, & 1->2+ Doubling Signals):")
-            out.extend(c[3] for c in sorted(cracks, reverse=True)[:top_k])
+                tag = f"SLEEPER 0->{r7}" if (new_m and is_sleeper) else (f"NEW-SRC 0->{r7}" if (new_m and ap in new_src_set) else (f"burst {nz[-2]}->{nz[-1]}" if dbl_b else (f"7d {p7}->{r7}" if dbl_w else f"multi-day 0->{r7}")))
+                cracks.append((is_sleeper or (ap in new_src_set), dbl_b, r7 - p7, st["slope"], f"  - [CRACK {tag} | {ap}] {render_sparkline(arr, width=14)} {st['arrow']} {st['slope']:+.2f}/d (t+1={_river_next_day(arr):.1f}) -> {p_s} ({', '.join(kws[:3]) or 'surface'})"))
+        ns_lines = [f"  - [NEW-REFERER RADAR | first={f0}..{l0}] {ap} -> {int(hm)} human clicks across {int(pc)} path(s)" for ap, f0, l0, hm, pc in new_src_rows[:min(3, top_k)]]
+        ag_lines = [f"  - [{'LIVE-RAG' if int(isr) else 'AI-MD RADAR'} {agk} | {int(ad)}d, md={int(mdc)}/{int(tot)}] {ps} -> ({', '.join(_match_path_keywords(ps, slug_map)[:3]) or 'surface'})" for agk, dm, ps, _, _, tot, mdc, ad, isr in (cc.get("agent_cracks") or []) if str(dm or "").lower().rstrip(".").removeprefix("www.") in pub_doms][:min(4, top_k)]
+        cv_lines = [f"  - [CONVERGENT B-TREE | {int(rn)} ref ({int(hn)} hum) x {int(an)} AI ({int(mn)} md)] {ps} -> ({', '.join(_match_path_keywords(ps, slug_map)[:3]) or 'surface'})" for dm, ps, rn, hn, an, mn in (cc.get("convergent_paths") or []) if str(dm or "").lower().rstrip(".").removeprefix("www.") in pub_doms][:min(3, top_k)]
+        kw_vel = sorted(((compute_ols_velocity(v)["slope"], sum(v[7:]), k, v) for k, v in kw_14.items() if sum(v[-3:]) > 0 and compute_ols_velocity(v)["slope"] > 0 and sum(v) >= 2), reverse=True)[:min(4, top_k)]
+        if ns_lines or cracks or ag_lines or cv_lines or kw_vel:
+            out.append("1. ORTHOGONAL COMPOUND-KEY RADAR & RIGHT-EDGE DIRECTIONAL CRACKS (72h Active):")
+            out.extend(ns_lines)
+            out.extend(c[4] for c in sorted(cracks, reverse=True)[:min(4, top_k)])
+            out.extend(ag_lines)
+            out.extend(cv_lines)
             out.extend(f"  - [RISING WIRE TOPIC] {k_nm}: {render_sparkline(v_arr, width=14)} ↗ {slp:+.2f}/d (7d {sum(v_arr[:7])}->{r7_k}, t+1={_river_next_day(v_arr):.1f})" for slp, r7_k, k_nm, v_arr in kw_vel)
         if "mikelev.in" in pub_doms:
             gsc_c = _load_gsc_portal_cache()
