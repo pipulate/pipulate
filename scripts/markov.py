@@ -1296,6 +1296,91 @@ def run_outlines_overview(target_spec: str = "all") -> int:
     return 0
 
 
+def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
+    """Build a compact, fail-open HitTail + 1->2 Sparkline Crack + GSC + Markov demand brief for editing_prompt.txt."""
+    try:
+        targets_list = _resolve_targets(target_spec)
+        fm_c = json.loads((CONFIG_DIR / "fm_cache.json").read_text("utf-8")) if (CONFIG_DIR / "fm_cache.json").is_file() else {}
+    except Exception:
+        return "(Target config unavailable; optimize strictly for reader stake and technical clarity.)"
+    records = []
+    for t_cfg in targets_list:
+        p_dir, c_dir = t_cfg["posts_dir"], t_cfg["posts_dir"] / "_context"
+        for jf in (c_dir.glob("*.json") if c_dir.is_dir() else ()):
+            if m := _DATED_STEM_RE.match(jf.stem):
+                try:
+                    d = json.loads(jf.read_text("utf-8"))
+                    kws = [_norm_topic(k) for k in (d.get("kw") or []) if _norm_topic(k) and not _is_internal_artifact(k)]
+                    subs = [_norm_topic(s) for s in (d.get("sub") or []) if _norm_topic(s) and not _is_internal_artifact(s)]
+                    mp = str(p_dir / f"{jf.stem}.md")
+                    so = int(fm_c[mp][1] or 0) if (mp in fm_c and len(fm_c[mp]) >= 2) else 0
+                    if kws or subs:
+                        records.append({"date": m.group(1), "sort_order": so, "stem": jf.stem, "slug": m.group(2), "kws": kws, "subs": subs})
+                except Exception:
+                    continue
+    if not records:
+        return "(No corpus shards hydrated yet; optimize strictly for reader stake and technical clarity.)"
+    records.sort(key=lambda r: (r["date"], r["sort_order"], r["stem"]))
+    slug_map, trans_1, topic_counts, last_idx = {r["slug"].lower(): r for r in records}, defaultdict(Counter), Counter(), {}
+    for idx, rec in enumerate(records):
+        for k in rec["kws"]:
+            topic_counts[k], last_idx[k] = topic_counts[k] + 1, idx
+        for i in range(len(rec["kws"]) - 1):
+            if rec["kws"][i].lower() != rec["kws"][i + 1].lower():
+                trans_1[rec["kws"][i]][rec["kws"][i + 1]] += 1
+        for a in (records[idx - 1]["kws"][:2] if idx > 0 else ()):
+            for b in rec["kws"][:2]:
+                if a.lower() != b.lower():
+                    trans_1[a][b] += 2
+    cur_rec, total_n = records[-1], len(records)
+    raw_pool = list(dict.fromkeys([*cur_rec["kws"], *cur_rec["subs"]]))
+    cur_states, cur_low, next_c = ([k for k in raw_pool if topic_counts[k] >= 2 and trans_1.get(k)] + raw_pool)[:4], {k.lower() for k in raw_pool}, Counter()
+    for st in cur_states:
+        rt = sum(trans_1[st].values())
+        for tgt, cnt in (trans_1[st].items() if rt > 0 else ()):
+            if tgt.lower() not in cur_low and not _is_internal_artifact(tgt):
+                next_c[tgt] += cnt / rt
+    bridges = sorted(((sc * math.log2(1 + topic_counts[t]) * min(3.0, ((total_n - 1) - last_idx.get(t, 0)) / 10.0), (total_n - 1) - last_idx.get(t, 0), topic_counts[t], t) for t, sc in next_c.items() if ((total_n - 1) - last_idx.get(t, 0)) >= 8 and topic_counts[t] >= 3), reverse=True)[:top_k]
+    rec_w, pri_w = (records[-30:], records[-120:-30]) if total_n > 30 else (records, [])
+    rc_c, pr_c = Counter(k for r in rec_w for k in r["kws"]), Counter(k for r in pri_w for k in r["kws"])
+    surges = sorted((((rc / max(1, len(rec_w)) - pr_c.get(t, 0) / max(1, len(pri_w))) / max(0.01, pr_c.get(t, 0) / max(1, len(pri_w)))), rc, t) for t, rc in rc_c.items() if rc >= 2)[::-1][:top_k]
+    out, pub_doms = [], _target_public_domains(targets_list)
+    if pub_doms:
+        ext, cracks, kw_14 = _fetch_honeybot_referrals(days=30, limit=max(30, top_k * 6), force_refresh=False), [], {}
+        for ap, dom, p_s, arr in (ext.get("daily14") or []):
+            if str(dom or "").lower().rstrip(".").removeprefix("www.") not in pub_doms or p_s in ("/live", "/live/", "/discord", "/discord/"):
+                continue
+            kws = _match_path_keywords(p_s, slug_map)
+            for k in kws[:3]:
+                kw_14[k] = [a + b for a, b in zip(kw_14.get(k, [0] * len(arr)), arr)]
+            st, nz, p7, r7 = compute_ols_velocity(arr), [v for v in arr if v > 0], sum(arr[:7]), sum(arr[7:])
+            dbl_b, dbl_w, new_m = (len(nz) >= 2 and nz[-1] >= 2 * nz[-2]), (p7 >= 1 and r7 >= 2 * p7), (p7 == 0 and r7 >= 2 and len(nz) >= 2)
+            if st["slope"] > 0 and (dbl_b or dbl_w or new_m):
+                tag = f"burst {nz[-2]}->{nz[-1]}" if dbl_b else (f"7d {p7}->{r7}" if dbl_w else f"new 0->{r7}")
+                cracks.append((dbl_b, r7 - p7, st["slope"], f"  - [CRACK {tag} | {ap}] {render_sparkline(arr, width=14)} {st['arrow']} {st['slope']:+.2f}/d (t+1={_river_next_day(arr):.1f}) -> {p_s} ({', '.join(kws[:3]) or 'surface'})"))
+        kw_vel = sorted(((compute_ols_velocity(v)["slope"], sum(v[7:]), k, v) for k, v in kw_14.items() if compute_ols_velocity(v)["slope"] > 0 and sum(v) >= 2), reverse=True)[:min(4, top_k)]
+        if cracks or kw_vel:
+            out.append("1. EARLY-PHASE DIRECTIONAL CRACKS (14d Sparkline, OLS Slope > 0, & 1->2+ Doubling Signals):")
+            out.extend(c[3] for c in sorted(cracks, reverse=True)[:top_k])
+            out.extend(f"  - [RISING WIRE TOPIC] {k_nm}: {render_sparkline(v_arr, width=14)} ↗ {slp:+.2f}/d (7d {sum(v_arr[:7])}->{r7_k}, t+1={_river_next_day(v_arr):.1f})" for slp, r7_k, k_nm, v_arr in kw_vel)
+        if "mikelev.in" in pub_doms:
+            gsc_c = _load_gsc_portal_cache()
+            q_rows, p_rows = (gsc_c.get("queries") or []), [r for r in (gsc_c.get("pages") or []) if 1.0 <= float(r[4]) <= 28.0 and int(r[1]) >= 15]
+            if q_rows or p_rows:
+                out.append("2. GSC STRIKING-DISTANCE QUERIES & UNCLICKED PAGE-1/PAGE-2 DEMAND (28d Offline Cache):")
+                out.extend(f"  - [GSC QUERY | pos={float(pos_f):.1f} | 14d {im0}->{im1} impr, {cl0}->{cl1} clk] \"{q_s}\" -> {bp}" for q_s, _, _, pos_f, im0, im1, cl0, cl1, bp in q_rows[:top_k])
+                out.extend(f"  - [GSC PAGE | pos={float(pos_f):.1f} | impr={int(im_n)}, clk={int(cl_n)}] {p_s} -> ({', '.join(_match_path_keywords(p_s, slug_map)[:3]) or 'surface'})" for p_s, im_n, cl_n, _, pos_f in p_rows[:min(4, top_k)])
+        dem_posts = [r for r in (ext.get("demand") or []) if str(r[1] or "").lower().rstrip(".").removeprefix("www.") in pub_doms and r[2] not in ("/live", "/live/", "/discord", "/discord/")]
+        if dem_posts:
+            out.append("3. VERIFIED MULTI-ENGINE HUMAN REFERRAL WINNERS (30d First-Party Wire):")
+            out.extend(f"  - [{ap} | N={int(hits)}, P={int(ips)} IPs] {p_s} -> ({', '.join(_match_path_keywords(p_s, slug_map)[:3]) or 'surface'})" for ap, _, p_s, hits, _, ips, _ in dem_posts[:top_k])
+    if bridges or surges:
+        out.append("4. CORPUS MARKOV 'STEP INTO TRAFFIC' BRIDGES & RIVER SURGES:")
+        out.extend(f"  - [BRIDGE lift={b_sc:.2f} | idle={age} turns | hits={hits}] {st_nm}" for b_sc, age, hits, st_nm in bridges)
+        out.extend(f"  - [RIVER +{lft:.1f}x surge | {rc}/{len(rec_w)} recent posts] {top_nm}" for lft, rc, top_nm in surges[:min(3, top_k)])
+    return "\n".join(out) if out else "(No active external demand signals in window; optimize strictly for reader stake and technical clarity.)"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Markov Transition Matrix & River Online Streaming ML CLI for context.txt."
@@ -1321,10 +1406,14 @@ def main() -> int:
     parser.add_argument("--outlines", action="store_true", help="Show 80/20 OUTLINE.md & shard matrix across Jekyll tracks.")
     parser.add_argument("--gsc", action="store_true", help="Sync (when warm) & cross-join 28d GSC unclicked impressions vs. Honeybot wire demand.")
     parser.add_argument("--gsc-offline", action="store_true", help="Read cached GSC portal data without attempting headless OAuth refresh.")
+    parser.add_argument("--brief", action="store_true", help="Print compact HitTail + 1->2 Sparkline Crack + GSC + Markov editorial demand brief.")
     parser.add_argument("--demo-series", action="store_true", help="Run built-in numeric time-series verification.")
     args = parser.parse_args()
     target_spec = ",".join(args.target) if args.target else "1"
     src_cmd = (args.source or "").strip().lower()
+    if args.brief or (src_cmd == "brief" and not Path(args.source).is_file()):
+        print(build_editorial_demand_brief(target_spec=target_spec, top_k=args.top))
+        return 0
     if args.gsc or args.gsc_offline or (src_cmd == "gsc" and not Path(args.source).is_file()):
         gsc_days = 28 if "--days" not in sys.argv else args.days
         return run_gsc_portal_radar(target_spec=target_spec, days=gsc_days, top_k=max(10, args.top), offline=args.gsc_offline)

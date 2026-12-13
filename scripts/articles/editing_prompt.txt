@@ -17,6 +17,11 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
    - `[Forensic Wire Receipt]`: Counter-intuitive behavior caught live in sockets, HTTP headers, or benchmarks.
    - `[Contrast / Zero-Tax Leverage]`: Bloated industry default vs. a tiny, free, checkable Unix/Python/Nix/RFC primitive.
    - `[Information-Gap Anomaly]`: Concrete industry paradox or discovery demanding resolution.
+5. **Demand Resonance & Early-Crack Amplification (Zero Bait-and-Switch):** Cross-check the article's genuine thesis against `DEMAND SIGNALS` below (`1->2+` doubling referral cracks, OLS rising wire topics, GSC striking-distance queries/pages at `pos 3..28`, verified `kagi.com`/AI click winners, and Markov `Step Into Traffic` bridges). **NEVER** force an unrelated keyword onto the article; whenever the article's true topic naturally intersects a live demand signal, adopt that proven external search phrasing over internal shorthand in `title_brainstorm` (`[0]` H1 + slug), `yaml_updates.keywords`/`description`, and 2-4 matching `## ` subheadings (`insert_subheadings`).
+
+--- DEMAND SIGNALS BEGIN ---
+[INSERT DEMAND SIGNALS]
+--- DEMAND SIGNALS END ---
 
 --- SPINE BEGIN ---
 [INSERT BOOK SPINE]
@@ -34,7 +39,8 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
     "headline_crucible": {
       "opening_macro_thesis": "string",
       "rejected_plumbing_trap": "string",
-      "veruca_salt_stranger_stake": "string"
+      "veruca_salt_stranger_stake": "string",
+      "demand_signal_alignment": "string"
     },
     "title_brainstorm": [
       {
@@ -72,7 +78,7 @@ Output **ONLY** one valid JSON object inside a `json` code block (zero prose out
 }
 
 ### Field Specifications
-- `headline_crucible`: 1 sentence each for `opening_macro_thesis`, `rejected_plumbing_trap` (both the downstream bug/chore plumbing AND any backward-looking tool obituary explicitly rejected as headline), and `veruca_salt_stranger_stake` (the reader's immediate *"What About ME?"* survival stake + forward sizzle).
+- `headline_crucible`: 1 sentence each for `opening_macro_thesis`, `rejected_plumbing_trap` (both the downstream bug/chore plumbing AND any backward-looking tool obituary explicitly rejected as headline), `veruca_salt_stranger_stake` (the reader's immediate *"What About ME?"* survival stake + forward sizzle), and `demand_signal_alignment` (the exact live GSC query/page, `1->2+` referral crack, or Markov bridge resonant with this article's thesis, or `"None — pure frontier thesis"` if none genuinely fits).
 - `title_brainstorm`: 5 entries (one per lens above), champion sorted to `[0]`; each `filename` is a unique 4-7 word lowercase `[a-z0-9-]` slug ending in `.md`.
 - `authors_imprint`: First-person summary linking the outward consulting/protocol thesis (Agent-First CDN Edge, RFC 9110/9111 Markdown, chained DNS/O2O wire logs, `sunpug.io`) to the checkable receipt while pre-empting the predictable vendor/gatekeeper dismissal.
 - `promotional_tweet`: `<= 200` chars INCLUDING literal `[ARTICLE_URL]` on its own line (no other links) + 2-3 hashtags.

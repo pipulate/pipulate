@@ -59,6 +59,25 @@ SPINE_PLACEHOLDER = "[INSERT BOOK SPINE]"
 PERMALINK_PATTERN_PLACEHOLDER = "[INSERT PERMALINK PATTERN]"
 BASE_URL_PLACEHOLDER = "[INSERT BASE URL]"
 EDITORIAL_CONTEXT_PLACEHOLDER = "[INSERT EDITORIAL CONTEXT]"
+DEMAND_SIGNALS_PLACEHOLDER = "[INSERT DEMAND SIGNALS]"
+
+
+def load_demand_signals_brief(target_key, disabled=False):
+    """Fetch fail-open HitTail + 1->2 Sparkline Crack + GSC + Markov demand brief from scripts/markov.py."""
+    if disabled:
+        return "(Demand-signal injection disabled via --no-demand; optimize strictly for reader stake and technical clarity.)"
+    try:
+        scripts_root = str(SCRIPT_DIR.parent)
+        if scripts_root not in sys.path:
+            sys.path.insert(0, scripts_root)
+        import markov as _markov
+        brief = (_markov.build_editorial_demand_brief(target_spec=str(target_key or "1"), top_k=5) or "").strip()
+        if brief:
+            print(f"📈 Demand manifold injected: {brief.count(chr(10)) + 1} lines ({len(brief):,} chars).")
+            return brief
+    except Exception as exc:
+        print(f"ℹ️  Demand manifold unavailable (failing open): {exc}")
+    return "(Live demand cache unavailable; optimize strictly for reader stake and technical clarity.)"
 
 
 # THE FENCES LEAVE FIRST (2026-09-28, the operator's 80/20 after a Workspace
@@ -324,6 +343,8 @@ def print_headline_menu(instructions, target_key):
     if isinstance(crucible, dict) and crucible.get("rejected_plumbing_trap"):
         print(f"   ✓ Macro Thesis  : {crucible.get('opening_macro_thesis', '')}")
         print(f"   ✗ Rejected Trap : {crucible.get('rejected_plumbing_trap', '')}")
+        if crucible.get("demand_signal_alignment"):
+            print(f"   ⚡ Demand Match  : {crucible.get('demand_signal_alignment', '')}")
     print("-" * 72)
     for idx, item in enumerate(brainstorm):
         if not isinstance(item, dict):
@@ -688,6 +709,10 @@ def main():
         '--slug', type=str, default=None,
         help="Optional explicit lowercase hyphenated slug when using --retitle."
     )
+    parser.add_argument(
+        '--no-demand', action='store_true',
+        help="Omit live HitTail/GSC/Markov demand manifold injection for a blind headline pass."
+    )
     args = parser.parse_args()
     if args.pick is not None or args.retitle:
         args.local = True
@@ -783,6 +808,9 @@ def main():
             )
         prompt_template = prompt_template.replace(
             EDITORIAL_CONTEXT_PLACEHOLDER, str(prompt_editorial_context).strip())
+        if DEMAND_SIGNALS_PLACEHOLDER in prompt_template:
+            prompt_template = prompt_template.replace(
+                DEMAND_SIGNALS_PLACEHOLDER, load_demand_signals_brief(args.target, disabled=args.no_demand))
         # THE UNSUBSTITUTED-PLACEHOLDER AIRLOCK: if editing_prompt.txt carries
         # a placeholder this file does not know -- a typo, or a template
         # patched ahead of its reader -- the literal "[INSERT ...]" reaches the
