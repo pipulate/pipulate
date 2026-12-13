@@ -313,6 +313,9 @@ class HoneyDB:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_pirate_logs_ip_id ON pirate_logs(ip_id)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_referrer_radar_seen ON referrer_radar(first_seen DESC)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_referrer_daily_date_path ON referrer_daily_logs(date, path_id)")
+        cur.execute("CREATE TABLE IF NOT EXISTS agent_radar (agent_key TEXT NOT NULL, domain_id INTEGER NOT NULL, path_id INTEGER NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, total_count INTEGER NOT NULL DEFAULT 1, md_count INTEGER NOT NULL DEFAULT 0, active_days INTEGER NOT NULL DEFAULT 1, is_rag INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (agent_key, domain_id, path_id))")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_agent_radar_first_seen ON agent_radar(first_seen DESC)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_agent_radar_last_seen ON agent_radar(last_seen DESC)")
         dm_cols = {r[1] for r in cur.execute("PRAGMA table_info(daily_metrics)").fetchall()}
         need_dm_rebackfill = bool(dm_cols and "unique_ips" not in dm_cols)
         if need_dm_rebackfill:
@@ -331,6 +334,7 @@ class HoneyDB:
         self.rollup_daily_metrics(force=need_dm_rebackfill)
         self.migrate_social_referrers()
         self.migrate_quest_and_installer_v1()
+        self.backfill_agent_radar()
 
     def migrate_quest_and_installer_v1(self) -> None:
         """One-time idempotent P0.61 installer gate cleanup + 7d daily_quests backfill."""
@@ -666,6 +670,23 @@ class HoneyDB:
                 conn.execute("INSERT INTO referrer_radar (ref_apex, domain_id, path_id, first_referrer, last_referrer, total_count, human_count, bot_count) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(ref_apex, domain_id, path_id) DO UPDATE SET last_referrer = excluded.last_referrer, last_seen = CURRENT_TIMESTAMP, total_count = total_count + 1, human_count = human_count + excluded.human_count, bot_count = bot_count + excluded.bot_count", (ref_apex, dom_id_r, r_pid, canon_ref, canon_ref, is_hum, 1 - is_hum))
                 conn.execute("INSERT INTO referrer_daily_logs (date, ref_apex, domain_id, path_id, sample_referrer, count, human_count, bot_count, unique_ips) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?) ON CONFLICT(date, ref_apex, domain_id, path_id) DO UPDATE SET sample_referrer = CASE WHEN length(excluded.sample_referrer) > length(referrer_daily_logs.sample_referrer) THEN excluded.sample_referrer ELSE referrer_daily_logs.sample_referrer END, count = count + 1, human_count = human_count + excluded.human_count, bot_count = bot_count + excluded.bot_count, unique_ips = unique_ips + excluded.unique_ips, last_updated = CURRENT_TIMESTAMP", (date_str, ref_apex, dom_id_r, r_pid, canon_ref, is_hum, 1 - is_hum, new_ip))
 
+        # 8. Handle Orthogonal AI/Bot Agent Compound-Key Radar (Referer-less Ingestion & Live-RAG)
+        if not is_pirate and 200 <= int(status) < 300 and not str(ip or "").startswith(("127.", "10.", "192.168.")) and not _STATIC_SUBRESOURCE_RE.search(path or "") and not _PIRATE_TARGET_RE.search(path or ""):
+            ag_info = self._classify_radar_agent(ua)
+            ag_path = self._canonical_radar_path(path or "/")
+            if ag_info is not None and ag_path not in ("/robots.txt", "/favicon.ico"):
+                ag_key, is_rag = ag_info
+                dom_id_a = self._get_or_create_id("domains", (host or "mikelev.in").lower().strip())
+                a_pid = self._get_or_create_id("paths", ag_path)
+                md_inc = 1 if str(served_md) == "1" or (path or "").split("?", 1)[0].lower().endswith(".md") else 0
+                conn.execute(
+                    "INSERT INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?) "
+                    "ON CONFLICT(agent_key, domain_id, path_id) DO UPDATE SET total_count = agent_radar.total_count + 1, md_count = agent_radar.md_count + excluded.md_count, "
+                    "active_days = agent_radar.active_days + CASE WHEN substr(agent_radar.last_seen, 1, 10) < substr(excluded.last_seen, 1, 10) THEN 1 ELSE 0 END, "
+                    "is_rag = MAX(agent_radar.is_rag, excluded.is_rag), first_seen = MIN(agent_radar.first_seen, excluded.first_seen), last_seen = MAX(agent_radar.last_seen, excluded.last_seen)",
+                    (ag_key, dom_id_a, a_pid, date_str, date_str, md_inc, is_rag),
+                )
+
         self._record_request_funnel_metrics(date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=ip_id, ts=ts)
         conn.commit()
         if ua and ("Googlebot" in ua or "bingbot" in ua.lower() or "Applebot" in ua):
@@ -691,6 +712,88 @@ class HoneyDB:
         hum_clause = "AND rr.human_count > 0" if humans_only else ""
         sql = f"SELECT rr.ref_apex, d.value, p.value, COALESCE(SUM(rdl.count), rr.total_count), COALESCE(SUM(rdl.human_count), rr.human_count), COALESCE(SUM(rdl.bot_count), rr.bot_count), COALESCE(SUM(rdl.unique_ips), 1), rr.first_seen, rr.last_seen, rr.first_referrer FROM referrer_radar rr JOIN domains d ON rr.domain_id = d.id JOIN paths p ON rr.path_id = p.id LEFT JOIN referrer_daily_logs rdl ON (rdl.ref_apex = rr.ref_apex AND rdl.domain_id = rr.domain_id AND rdl.path_id = rr.path_id AND rdl.date >= ?) WHERE substr(rr.first_seen, 1, 10) >= ? {hum_clause} GROUP BY rr.ref_apex, rr.domain_id, rr.path_id ORDER BY rr.first_seen DESC, rr.rowid DESC LIMIT ?"
         return self.get_conn().execute(sql, (cutoff, cutoff, int(limit))).fetchall()
+
+    _GENERIC_RADAR_SKIP_KEYS = frozenset({
+        "axios", "curl", "wget", "python-requests", "python-httpx", "python",
+        "go-http-client", "aiohttp", "urllib", "headlesschrome", "censys",
+        "zgrab", "nuclei", "masscan", "google-safety", "google-inspectiontool",
+    })
+    _LIVE_RAG_AGENT_KEYS = frozenset({
+        "chatgpt-user", "claude-user", "claude-web", "claude-code",
+        "perplexity-user", "exauser", "duckassistbot", "youbot",
+    })
+
+    @staticmethod
+    def _canonical_radar_path(raw_path: str) -> str:
+        """Normalize query strings & negotiated /index.md suffixes so agent_radar joins referrer_radar on path_id."""
+        p = (raw_path or "/").split("?", 1)[0].split("#", 1)[0].strip()
+        p = re.sub(r"/{2,}", "/", p if p.startswith("/") else f"/{p}")
+        p = re.sub(r"/index\.(?:md|html)$", "/", p, flags=re.IGNORECASE)
+        return p or "/"
+
+    def _classify_radar_agent(self, ua_str: str | None) -> tuple[str, int] | None:
+        """Return (agent_key, is_rag) for named Search/AI crawlers & Live-RAG user agents, else None."""
+        if not ua_str or self.is_likely_human_ua(ua_str):
+            return None
+        key = self._detect_rollup_key(ua_str)
+        if not key or key in self._GENERIC_RADAR_SKIP_KEYS or any(b in key for b in ("zgrab", "nuclei", "masscan", "censys")):
+            return None
+        is_rag = 1 if (key in self._LIVE_RAG_AGENT_KEYS or key.endswith("-user")) else 0
+        return key, is_rag
+
+    def backfill_agent_radar(self) -> None:
+        """One-time indexed backfill of agent_radar from daily_logs & telemetry so steady-state inserts act as a radar."""
+        try:
+            conn = self.get_conn()
+            cur = conn.cursor()
+            if (cur.execute("SELECT COUNT(*) FROM agent_radar").fetchone() or [0])[0] > 0:
+                return
+            ua_map = {int(uid): info for uid, uval in cur.execute("SELECT id, value FROM user_agents").fetchall() if (info := self._classify_radar_agent(uval)) is not None}
+            if not ua_map:
+                return
+            dom_id, agg, md_agg, ua_ids = self._get_or_create_id("domains", "mikelev.in"), {}, {}, list(ua_map)
+            for idx in range(0, len(ua_ids), 300):
+                chunk = ua_ids[idx : idx + 300]
+                ph = ",".join("?" for _ in chunk)
+                for d_s, uid, p_v, cnt in cur.execute(f"SELECT l.date, l.ua_id, p.value, SUM(l.count) FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id WHERE l.ua_id IN ({ph}) AND l.status BETWEEN 200 AND 299 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY l.date, l.ua_id, p.value", chunk).fetchall():
+                    if _STATIC_SUBRESOURCE_RE.search(p_v or "") or _PIRATE_TARGET_RE.search(p_v or ""):
+                        continue
+                    cp = self._canonical_radar_path(p_v or "/")
+                    if cp in ("/robots.txt", "/favicon.ico"):
+                        continue
+                    ag_k, is_r = ua_map[int(uid)]
+                    k = (ag_k, cp)
+                    rec = agg.setdefault(k, [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
+                    rec[0], rec[1], rec[2], rec[4] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r)
+                    rec[3].add(d_s)
+                for d_s, uid, p_v, cnt in cur.execute(f"SELECT t.date, t.ua_id, p.value, SUM(t.count) FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN ips i ON t.ip_id = i.id WHERE t.served_md = 1 AND t.ua_id IN ({ph}) AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY t.date, t.ua_id, p.value", chunk).fetchall():
+                    cp = self._canonical_radar_path(p_v or "/")
+                    if cp not in ("/robots.txt", "/favicon.ico") and not _STATIC_SUBRESOURCE_RE.search(p_v or ""):
+                        md_agg[(ua_map[int(uid)][0], cp)] = md_agg.get((ua_map[int(uid)][0], cp), 0) + int(cnt or 0)
+            rows_out = []
+            for (ag_k, cp), (f_s, l_s, tot, days_set, is_r, path_is_md) in agg.items():
+                pid = self._get_or_create_id("paths", cp)
+                md_c = max(md_agg.get((ag_k, cp), 0), tot if path_is_md else 0)
+                rows_out.append((ag_k, dom_id, pid, f_s, l_s, tot, min(tot, md_c), len(days_set), is_r))
+            conn.executemany("INSERT OR REPLACE INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_out)
+            conn.commit()
+        except Exception:
+            pass
+
+    def get_compound_radar_cracks(self, days: int = 14, limit: int = 10) -> dict:
+        """Query post-catch-up compound-key B-trees across orthogonal Referrer, Live-RAG/Agent, & Convergence axes."""
+        conn = self.get_conn()
+        ref_d_row = conn.execute("SELECT MAX(MAX(substr(last_seen, 1, 10)), (SELECT COALESCE(MAX(last_seen), '') FROM agent_radar)) FROM referrer_radar").fetchone()
+        anchor_s = (ref_d_row[0] or "")[:10]
+        anchor_d = datetime.date.fromisoformat(anchor_s) if re.match(r"^\d{4}-\d{2}-\d{2}$", anchor_s) else datetime.date.today()
+        cut = (anchor_d - datetime.timedelta(days=max(1, int(days)))).isoformat()
+        rec_cut = (anchor_d - datetime.timedelta(days=min(6, max(1, int(days))))).isoformat()
+        lim = max(1, int(limit))
+        new_src = conn.execute("SELECT rr.ref_apex, MIN(substr(rr.first_seen, 1, 10)) as f0, MAX(substr(rr.last_seen, 1, 10)) as l0, SUM(rr.human_count) as hum, COUNT(DISTINCT rr.path_id) as paths FROM referrer_radar rr WHERE rr.human_count > 0 GROUP BY rr.ref_apex HAVING f0 >= ? AND hum >= 2 ORDER BY hum DESC, f0 DESC LIMIT ?", (cut, lim)).fetchall()
+        multi_ref = conn.execute("SELECT rr.ref_apex, d.value, p.value, substr(rr.first_seen, 1, 10), substr(rr.last_seen, 1, 10), rr.human_count FROM referrer_radar rr JOIN domains d ON rr.domain_id = d.id JOIN paths p ON rr.path_id = p.id WHERE rr.human_count >= 2 AND substr(rr.last_seen, 1, 10) >= ? AND substr(rr.last_seen, 1, 10) > substr(rr.first_seen, 1, 10) ORDER BY substr(rr.first_seen, 1, 10) DESC, rr.human_count DESC LIMIT ?", (rec_cut, lim)).fetchall()
+        ag_cracks = conn.execute("SELECT ar.agent_key, d.value, p.value, substr(ar.first_seen, 1, 10), substr(ar.last_seen, 1, 10), ar.total_count, ar.md_count, ar.active_days, ar.is_rag FROM agent_radar ar JOIN domains d ON ar.domain_id = d.id JOIN paths p ON ar.path_id = p.id WHERE substr(ar.last_seen, 1, 10) >= ? AND (ar.is_rag = 1 OR ar.active_days >= 2 OR substr(ar.first_seen, 1, 10) >= ?) ORDER BY ar.is_rag DESC, (substr(ar.first_seen, 1, 10) >= ?) DESC, ar.active_days DESC, ar.md_count DESC LIMIT ?", (rec_cut, cut, cut, lim)).fetchall()
+        conv = conn.execute("SELECT d.value, p.value, COUNT(DISTINCT rr.ref_apex) as ref_n, SUM(rr.human_count) as hum_n, COALESCE((SELECT COUNT(DISTINCT ar.agent_key) FROM agent_radar ar WHERE ar.domain_id = rr.domain_id AND ar.path_id = rr.path_id), 0) as ag_n, COALESCE((SELECT SUM(ar.md_count) FROM agent_radar ar WHERE ar.domain_id = rr.domain_id AND ar.path_id = rr.path_id), 0) as md_n FROM referrer_radar rr JOIN domains d ON rr.domain_id = d.id JOIN paths p ON rr.path_id = p.id WHERE rr.human_count > 0 AND p.value NOT IN ('/', '/live', '/live/', '/discord', '/discord/') GROUP BY rr.domain_id, rr.path_id HAVING (ref_n >= 2 OR (ref_n >= 1 AND ag_n >= 1)) ORDER BY (ref_n + ag_n) DESC, hum_n DESC LIMIT ?", (lim,)).fetchall()
+        return {"new_sources": [list(r) for r in new_src], "multi_day_referrals": [list(r) for r in multi_ref], "agent_cracks": [list(r) for r in ag_cracks], "convergent_paths": [list(r) for r in conv]}
 
     def get_rfc9421_summary(self):
         """Return (distinct_sig_agents, total_signed_events) from rfc9421_logs."""
