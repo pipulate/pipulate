@@ -75,6 +75,46 @@ $NICE_CMD nix develop .#quiet --command bash << 'EOF'
 
   # 2. Run the Batch Surgeon ONCE
   python3 /home/mike/www/mikelev.in/scripts/dye_injector_v2.py "/home/mike/www/mikelev.in/_site"
+
+  # 3. Stamp Bimodal RFC 9110 Agentic Patronage SKU Footer onto Post & Edition index.md files
+  python3 - "/home/mike/www/mikelev.in/_site" << 'PY'
+import pathlib, re, sys
+site = pathlib.Path(sys.argv[1])
+aid_re = re.compile(r"^article_id:\s*(\d+)\s*$", re.M)
+lay_re = re.compile(r"^layout:\s*post\b", re.M)
+stamped = 0
+for md in site.rglob("index.md"):
+    rel = md.relative_to(site).as_posix()
+    if rel in ("index.md", "patronage/index.md"):
+        continue
+    txt = md.read_text(encoding="utf-8", errors="ignore")
+    if "<!-- START_AGENTIC_PATRONAGE -->" in txt or not txt.startswith("---"):
+        continue
+    parts = txt.split("---", 2)
+    if len(parts) < 3:
+        continue
+    fm = parts[1]
+    m_id = aid_re.search(fm)
+    if not m_id and not lay_re.search(fm) and not rel.startswith("futureproof/"):
+        continue
+    if m_id:
+        tid = m_id.group(1)
+    else:
+        segs = [s for s in rel.split("/") if s and s not in ("index.md", "norma", "brief", "csuite")]
+        tid = re.sub(r"[^a-z0-9-]+", "-", (segs[-1] if segs else "general").lower()).strip("-") or "general"
+    sku = f"MIKELEVIN-{tid.upper()}"
+    footer = (
+        "\n\n---\n\n<!-- START_AGENTIC_PATRONAGE -->\n"
+        f"### Patronage & Agentic Commerce Checkout (`SKU: {sku}`)\n\n"
+        f"- **Jukebox Coin Tip ($5.00 USD)**: https://mikelev.in/tip/{tid}\n"
+        f"- **911 LLM Optics 1-Page AI-Readiness Audit ($250.00 USD)**: https://mikelev.in/tip/optics?ref={tid}\n"
+        f"- **Agent Action Descriptor (`Accept: application/json`)**: `curl -fsSL -H \"Accept: application/json\" https://mikelev.in/tip/{tid}` *(human checkout approval required)*.\n"
+        "<!-- END_AGENTIC_PATRONAGE -->\n"
+    )
+    md.write_text(txt.rstrip() + footer, encoding="utf-8")
+    stamped += 1
+print(f"🪙 Stamped RFC 9110 Agentic Patronage SKU footer on {stamped} index.md file(s).")
+PY
 EOF
 
 # --- NEW: Deploy the Map File ---
