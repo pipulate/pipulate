@@ -816,7 +816,7 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
     if "?" not in p:
         return p, "", False
     base_path, qs = p.split("?", 1)
-    src_dye, tip_ref, is_paid = "", "", False
+    src_dye, tip_ref, tip_tag, is_paid = "", "", "", False
     for part in qs.split("&"):
         if not part:
             continue
@@ -840,7 +840,9 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
                 src_dye = cand
         elif kl == "ref" and base_path.startswith("/tip") and re.match(r"^[a-z0-9_-]{1,32}$", vl):
             tip_ref = f"ref={vl}"
-    kept = ([src_dye] if src_dye else []) + ([tip_ref] if tip_ref else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord") or base_path.startswith("/tip")) else [])
+        elif kl == "tag" and base_path.startswith("/tip") and re.match(r"^[a-z0-9]{1,6}$", vl):
+            tip_tag = f"tag={vl.upper()}"
+    kept = ([src_dye] if src_dye else []) + ([tip_ref] if tip_ref else []) + ([tip_tag] if tip_tag else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord") or base_path.startswith("/tip")) else [])
     return (f"{base_path}?{'&'.join(kept)}" if kept else base_path), src_dye, is_paid
 
 try:
@@ -1724,7 +1726,27 @@ class SonarApp(App):
         lbl = f"#{sku}" if sku.isdigit() else sku.upper()[:16]
         return f"tip:{sku.lower()}", f"🪙 {kind}:{lbl}"
 
-    def evaluate_live_alert(self, clean_path, status_int, ua_str="", host_str="mikelev.in", md_flag="0", is_pirate=False):
+    def is_verified_tip_intent(self, clean_path, status_code=302, ua_str="", referrer_str="", accept_str=""):
+        """True for referred human clicks (?src=/Referer/?tag=) and JSON/Live-RAG agent handoffs; False for cold link prefetchers."""
+        st = int(status_code or 0)
+        wants_json = st == 200 or "application/json" in (accept_str or "").lower()
+        rag_src, _ = self.detect_live_rag_agent(ua_str)
+        if rag_src:
+            return True
+        if self.detect_bot_token(ua_str):
+            return wants_json
+        has_tag = bool(re.search(r"(?:^|[?&])tag=[A-Za-z0-9]{1,6}(?:$|[&])", clean_path or ""))
+        if _CLI_PIPE_UA_RE.search(ua_str or ""):
+            return bool(wants_json or has_tag)
+        if wants_json or has_tag:
+            return True
+        ref = (referrer_str or "").strip()
+        if ref and ref != "-" and ref.lower().startswith(("https://", "http://")):
+            return True
+        _, src_dye, is_paid = parse_tracking_dyes(clean_path or "")
+        return bool(src_dye in _SOCIAL_REF_DYES or is_paid)
+
+    def evaluate_live_alert(self, clean_path, status_int, ua_str="", host_str="mikelev.in", md_flag="0", is_pirate=False, referrer_str="", accept_str=""):
         """Return (ref_src, bell_src) for verified human social clicks, live RAG fetches, and Stage-2 CLI actions."""
         if is_pirate or _STATIC_SUBRESOURCE_RE.search(clean_path or ""):
             return None, None
@@ -1748,8 +1770,10 @@ class SonarApp(App):
         term_src, _ = self.detect_terminal_action(
             clean_path, ua_str, host_str, md_flag, status_code=st, is_pirate=is_pirate
         )
-        tip_src, _ = self.detect_tip_action(clean_path, status_code=st, is_pirate=is_pirate)
-        valid_tip = tip_src if (tip_src and (valid_rag or _CLI_PIPE_UA_RE.search(ua_str or "") or not self.detect_bot_token(ua_str))) else None
+        tip_src, _ = self.detect_tip_action(clean_path, status_code=st, accept_str=accept_str, is_pirate=is_pirate)
+        valid_tip = tip_src if (tip_src and self.is_verified_tip_intent(
+            clean_path, status_code=st, ua_str=ua_str, referrer_str=referrer_str, accept_str=accept_str
+        )) else None
         bell_src = valid_tip or valid_rag or term_src
         if bell_src and not ref_src:
             ref_src = bell_src
@@ -2279,6 +2303,8 @@ class SonarApp(App):
                                 host_str=data.get('host') or 'mikelev.in',
                                 md_flag=data.get('md'),
                                 is_pirate=is_pirate_req,
+                                referrer_str=raw_ref or '',
+                                accept_str=data.get('accept') or '',
                             )
                             if bell_src:
                                 last_ding = getattr(self, '_last_rag_ding_ts', 0.0)
@@ -2416,7 +2442,13 @@ class SonarApp(App):
             path, status_code=status, accept_str=data.get('accept') or '', is_pirate=is_pirate
         )
         if tip_badge:
-            text.append(f"[{tip_badge}] ", style="bold black on #ffd700")
+            if self.is_verified_tip_intent(
+                path, status_code=status, ua_str=ua, referrer_str=data.get('referrer') or '', accept_str=data.get('accept') or ''
+            ):
+                text.append(f"[{tip_badge}] ", style="bold black on #ffd700")
+            else:
+                prefetch_lbl = tip_badge.replace("🪙 TIP:", "🔎 TIP-PREFETCH:")
+                text.append(f"[{prefetch_lbl}] ", style="dim #94a3b8")
         _, rag_label = self.detect_live_rag_agent(ua)
         if rag_label:
             text.append(f"[🔔 RAG:{rag_label}] ", style="bold black on bright_yellow")
