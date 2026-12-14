@@ -75,7 +75,8 @@ sync_patronage_config() {
     "kofi": "",
     "square": "",
     "bmc": "",
-    "venmo": ""
+    "venmo": "",
+    "optics": ""
   }
 }
 JSON
@@ -103,8 +104,13 @@ if op:
     map_lines.append(f'"optics" "{op}";')
 (out_d / "patronage_live.map").write_text("\n".join(map_lines) + "\n", encoding="utf-8")
 rails_in = d.get("rails") if isinstance(d.get("rails"), dict) else {}
-rails_out = {k: u for k in ("stripe", "kofi", "square", "bmc", "venmo") if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
-(out_d / "patronage_rails.json").write_text(json.dumps({"rails": rails_out}, indent=2) + "\n", encoding="utf-8")
+rails_out = {k: u for k in ("stripe", "kofi", "square", "bmc", "venmo", "optics") if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
+rails_payload = {
+    "jukebox_checkout_url": jb,
+    "optics_checkout_url": op or rails_out.get("optics", ""),
+    "rails": rails_out,
+}
+(out_d / "patronage_rails.json").write_text(json.dumps(rails_payload, indent=2) + "\n", encoding="utf-8")
 PY
   ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "mkdir -p ~/www/shared_audio/patronage ~/www/mikelev.in/assets/sounds"
   rsync $RSYNC_OPTS "$PATRONAGE_BUILD/" "$TARGET:~/www/shared_audio/patronage/"
