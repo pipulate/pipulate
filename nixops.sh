@@ -61,6 +61,60 @@ sync_good_reads_sieve() {
   fi
   sync_good_reads_sieve_dirs
 }
+sync_patronage_config() {
+  PATRONAGE_CFG="$HOME/.config/pipulate/patronage.json"
+  PATRONAGE_BUILD="$HOME/.cache/pipulate/patronage"
+  mkdir -p "$HOME/.config/pipulate" "$PATRONAGE_BUILD"
+  if [ ! -f "$PATRONAGE_CFG" ]; then
+    (umask 077 && cat > "$PATRONAGE_CFG" <<'JSON'
+{
+  "jukebox_checkout_url": "",
+  "optics_checkout_url": "",
+  "rails": {
+    "stripe": "",
+    "kofi": "",
+    "square": "",
+    "bmc": "",
+    "venmo": ""
+  }
+}
+JSON
+    )
+    echo "🪙 Seeded off-git patronage config template: $PATRONAGE_CFG"
+  fi
+  python3 - "$PATRONAGE_CFG" "$PATRONAGE_BUILD" <<'PY'
+import json, pathlib, re, sys
+cfg_p, out_d = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+url_re = re.compile(r"^https://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$")
+d = json.loads(cfg_p.read_text(encoding="utf-8"))
+def clean_url(val, label):
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if not url_re.match(s) or '"' in s or ";" in s or "\\" in s:
+        raise SystemExit(f"❌ Refusing unsafe URL in {cfg_p} ({label}): {s!r}")
+    return s
+jb = clean_url(d.get("jukebox_checkout_url"), "jukebox_checkout_url")
+op = clean_url(d.get("optics_checkout_url"), "optics_checkout_url")
+map_lines = ["# Generated from ~/.config/pipulate/patronage.json (off-git)"]
+if jb:
+    map_lines.append(f'"jukebox" "{jb}";')
+if op:
+    map_lines.append(f'"optics" "{op}";')
+(out_d / "patronage_live.map").write_text("\n".join(map_lines) + "\n", encoding="utf-8")
+rails_in = d.get("rails") if isinstance(d.get("rails"), dict) else {}
+rails_out = {k: u for k in ("stripe", "kofi", "square", "bmc", "venmo") if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
+(out_d / "patronage_rails.json").write_text(json.dumps({"rails": rails_out}, indent=2) + "\n", encoding="utf-8")
+PY
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "mkdir -p ~/www/shared_audio/patronage"
+  rsync $RSYNC_OPTS "$PATRONAGE_BUILD/" "$TARGET:~/www/shared_audio/patronage/"
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "sudo -n /run/current-system/sw/bin/systemctl reload nginx 2>/dev/null || true"
+}
+if [ "${1:-}" = "--patronage" ]; then
+  sync_patronage_config
+  echo "✅ Off-git patronage config synced & Nginx reloaded (zero account URLs in git)."
+  exit 0
+fi
 if [ "${1:-}" = "--audio" ]; then
   ssh -o BatchMode=yes -o ConnectTimeout=5 $TARGET "mkdir -p ~/www/qamy.ai" || exit 1
   sync_good_reads_audio
@@ -128,6 +182,7 @@ fi
 sync_installer
 sync_good_reads_audio
 sync_good_reads_sieve
+sync_patronage_config
 
 if [ -x ".venv/bin/python" ]; then
   .venv/bin/python -c "import sys, pathlib; sys.path.insert(0, 'scripts/articles'); import common, publishizer; t = common.load_targets().get('1', {}); p = pathlib.Path(t.get('path', '~/repos/trimnoir/_posts')).expanduser(); publishizer.build_brain_archive('1', p)" || true
