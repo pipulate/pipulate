@@ -53,6 +53,7 @@ RICKROLL_EVAL_DEBOUNCE_SEC = 45.0
 RICKROLL_COOLDOWN_SEC = 2700.0
 PINBALL_LOGS_SFX_SLOTS = {
     "flipper": ("pinball_flipper.wav",), "bumper": ("pinball_bumper.wav",), "reel": ("pinball_reel.wav",),
+    "coin": ("coin.wav", "pinball_reel.wav", "ding.wav"),
     "flipper_l": ("pinball_flipper_l.wav", "pinball_flipper.wav"),
     "flipper_r": ("pinball_flipper_r.wav", "pinball_flipper.wav"),
 }
@@ -815,7 +816,7 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
     if "?" not in p:
         return p, "", False
     base_path, qs = p.split("?", 1)
-    src_dye, is_paid = "", False
+    src_dye, tip_ref, is_paid = "", "", False
     for part in qs.split("&"):
         if not part:
             continue
@@ -837,7 +838,9 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
             cand = f"src={_SRC_DYE_ALIASES.get(vl, vl)}"
             if cand in _ALLOWED_TRACKING_DYES:
                 src_dye = cand
-    kept = ([src_dye] if src_dye else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord")) else [])
+        elif kl == "ref" and base_path.startswith("/tip") and re.match(r"^[a-z0-9_-]{1,32}$", vl):
+            tip_ref = f"ref={vl}"
+    kept = ([src_dye] if src_dye else []) + ([tip_ref] if tip_ref else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord") or base_path.startswith("/tip")) else [])
     return (f"{base_path}?{'&'.join(kept)}" if kept else base_path), src_dye, is_paid
 
 try:
@@ -1704,6 +1707,23 @@ class SonarApp(App):
                 return "src=rfc9110", "🧪 VERIFY:RFC9110"
         return None, None
 
+    def detect_tip_action(self, path_str, status_code=302, accept_str="", is_pirate=False):
+        """Return (tip_src, badge_label) for /tip/<id> Jukebox Coin & $250 Optics checkout handoffs."""
+        if is_pirate or int(status_code or 0) not in (200, 301, 302, 303, 307, 308):
+            return None, None
+        raw_p = (path_str or "").strip()
+        m = re.match(r"^/tip(?:/([A-Za-z0-9_-]+))?/?$", raw_p.split("?", 1)[0])
+        if not m:
+            return None, None
+        sku = (m.group(1) or "general").strip()
+        kind = "AGENT-TIP" if (int(status_code or 0) == 200 or "application/json" in (accept_str or "").lower()) else "TIP"
+        if sku.lower() == "optics":
+            rm = re.search(r"(?:^|[?&])ref=([A-Za-z0-9_-]+)", raw_p)
+            rs = (f"#{rm.group(1)}" if rm.group(1).isdigit() else f":{rm.group(1).upper()[:12]}") if rm else ""
+            return "tip_optics", f"🪙 {kind}:OPTICS-$250{rs}"
+        lbl = f"#{sku}" if sku.isdigit() else sku.upper()[:16]
+        return f"tip:{sku.lower()}", f"🪙 {kind}:{lbl}"
+
     def evaluate_live_alert(self, clean_path, status_int, ua_str="", host_str="mikelev.in", md_flag="0", is_pirate=False):
         """Return (ref_src, bell_src) for verified human social clicks, live RAG fetches, and Stage-2 CLI actions."""
         if is_pirate or _STATIC_SUBRESOURCE_RE.search(clean_path or ""):
@@ -1728,7 +1748,9 @@ class SonarApp(App):
         term_src, _ = self.detect_terminal_action(
             clean_path, ua_str, host_str, md_flag, status_code=st, is_pirate=is_pirate
         )
-        bell_src = valid_rag or term_src
+        tip_src, _ = self.detect_tip_action(clean_path, status_code=st, is_pirate=is_pirate)
+        valid_tip = tip_src if (tip_src and (valid_rag or _CLI_PIPE_UA_RE.search(ua_str or "") or not self.detect_bot_token(ua_str))) else None
+        bell_src = valid_tip or valid_rag or term_src
         if bell_src and not ref_src:
             ref_src = bell_src
         return ref_src, bell_src
@@ -2262,7 +2284,11 @@ class SonarApp(App):
                                 last_ding = getattr(self, '_last_rag_ding_ts', 0.0)
                                 if (now_ts - last_ding) >= 15.0:
                                     self._last_rag_ding_ts = now_ts
-                                    self.ring_rag_bell()
+                                    if str(bell_src).startswith(("tip:", "tip_")):
+                                        if not self.play_pinball_sfx("coin"):
+                                            self.ring_rag_bell()
+                                    else:
+                                        self.ring_rag_bell()
                             if 200 <= int(data['status']) < 300 and not is_pirate_req:
                                 flip_side = "js" if "js_confirm.gif" in clean_path else ("md" if (data.get('md') == '1' or bell_src) else "")
                                 if flip_side:
@@ -2386,6 +2412,11 @@ class SonarApp(App):
             text.append("[RFC9110:MD] ", style="bold black on green")
         if term_badge:
             text.append(f"[{term_badge}] ", style="bold black on bright_green")
+        _, tip_badge = self.detect_tip_action(
+            path, status_code=status, accept_str=data.get('accept') or '', is_pirate=is_pirate
+        )
+        if tip_badge:
+            text.append(f"[{tip_badge}] ", style="bold black on #ffd700")
         _, rag_label = self.detect_live_rag_agent(ua)
         if rag_label:
             text.append(f"[🔔 RAG:{rag_label}] ", style="bold black on bright_yellow")
