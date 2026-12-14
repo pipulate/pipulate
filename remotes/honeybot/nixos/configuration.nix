@@ -275,7 +275,7 @@ in
 
     # ✅ THE NIXOS WAY: Add the memory buckets here as native attributes
     mapHashBucketSize = 256;
-    mapHashMaxSize = 32768;
+    mapHashMaxSize = 65536;
 
     # THE NEW TELEMETRY LOG FORMAT
     commonHttpConfig = ''
@@ -323,7 +323,7 @@ in
           "~^(?<base>/.+?)/+$"          $base;
       }
       map $redirect_key $new_uri {
-          include /home/mike/www/mikelev.in/_site/redirects.map;
+          include /home/mike/www/mikelev.in/_site/redirects*.map;
       }
 
       # 2b. THE TEAPOT RICKROLL SENSOR (RFC 9110 Section 15.5.19 HTTP 418):
@@ -1082,6 +1082,10 @@ in
       commands = [
         {
           command = "/run/current-system/sw/bin/systemctl reload nginx";
+          options = [ "NOPASSWD" ];
+        }
+        {
+          command = "/run/current-system/sw/bin/systemctl reload-or-restart nginx";
           options = [ "NOPASSWD" ];
         }
       ];
