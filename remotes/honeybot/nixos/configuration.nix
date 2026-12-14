@@ -5,6 +5,12 @@
 { config, pkgs, ... }:
 
 let
+  # Sovereign /tip/<id> Patronage & Agentic Commerce Switchboard (P0.94).
+  # Swap either URL to a live Stripe Payment Link (e.g. "https://buy.stripe.com/<id>")
+  # or Ko-fi / Square link at any time; client_reference_id is passed automatically.
+  tipJukeboxCheckoutUrl = "https://mikelev.in/patronage/";
+  tipOpticsCheckoutUrl = "https://mikelev.in/patronage/";
+
   teapotBanner = builtins.concatStringsSep "\\n" [
     "418 I'm a Teapot (RFC 9110 Section 15.5.19) -- HONEYBOT A.I. FISHTANK"
     "====================================================================="
@@ -336,6 +342,24 @@ in
       map $http_user_agent $is_pirate_probe {
           default $pirate_uri;
           "~*\b(?:sqlmap|nikto|nmap|masscan|zgrab|nuclei|gobuster|dirbuster|feroxbuster|wpscan|acunetix|nessus)\b" 1;
+      }
+
+      # 2c. SOVEREIGN AGENTIC PATRONAGE SWITCHBOARD (/tip/<id> & /tip/optics):
+      map $http_accept $tip_wants_json {
+          default                0;
+          "~*application/json"   1;
+      }
+      map $tip_sku $tip_sku_code {
+          default   "MIKELEVIN-$tip_sku";
+          "optics"  "SUNPUG-911-OPTICS";
+      }
+      map $tip_sku $tip_amount_usd {
+          default   "5.00";
+          "optics"  "250.00";
+      }
+      map $tip_sku $tip_redirect_url {
+          default   "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-$tip_sku&sku=MIKELEVIN-$tip_sku&id=$tip_sku&amount=5.00&ref=$arg_ref";
+          "optics"  "${tipOpticsCheckoutUrl}?client_reference_id=SUNPUG-911-OPTICS-$arg_ref&sku=SUNPUG-911-OPTICS&id=optics&amount=250.00&ref=$arg_ref";
       }
 
       # 3. The Log Format (which you already have, causing the error)
@@ -689,6 +713,13 @@ in
       locations."= /stories" = {
         return = "301 https://sunpug.io/stories/";
       };
+      locations."^~ /tip/" = {
+        extraConfig = ''
+          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          return 302 https://mikelev.in$request_uri;
+        '';
+      };
       locations."^~ /stories/" = {
         extraConfig = ''
           add_header Vary "Accept" always;
@@ -987,6 +1018,34 @@ in
         extraConfig = ''
           add_header Cache-Control "no-store, no-cache, must-revalidate" always;
           return 302 https://www.youtube.com/MikeLevin/live;
+        '';
+      };
+      # THE SOVEREIGN PATRONAGE & AGENTIC COMMERCE SWITCHBOARD (P0.94):
+      locations."= /tip" = {
+        extraConfig = ''
+          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          return 302 "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-GENERAL&sku=MIKELEVIN-GENERAL&amount=5.00";
+        '';
+      };
+      locations."= /tip/" = {
+        extraConfig = ''
+          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          return 302 "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-GENERAL&sku=MIKELEVIN-GENERAL&amount=5.00";
+        '';
+      };
+      locations."~ ^/tip/(?<tip_sku>[A-Za-z0-9_-]+)/?$" = {
+        extraConfig = ''
+          default_type "application/json; charset=utf-8";
+          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+          add_header Vary "Accept" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          add_header X-Patronage-SKU "$tip_sku_code" always;
+          if ($tip_wants_json) {
+              return 200 '{"protocol":"sunpug-agentic-patronage/v1","sku":"$tip_sku_code","item_id":"$tip_sku","currency":"USD","default_amount":"$tip_amount_usd","human_approval_required":true,"checkout_url":"$tip_redirect_url"}';
+          }
+          return 302 "$tip_redirect_url";
         '';
       };
     };
