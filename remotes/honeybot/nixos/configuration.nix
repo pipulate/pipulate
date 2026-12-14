@@ -136,6 +136,7 @@ in
     "d /home/mike                  0711 mike users -"
     "d /home/mike/www              0755 mike users -"
     "d /home/mike/www/shared_audio 0755 mike users -"
+    "d /home/mike/www/shared_audio/patronage 0755 mike users -"
   ];
 
   # Hardware Acceleration
@@ -345,21 +346,51 @@ in
       }
 
       # 2c. SOVEREIGN AGENTIC PATRONAGE SWITCHBOARD (/tip/<id> & /tip/optics):
+      # Off-git checkout URLs load via patronage_*.map (~/.config/pipulate/patronage.json).
       map $http_accept $tip_wants_json {
           default                0;
           "~*application/json"   1;
       }
-      map $tip_sku $tip_sku_code {
-          default   "MIKELEVIN-$tip_sku";
-          "optics"  "SUNPUG-911-OPTICS";
+      map $arg_ref $tip_safe_ref {
+          default                     "";
+          "~^([A-Za-z0-9_-]{1,32})$"  $1;
       }
-      map $tip_sku $tip_amount_usd {
+      map $tip_sku $tip_id {
+          default   $tip_sku;
+          ""        "general";
+      }
+      map $tip_id $tip_kind {
+          default   "jukebox";
+          "optics"  "optics";
+      }
+      map $tip_id $tip_sku_code {
+          default    "MIKELEVIN-$tip_id";
+          "general"  "MIKELEVIN-GENERAL";
+          "optics"   "SUNPUG-911-OPTICS";
+      }
+      map "$tip_id:$tip_safe_ref" $tip_crefid_val {
+          default          $tip_sku_code;
+          "~^optics:(.+)$" "SUNPUG-911-OPTICS-$1";
+      }
+      map $tip_id $tip_amount_usd {
           default   "5.00";
           "optics"  "250.00";
       }
-      map $tip_sku $tip_redirect_url {
-          default   "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-$tip_sku&sku=MIKELEVIN-$tip_sku&id=$tip_sku&amount=5.00&ref=$arg_ref";
-          "optics"  "${tipOpticsCheckoutUrl}?client_reference_id=SUNPUG-911-OPTICS-$arg_ref&sku=SUNPUG-911-OPTICS&id=optics&amount=250.00&ref=$arg_ref";
+      map $tip_kind $tip_configured_url {
+          default   "";
+          include /home/mike/www/shared_audio/patronage/patronage_*.map;
+      }
+      map "$tip_kind:$tip_configured_url" $tip_base_url {
+          default     $tip_configured_url;
+          "jukebox:"  "${tipJukeboxCheckoutUrl}";
+          "optics:"   "${tipOpticsCheckoutUrl}";
+      }
+      map $tip_base_url $tip_crefid_head {
+          default   "?client_reference_id=";
+          "~*\?"    "&client_reference_id=";
+      }
+      map $tip_id $tip_redirect_url {
+          default   "$tip_base_url$tip_crefid_head$tip_crefid_val&sku=$tip_sku_code&id=$tip_id&amount=$tip_amount_usd&ref=$tip_safe_ref";
       }
 
       # 3. The Log Format (which you already have, causing the error)
@@ -713,6 +744,13 @@ in
       locations."= /stories" = {
         return = "301 https://sunpug.io/stories/";
       };
+      locations."= /tip" = {
+        extraConfig = ''
+          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          return 302 https://mikelev.in$request_uri;
+        '';
+      };
       locations."^~ /tip/" = {
         extraConfig = ''
           add_header Cache-Control "no-store, no-cache, must-revalidate" always;
@@ -1021,21 +1059,7 @@ in
         '';
       };
       # THE SOVEREIGN PATRONAGE & AGENTIC COMMERCE SWITCHBOARD (P0.94):
-      locations."= /tip" = {
-        extraConfig = ''
-          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
-          add_header X-Robots-Tag "noindex, nofollow" always;
-          return 302 "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-GENERAL&sku=MIKELEVIN-GENERAL&amount=5.00";
-        '';
-      };
-      locations."= /tip/" = {
-        extraConfig = ''
-          add_header Cache-Control "no-store, no-cache, must-revalidate" always;
-          add_header X-Robots-Tag "noindex, nofollow" always;
-          return 302 "${tipJukeboxCheckoutUrl}?client_reference_id=MIKELEVIN-GENERAL&sku=MIKELEVIN-GENERAL&amount=5.00";
-        '';
-      };
-      locations."~ ^/tip/(?<tip_sku>[A-Za-z0-9_-]+)/?$" = {
+      locations."~ ^/tip(?:/(?<tip_sku>[A-Za-z0-9_-]+))?/?$" = {
         extraConfig = ''
           default_type "application/json; charset=utf-8";
           add_header Cache-Control "no-store, no-cache, must-revalidate" always;
@@ -1043,7 +1067,7 @@ in
           add_header X-Robots-Tag "noindex, nofollow" always;
           add_header X-Patronage-SKU "$tip_sku_code" always;
           if ($tip_wants_json) {
-              return 200 '{"protocol":"sunpug-agentic-patronage/v1","sku":"$tip_sku_code","item_id":"$tip_sku","currency":"USD","default_amount":"$tip_amount_usd","human_approval_required":true,"checkout_url":"$tip_redirect_url"}';
+              return 200 '{"protocol":"sunpug-agentic-patronage/v1","sku":"$tip_sku_code","item_id":"$tip_id","currency":"USD","default_amount":"$tip_amount_usd","human_approval_required":true,"checkout_url":"$tip_redirect_url"}';
           }
           return 302 "$tip_redirect_url";
         '';

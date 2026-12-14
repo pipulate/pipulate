@@ -106,9 +106,12 @@ rails_in = d.get("rails") if isinstance(d.get("rails"), dict) else {}
 rails_out = {k: u for k in ("stripe", "kofi", "square", "bmc", "venmo") if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
 (out_d / "patronage_rails.json").write_text(json.dumps({"rails": rails_out}, indent=2) + "\n", encoding="utf-8")
 PY
-  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "mkdir -p ~/www/shared_audio/patronage"
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "mkdir -p ~/www/shared_audio/patronage ~/www/mikelev.in/assets/sounds"
   rsync $RSYNC_OPTS "$PATRONAGE_BUILD/" "$TARGET:~/www/shared_audio/patronage/"
-  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "sudo -n /run/current-system/sw/bin/systemctl reload nginx 2>/dev/null || true"
+  if [ -f "$HOME/.local/share/pipulate/coin.wav" ]; then
+    rsync $RSYNC_OPTS "$HOME/.local/share/pipulate/coin.wav" "$TARGET:~/www/mikelev.in/assets/sounds/coin.wav"
+  fi
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "chmod 755 ~/www/shared_audio/patronage && chmod 644 ~/www/shared_audio/patronage/* ~/www/mikelev.in/assets/sounds/*.wav 2>/dev/null || true; sudo -n /run/current-system/sw/bin/systemctl reload nginx 2>/dev/null || true"
 }
 if [ "${1:-}" = "--patronage" ]; then
   sync_patronage_config
@@ -155,7 +158,7 @@ rsync $RSYNC_OPTS assets/sounds/ding.wav $TARGET:~/www/mikelev.in/assets/sounds/
 if [ -f "assets/sounds/dripulate.wav" ]; then
   rsync $RSYNC_OPTS assets/sounds/dripulate.wav $TARGET:~/www/mikelev.in/assets/sounds/dripulate.wav
 fi
-for chime_wav in quiet_arrive.wav quiet_clear.wav; do
+for chime_wav in quiet_arrive.wav quiet_clear.wav coin.wav; do
   if [ -f "$HOME/.local/share/pipulate/$chime_wav" ]; then
     rsync $RSYNC_OPTS "$HOME/.local/share/pipulate/$chime_wav" "$TARGET:~/www/mikelev.in/assets/sounds/$chime_wav"
   fi
