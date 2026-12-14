@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Hosted $250 Private 911 LLM Optics AI-Readiness Audit & SHA-256 Deed Packager."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urljoin, urlparse
+import zipfile
+
+from bs4 import BeautifulSoup
+import httpx
+
+DEFAULT_OUT_DIR = Path.home() / ".local" / "share" / "pipulate" / "optics_deeds"
+AI_BOT_TOKENS = (
+    "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
+    "PerplexityBot", "meta-externalagent", "ExaSearchBot", "ShapBot", "Google-Extended",
+)
+
+
+def _norm_url(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        raise ValueError("Target URL or domain cannot be empty.")
+    return s if s.startswith(("http://", "https://")) else f"https://{s}"
+
+
+def _est_tokens(text: str) -> int:
+    return max(1, (len((text or "").encode("utf-8")) + 3) // 4) if text else 0
+
+
+def _fetch(client: httpx.Client, url: str, accept: str) -> dict:
+    t0 = datetime.now(timezone.utc)
+    try:
+        r = client.get(url, headers={"Accept": accept, "User-Agent": "SunPug-911-Optics-Audit/1.0"})
+        ms = int((datetime.now(timezone.utc) - t0).total_seconds() * 1000)
+        return {
+            "ok": True, "status": r.status_code, "final_url": str(r.url), "elapsed_ms": ms,
+            "headers": {k.lower(): v for k, v in r.headers.items()}, "text": r.text,
+            "bytes": len(r.content),
+        }
+    except Exception as exc:
+        return {"ok": False, "status": 0, "final_url": url, "elapsed_ms": 0, "headers": {}, "text": "", "bytes": 0, "error": str(exc)}
+
+
+def run_audit(raw_url: str, out_dir: Path, wire_only: bool = False) -> dict:
+    url = _norm_url(raw_url)
+    parsed = urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    dom_slug = re.sub(r"[^a-z0-9.-]+", "-", (parsed.netloc or "domain").lower()).strip("-")
+
+    with httpx.Client(follow_redirects=True, timeout=12.0) as client:
+        html_r = _fetch(client, url, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+        md_r = _fetch(client, url, "text/markdown, text/plain;q=0.9, text/html;q=0.5")
+        llms_r = _fetch(client, urljoin(origin, "/llms.txt"), "text/plain, text/markdown;q=0.9")
+        rob_r = _fetch(client, urljoin(origin, "/robots.txt"), "text/plain")
+
+    soup = BeautifulSoup(html_r["text"] or "", "html.parser")
+    title = (soup.title.string.strip() if (soup.title and soup.title.string) else "")
+    m_desc = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
+    desc = (m_desc.get("content", "").strip() if m_desc else "")
+    canon = soup.find("link", rel=lambda v: v and "canonical" in (v if isinstance(v, list) else [v]))
+    canonical = (canon.get("href", "").strip() if canon else "")
+    anchors = soup.find_all("a", href=True)
+    body_words = len((soup.body.get_text(" ", strip=True) if soup.body else "").split())
+    ld_types = []
+    for sc in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+        try:
+            d = json.loads(sc.string or "{}")
+            items = d if isinstance(d, list) else (d.get("@graph") if isinstance(d, dict) and isinstance(d.get("@graph"), list) else [d])
+            for it in items:
+                if isinstance(it, dict) and it.get("@type"):
+                    ld_types.append(str(it["@type"]))
+        except Exception:
+            pass
+
+    md_ct = md_r["headers"].get("content-type", "")
+    rfc9110_ok = bool(md_r["status"] == 200 and ("text/markdown" in md_ct or md_r["text"].lstrip().startswith(("---", "# "))) and "<html" not in md_r["text"][:300].lower())
+    vary_hdr = html_r["headers"].get("vary", "") + "," + md_r["headers"].get("vary", "")
+    rfc9111_ok = "accept" in vary_hdr.lower()
+    llms_ok = bool(llms_r["status"] == 200 and llms_r["bytes"] > 20 and "<html" not in llms_r["text"][:300].lower())
+    html_tok = _est_tokens(html_r["text"])
+    md_tok = _est_tokens(md_r["text"])
+    savings_pct = round(100.0 * (1.0 - (md_tok / max(1, html_tok))), 1) if rfc9110_ok else 0.0
+    rob_mentions = [b for b in AI_BOT_TOKENS if b.lower() in (rob_r["text"] or "").lower()]
+
+    score = (
+        (20 if html_r["status"] == 200 and body_words >= 80 else 8 if html_r["status"] == 200 else 0)
+        + (25 if rfc9110_ok else 0)
+        + (15 if rfc9111_ok else 0)
+        + (15 if llms_ok else 0)
+        + (15 if ld_types else 0)
+        + (10 if (title and desc and len(anchors) >= 3) else 4)
+    )
+    grade = "A" if score >= 85 else ("B" if score >= 70 else ("C" if score >= 50 else ("D" if score >= 30 else "F")))
+
+    extra_files = {}
+    repo_root = Path(__file__).resolve().parents[1]
+    if not wire_only:
+        subprocess.run([sys.executable, str(repo_root / "scripts/crawl.py"), url, "--headless"], check=False, capture_output=True)
+        slug = re.sub(r"/", "_", urlparse(url).path or "/")[:100] or "%2F"
+        cdir = repo_root / "browser_cache" / (parsed.netloc or "unknown") / slug
+        for fn in ("seo.md", "links.md", "diff_hierarchy.txt"):
+            if (cdir / fn).is_file():
+                extra_files[fn] = (cdir / fn).read_bytes()
+
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    evidence = {
+        "protocol": "sunpug-911-optics-deed/v1", "audited_at": ts, "target_url": url,
+        "score": score, "grade": grade, "html_status": html_r["status"], "html_tokens_est": html_tok,
+        "body_words_raw_html": body_words, "anchors_raw_html": len(anchors), "title": title,
+        "meta_description_present": bool(desc), "canonical": canonical, "jsonld_types": ld_types,
+        "rfc9110_markdown_negotiated": rfc9110_ok, "markdown_tokens_est": md_tok if rfc9110_ok else None,
+        "token_tax_saved_pct": savings_pct, "rfc9111_vary_accept": rfc9111_ok,
+        "llms_txt_live": llms_ok, "robots_ai_mentions": rob_mentions,
+    }
+    report_md = "\n".join([
+        f"# 911 LLM Optics — 1-Page AI-Readiness Audit Deed (`Grade: {grade} · {score}/100`)",
+        f"- **Target**: `{url}`  |  **Audited**: `{ts}`",
+        f"- **1. Raw HTML Wire Health**: HTTP `{html_r['status']}` (`{html_r['bytes']:,}` bytes, ~`{html_tok:,}` tokens, `{body_words:,}` words, `{len(anchors)}` source links)",
+        f"- **2. RFC 9110 Markdown Negotiation (`Accept: text/markdown`)**: **{'PASS' if rfc9110_ok else 'MISSING'}**"
+        + (f" (~`{md_tok:,}` tokens — **`{savings_pct}%` HTML token tax eliminated**)" if rfc9110_ok else " (AI agents pay 100% raw HTML token tax)"),
+        f"- **3. RFC 9111 Edge Cache Safety (`Vary: Accept`)**: **{'PASS' if rfc9111_ok else 'MISSING'}** (`Vary: {html_r['headers'].get('vary', 'none')}`)",
+        f"- **4. Agent Discovery (`/llms.txt` & `/robots.txt`)**: `/llms.txt` = **{'LIVE' if llms_ok else 'MISSING'}** (`HTTP {llms_r['status']}`) | AI bot rules in `robots.txt`: `{', '.join(rob_mentions) or 'none explicit'}`",
+        f"- **5. Structured Data (`application/ld+json`)**: `{', '.join(ld_types) or 'NONE DETECTED'}`",
+        "",
+        "## Priority Remediation Actions",
+        *(["- Serve clean `text/markdown` on `Accept: text/markdown` (IETF RFC 9110) so ChatGPT, Claude, ExaSearchBot, and ShapBot skip HTML bloat."] if not rfc9110_ok else []),
+        *(["- Add `Vary: Accept` (IETF RFC 9111) at Nginx/CDN edge so HTML and Markdown representations never poison shared cache keys."] if not rfc9111_ok else []),
+        *(["- Publish a concise `/llms.txt` root index pointing AI retrieval agents to canonical Markdown endpoints."] if not llms_ok else []),
+        *(["- Stamp Schema.org `application/ld+json` (`TechArticle`, `Product`, `Offer`, or `Organization`) in server-rendered HTML."] if not ld_types else []),
+        *(["- All primary bimodal AI-Readiness gates passed; monitor first-party origin wire logs to track live Markdown vs. browser ratios."] if (rfc9110_ok and rfc9111_ok and llms_ok and ld_types) else []),
+    ]) + "\n"
+
+    members = {
+        "REPORT.md": report_md.encode("utf-8"),
+        "wire_evidence.json": (json.dumps(evidence, indent=2) + "\n").encode("utf-8"),
+        "source_excerpt.html": (html_r["text"] or "")[:65536].encode("utf-8"),
+        "negotiated_excerpt.txt": (md_r["text"] or "")[:65536].encode("utf-8"),
+        **extra_files,
+    }
+    manifest = {
+        "protocol": "sunpug-911-optics-deed/v1", "audited_at": ts, "target_url": url,
+        "members": {k: {"bytes": len(v), "sha256": hashlib.sha256(v).hexdigest()} for k, v in sorted(members.items())},
+    }
+    members["MANIFEST.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp_zip = out_dir / f".tmp_optics_{dom_slug}.zip"
+    with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for k in sorted(members):
+            zf.writestr(k, members[k])
+    sha8 = hashlib.sha256(tmp_zip.read_bytes()).hexdigest()[:8]
+    final_zip = out_dir / f"optics_deed_{dom_slug}_{sha8}.zip"
+    tmp_zip.replace(final_zip)
+    return {**evidence, "deed_zip": str(final_zip), "sha256_8": sha8}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Build a SHA-256 911 LLM Optics AI-Readiness Audit Deed (.zip).")
+    ap.add_argument("url", help="Target domain or URL to audit")
+    ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Output folder (default: off-git ~/.local/share/pipulate/optics_deeds)")
+    ap.add_argument("--wire-only", action="store_true", help="Fast HTTP wire/RFC 9110/JSON-LD audit without launching headless Chrome")
+    ap.add_argument("--json-summary", action="store_true", help="Print compact JSON receipt")
+    args = ap.parse_args()
+    res = run_audit(args.url, args.out_dir.expanduser(), wire_only=args.wire_only)
+    if args.json_summary:
+        print(json.dumps({k: res[k] for k in ("target_url", "grade", "score", "rfc9110_markdown_negotiated", "rfc9111_vary_accept", "llms_txt_live", "deed_zip")}))
+    else:
+        print(f"🔬 911 LLM Optics Deed Sealed: Grade {res['grade']} ({res['score']}/100) -> {res['deed_zip']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
