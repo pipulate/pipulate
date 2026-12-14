@@ -646,8 +646,11 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     yt_take = _strip_inline_markdown(ai_take)
     yt_imprint = _strip_inline_markdown(imprint)
     yt_title = format_youtube_title(clean_title)
+    tip_ref_id = str(art_id) if art_id else slug
+    tip_label_s = f"#{art_id}" if art_id else slug
     desc_parts = [
         f"📖 Read the full article: {canonical_url}?src=youtube",
+        f"🪙 Tip Dispatch {tip_label_s} ($5 Coin): {base_url}/tip/{tip_ref_id} | 🔬 Private 1-Page 911 LLM Optics Audit ($250): {base_url}/tip/optics?ref={tip_ref_id}",
         "📦 Drop the 2nd Brain into your AI (zero-install archive): https://mikelev.in/brain.zip",
         f"🔭 Enterprise AI-Readiness & Edge Telemetry (RFC 9110 / ADNS / O2O): {base_url}/?src=youtube#consulting | Inspect workshop: curl -fsSL https://sunpug.io | less (Email: {CONTACT_EMAIL})",
         f"🧪 Test RFC 9110 in your terminal: curl -sI -H \"Accept: text/markdown\" {canonical_url}?src=rfc9110",

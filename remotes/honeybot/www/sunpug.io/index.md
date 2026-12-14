@@ -39,6 +39,14 @@ Cloud chat tabs are ephemeral silos that lose institutional context the moment a
 
 Paste that compiled payload into any model—Claude, Gemini, ChatGPT, or a local LLM—and own your transcript for life. Want to explore at zero install first? Drop the portable AI archive at [/brain.zip](/brain.zip) straight into your favorite AI.
 
+## 3-Door 911 LLM Optics AI-Readiness Audit ($0 On-Air, $0 DIY, or $250 Private Deed)
+
+Every domain faces two invisible taxes today: bloated HTML starving AI retrieval budgets and JavaScript-only links invisible to unrendered crawlers. Pick your audit lane:
+
+- **Door 1 — $0 Public YouTube Live Stream**: Watch and queue live wire diagnostics on the [24/7 AI Fishtank Broadcast](https://mikelev.in/live?src=sunpug).
+- **Door 2 — $0 DIY Sovereign Workbench**: Run `curl -fsSL sunpug.io | less` above and execute unlimited 16-lens `911 LLM Optics` audits privately on your own hardware.
+- **Door 3 — $250 Hosted Private Off-Air Deed**: Need executive discretion with zero local install? Order a SHA-256-sealed 1-page AI-Readiness scorecard and bimodal wire bundle (`optics_deed.zip`) at [/tip/optics?ref=sunpug](/tip/optics?ref=sunpug).
+
 ## Good-Read Parables & Executive Briefs
 
 Browse and listen to 3-voice Socratic audio parables (lock-screen podcast ready) and buttoned-up architectural briefs distilled from live wire experiments at [Sun Pug Good-Reads](/stories/).
