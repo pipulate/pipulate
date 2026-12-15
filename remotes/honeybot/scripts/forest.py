@@ -68,6 +68,17 @@ CONSULTING_CTA_BEAT = (
     "or connect for enterprise ADNS and edge architecture at mikelev.in/discord."
 )
 
+PRIMARY_FEED_CARD = "PRIMARY\nFEED 1-2-3"
+PRIMARY_FEED_SAY = (
+    "Forty-thousand-foot view: why your public website is your primary A I feed — "
+    "and live back-end Agentic Commerce in three steps."
+)
+PRIMARY_FEED_LINES = [
+    "Step one: wind down wasteful weekly industrial S E O crawls and fragile ten-thousand-dollar-a-month off-C D N JavaScript pre-render proxies to fund your entire A I Readiness transition.",
+    "Step two: make your free-and-open website your primary feed — clean L L M S dot text and hierarchical sitemap dot X M L files guide any agent in three hops to bimodal R F C 9110 Markdown pages carrying live J SON L D offers, refreshed instantly by batch-purging changed U R Ls at the C D N edge with zero cron jobs.",
+    "Step three: what you are watching on this live server log is genuine back-end Agentic Commerce theater — every human or A I agent hitting MikeLev.in slash tip logs zero-P I I wire truth right up to the final-mile zero-key checkout handoff, or type 9 1 1 in live chat to audit a site on air!",
+]
+
 NOTES_FROM_THE_WIRE_CARD = "NOTES FROM\nTHE WIRE"
 NOTES_FROM_THE_WIRE_TICKER = "MIKELEV.IN/BRAIN.ZIP"
 
@@ -141,6 +152,13 @@ STATION_SEGMENTS = [
         ],
         ticker="SUNPUG.IO | RFC9111.IO",
     ),
+    _make_station_bead(
+        PRIMARY_FEED_CARD,
+        PRIMARY_FEED_SAY,
+        ("PATRONUS", {"key": "white_rabbit", "duration": 36.0}),
+        PRIMARY_FEED_LINES,
+        ticker="SUNPUG.IO | MIKELEV.IN/TIP",
+    ),
 ]
 
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
@@ -189,6 +207,7 @@ _SPOKEN_TICKER_URL_RE = _re_tk.compile(
     r"\b(?:"
     r"(?P<brain>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*brain\s*(?:\.|dot)\s*zip)"
     r"|(?P<discord>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*discord)"
+    r"|(?P<tip>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*tip)"
     r"|(?P<live>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*live|youtube\s*(?:\.|dot)\s*com\s*(?:/|slash)\s*(?:mikelevin|m\s*i\s*k\s*e\s*l\s*e\s*v\s*i\s*n)\s*(?:/|slash)\s*live)"
     r"|(?P<story>(?:mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)\s*(?:/|slash)\s*(?P<sid>\d+|latest))"
     r"|(?P<mikelev>mike\s*l\s*e\s*v\s*(?:\.|dot)\s*(?:in|eye\s*n)|mikelev\.in)"
@@ -204,7 +223,7 @@ _SPOKEN_TICKER_URL_RE = _re_tk.compile(
     _re_tk.IGNORECASE,
 )
 _SPOKEN_TICKER_MAP = {
-    "brain": "MIKELEV.IN/BRAIN.ZIP", "discord": "MIKELEV.IN/DISCORD", "live": "MIKELEV.IN/LIVE",
+    "brain": "MIKELEV.IN/BRAIN.ZIP", "discord": "MIKELEV.IN/DISCORD", "tip": "MIKELEV.IN/TIP", "live": "MIKELEV.IN/LIVE",
     "mikelev": "MIKELEV.IN", "sunpug": "SUNPUG.IO", "qamy": "QAMY.AI", "npvg": "NPVG.ORG",
     "lpvg": "LPVG.ORG", "levinix": "LEVINIX.ORG", "guerilla": "GUERILLATECH.COM",
     "rfc9110": "RFC9110.ORG", "rfc9111": "RFC9111.IO",
@@ -261,6 +280,13 @@ ARCHIVED_STATION_BEADS = {
         ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2, "ticker": NOTES_FROM_THE_WIRE_TICKER}),
         ("SAY", NOTES_FROM_THE_WIRE_BEAT),
     ],
+    "primary_feed": _make_station_bead(
+        PRIMARY_FEED_CARD,
+        PRIMARY_FEED_SAY,
+        ("PATRONUS", {"key": "white_rabbit", "duration": 36.0}),
+        PRIMARY_FEED_LINES,
+        ticker="SUNPUG.IO | MIKELEV.IN/TIP",
+    ),
     "menu": _make_station_bead(
         "STORY\nMENU",
         "Here is the live A.I. Fishtank Story-Time menu.",

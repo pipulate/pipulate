@@ -1058,6 +1058,27 @@ in
           return 302 https://www.youtube.com/MikeLevin/live;
         '';
       };
+      # UTILITY PATRONAGE SWITCHBOARD (P0.99): keep crawler budget focused on articles
+      locations."= /patronage" = {
+        extraConfig = ''
+          add_header Vary "Accept" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          if ($serve_markdown) {
+              rewrite ^ /patronage/index.md break;
+          }
+          try_files /patronage/index.html /patronage/index.md =404;
+        '';
+      };
+      locations."^~ /patronage/" = {
+        extraConfig = ''
+          add_header Vary "Accept" always;
+          add_header X-Robots-Tag "noindex, nofollow" always;
+          if ($serve_markdown) {
+              rewrite ^/patronage/?$ /patronage/index.md break;
+          }
+          try_files $uri $uri/index.html $uri/index.md =404;
+        '';
+      };
       # THE SOVEREIGN PATRONAGE & AGENTIC COMMERCE SWITCHBOARD (P0.94):
       locations."~ ^/tip(?:/(?<tip_sku>[A-Za-z0-9_-]+))?/?$" = {
         extraConfig = ''
