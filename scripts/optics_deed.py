@@ -55,7 +55,7 @@ def run_audit(raw_url: str, out_dir: Path, wire_only: bool = False) -> dict:
 
     with httpx.Client(follow_redirects=True, timeout=12.0) as client:
         html_r = _fetch(client, url, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
-        md_r = _fetch(client, url, "text/markdown, text/plain;q=0.9, text/html;q=0.5")
+        md_r = _fetch(client, url, "text/markdown, text/plain;q=0.9, */*;q=0.1")
         llms_r = _fetch(client, urljoin(origin, "/llms.txt"), "text/plain, text/markdown;q=0.9")
         rob_r = _fetch(client, urljoin(origin, "/robots.txt"), "text/plain")
 
