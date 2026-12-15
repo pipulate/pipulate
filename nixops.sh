@@ -68,6 +68,7 @@ sync_patronage_config() {
   if [ ! -f "$PATRONAGE_CFG" ]; then
     (umask 077 && cat > "$PATRONAGE_CFG" <<'JSON'
 {
+  "optics_enabled": false,
   "jukebox_checkout_url": "",
   "optics_checkout_url": "",
   "rails": {
@@ -95,8 +96,9 @@ def clean_url(val, label):
     if not url_re.match(s) or '"' in s or ";" in s or "\\" in s:
         raise SystemExit(f"❌ Refusing unsafe URL in {cfg_p} ({label}): {s!r}")
     return s
+optics_on = bool(d.get("optics_enabled", True))
 jb = clean_url(d.get("jukebox_checkout_url"), "jukebox_checkout_url")
-op = clean_url(d.get("optics_checkout_url"), "optics_checkout_url")
+op = clean_url(d.get("optics_checkout_url"), "optics_checkout_url") if optics_on else ""
 map_lines = ["# Generated from ~/.config/pipulate/patronage.json (off-git)"]
 if jb:
     map_lines.append(f'"jukebox" "{jb}";')
@@ -104,10 +106,12 @@ if op:
     map_lines.append(f'"optics" "{op}";')
 (out_d / "patronage_live.map").write_text("\n".join(map_lines) + "\n", encoding="utf-8")
 rails_in = d.get("rails") if isinstance(d.get("rails"), dict) else {}
-rails_out = {k: u for k in ("stripe", "kofi", "square", "bmc", "venmo", "optics") if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
+rail_keys = ("stripe", "kofi", "square", "bmc", "venmo", *(["optics"] if optics_on else []))
+rails_out = {k: u for k in rail_keys if (u := clean_url(rails_in.get(k), f"rails.{k}"))}
 rails_payload = {
+    "optics_enabled": optics_on,
     "jukebox_checkout_url": jb,
-    "optics_checkout_url": op or rails_out.get("optics", ""),
+    "optics_checkout_url": (op or rails_out.get("optics", "")) if optics_on else "",
     "rails": rails_out,
 }
 (out_d / "patronage_rails.json").write_text(json.dumps(rails_payload, indent=2) + "\n", encoding="utf-8")
@@ -119,6 +123,36 @@ PY
   fi
   ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET" "chmod 755 ~/www/shared_audio/patronage && chmod 644 ~/www/shared_audio/patronage/* ~/www/mikelev.in/assets/sounds/*.wav 2>/dev/null || true; sudo -n /run/current-system/sw/bin/systemctl reload nginx 2>/dev/null || true"
 }
+set_optics_enabled() {
+  mkdir -p "$HOME/.config/pipulate"
+  python3 - "$1" <<'PY'
+import json, os, pathlib, sys
+cfg_p = pathlib.Path.home() / ".config" / "pipulate" / "patronage.json"
+enable = sys.argv[1] == "on"
+d = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {
+    "jukebox_checkout_url": "", "optics_checkout_url": "",
+    "rails": {"stripe": "", "kofi": "", "square": "", "bmc": "", "venmo": "", "optics": ""},
+}
+d["optics_enabled"] = enable
+tmp_p = cfg_p.with_suffix(".json.tmp")
+fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(d, f, indent=2)
+    f.write("\n")
+tmp_p.replace(cfg_p)
+PY
+  sync_patronage_config
+}
+if [ "${1:-}" = "--optics-off" ]; then
+  set_optics_enabled off
+  echo "⏸️  250-USD 911 LLM Optics checkout PAUSED (saved URL preserved off-git; 5-USD tipping stays LIVE)."
+  exit 0
+fi
+if [ "${1:-}" = "--optics-on" ]; then
+  set_optics_enabled on
+  echo "🟢 250-USD 911 LLM Optics checkout ENABLED & synced live to Honeybot."
+  exit 0
+fi
 if [ "${1:-}" = "--patronage" ]; then
   sync_patronage_config
   echo "✅ Off-git patronage config synced & Nginx reloaded (zero account URLs in git)."
