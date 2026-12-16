@@ -164,12 +164,13 @@ STATION_SEGMENTS = [
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
     "Play A.I. Fishtank Pinball live on YouTube! "
-    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our web-log bumpers, "
-    "or type any story number, 9 1 1, 4 1 8, or T A G plus three initials in live chat "
-    "to claim the daily Ready Player One leaderboard — on your way to having your own "
-    "home-hosted AI fishtank observatory and Pinball Machine. "
-    "Developing the same competency you see demonstrated here -- which is not vibe-coding. "
-    "Start building your own competitive moat in the Age of AI, today!"
+    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our streaming Nginx web-log bumpers here, "
+    "All this activity is going on with your servers too -- you are just kept from seeing it "
+    "and prevented from developing the mechanical sympathy like a race-car driver feeling the road, that is your right with your data. "
+    "If this interests you, because you can just hire me. I'm an AI-Readiness consultant. "
+    "Everything you see here achieving mechanical sympathy with your own servers is achievable without home-hosting, "
+    "and in enterprise ecommerce situations even with Shopify and the like with Cloudflare Orange two Orange. "
+    "So either build or hire your competitive moat in the Age of AI, today. Either will do."
 )
 PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
 PODCAST_BRIDGE_LINE = (
