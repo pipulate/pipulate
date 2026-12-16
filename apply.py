@@ -59,6 +59,11 @@ def _autolink_contamination(text: str):
     return [(i, line) for i, line in enumerate(text.split('\n'), start=1)
             if _AUTOLINK_CONTAMINATION_RE.search(line)]
 
+
+def _unwrap_autolinks(text: str) -> str:
+    """Restore bare www. or scheme-prefixed URLs from chat-renderer self-referential autolinks."""
+    return _AUTOLINK_CONTAMINATION_RE.sub(lambda m: m.group(1) or m.group(2), text)
+
 def _residual_marker_lines(text: str):
     """Return (lineno, line) for every bare protocol delimiter left in text."""
     return [(i, line) for i, line in enumerate(text.split('\n'), start=1)
@@ -576,6 +581,21 @@ def apply_search_replace_patch(payload: str) -> bool:
         content = content.replace('\xa0', ' ').replace('\r\n', '\n')
         search_block = search_block.replace('\xa0', ' ').replace('\r\n', '\n')
         replace_block = replace_block.replace('\xa0', ' ').replace('\r\n', '\n')
+        # Unwrap chat-copy self-referential autolinks on the READ (SEARCH) side only;
+        # REPLACE/WRITE_FILE autolink airlocks remain fatal below so disk stays clean.
+        if content.count(search_block) == 0 and _AUTOLINK_CONTAMINATION_RE.search(search_block):
+            unwrapped_search = _unwrap_autolinks(search_block)
+            unwrapped_count = content.count(unwrapped_search)
+            if unwrapped_count == 1:
+                search_block = unwrapped_search
+                print(f"ℹ Chat-autolink-unwrapped SEARCH match succeeded uniquely in '{filename}'.")
+            elif unwrapped_count > 1:
+                search_block = unwrapped_search
+            else:
+                rspans = _rstrip_line_spans(content, unwrapped_search)
+                if len(rspans) == 1:
+                    search_block = content[rspans[0][0]:rspans[0][1]]
+                    print(f"ℹ Chat-autolink-unwrapped + trailing-whitespace SEARCH match succeeded uniquely in '{filename}'.")
         if content.count(search_block) == 0:
             rspans = _rstrip_line_spans(content, search_block)
             if len(rspans) == 1:
