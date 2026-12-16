@@ -288,6 +288,16 @@ ARCHIVED_STATION_BEADS = {
         PRIMARY_FEED_LINES,
         ticker="SUNPUG.IO | MIKELEV.IN/TIP",
     ),
+    "observatory": _make_station_bead(
+        "FISHTANK\nDECODER",
+        "New here? How one closet Nix O S laptop runs both this nine-domain web observatory and our twenty-four-seven broadcast studio.",
+        ("WINDOW", f"forest.py:{REPORT_WINDOW_CAP_SECONDS}:funnel"),
+        [
+            "What you are watching is a single Linux machine serving H T M L to browsers and R F C 9110 Markdown to A I crawlers, while streaming its own zero-cookie S Q Lite wire logs live to YouTube.",
+            "Every story is compiled with a six-second Markov and wire-telemetry compass sealed inside a verifiable S H A 256 zip archive — proving verified Googlebot received over thirty-three thousand clean two-hundred O K pages with zero four-oh-three blocks while rival A I engines feast on open Markdown.",
+        ],
+        ticker="QAMY.AI | SUNPUG.IO",
+    ),
     "menu": _make_station_bead(
         "STORY\nMENU",
         "Here is the live A.I. Fishtank Story-Time menu.",

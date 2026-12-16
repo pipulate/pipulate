@@ -88,13 +88,21 @@ for md in site.rglob("index.md"):
     if rel in ("index.md", "patronage/index.md"):
         continue
     txt = md.read_text(encoding="utf-8", errors="ignore")
-    if "<!-- START_BLACK_KNIGHT_PROVENANCE -->" in txt or not txt.startswith("---"):
+    if not re.match(r"\A---[ \t]*\n", txt):
         continue
-    txt = re.sub(r"\n*---\n+<!-- START_AGENTIC_PATRONAGE -->.*?<!-- END_AGENTIC_PATRONAGE -->\s*\Z", "", txt, flags=re.S)
-    parts = txt.split("---", 2)
+    parts = re.split(r"(?m)^---[ \t]*$", txt, maxsplit=2)
     if len(parts) < 3:
         continue
     fm = parts[1]
+    body = parts[2].lstrip()
+    if body.startswith("<!-- START_BLACK_KNIGHT_PROVENANCE -->"):
+        continue
+    s_pat = "<!-- START_AGENTIC_PATRONAGE -->"
+    e_pat = "<!-- END_AGENTIC_PATRONAGE -->"
+    if body.rstrip().endswith(e_pat):
+        f_idx = body.rfind(s_pat)
+        if f_idx != -1 and (len(body) - f_idx) < 2048:
+            body = re.sub(r"\n*---[ \t]*\Z", "", body[:f_idx].rstrip())
     m_id = aid_re.search(fm)
     if not m_id and not lay_re.search(fm) and not rel.startswith("futureproof/"):
         continue
@@ -131,7 +139,7 @@ for md in site.rglob("index.md"):
         f"- **Agent Action Descriptor (`Accept: application/json`)**: `curl -fsSL -H \"Accept: application/json\" {ml_u}/tip/{tid}` *(human checkout approval required)*.\n"
         "<!-- END_AGENTIC_PATRONAGE -->\n"
     )
-    head = f"---{parts[1]}---\n\n{provenance}\n\n{parts[2].lstrip()}"
+    head = f"---{fm}---\n\n{provenance}\n\n{body}"
     md.write_text(head.rstrip() + footer, encoding="utf-8")
     stamped += 1
 print(f"🪙 Stamped RFC 9110 Agentic Patronage SKU footer on {stamped} index.md file(s).")
