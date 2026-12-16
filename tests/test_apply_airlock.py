@@ -203,6 +203,36 @@ class TestApplyAutolinkAirlock(unittest.TestCase):
             self.assertFalse(self._apply(f"{p1}\n{orphan}\n{p2}"))
             self.assertEqual(a.read_text(encoding="utf-8"), "x = 1\n")
 
+    def test_autolinked_search_unwraps_uniquely_while_write_guard_holds(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            hook = Path(temp_dir) / "hook.py"
+            scheme_url = "https" + "://unwrap-scheme.invalid/tip/"
+            www_host = "www." + "unwrap-www.invalid"
+            hook.write_text(
+                f"a = '{scheme_url}{{tid}}'\nb = '{www_host}'   \nkeep = 1\n",
+                encoding="utf-8",
+            )
+            auto_scheme = _make_autolink_scheme("unwrap-scheme.invalid/tip/") + "{tid}"
+            auto_www = _make_autolink_www("unwrap-www.invalid")
+            p_exact = _build_search_replace_payload(
+                hook, f"a = '{auto_scheme}'", "a = 'clean'"
+            )
+            self.assertTrue(self._apply(p_exact))
+            p_ws = _build_search_replace_payload(
+                hook, f"a = 'clean'\nb = '{auto_www}'\nkeep = 1", "keep = 1"
+            )
+            self.assertTrue(self._apply(p_ws))
+            self.assertEqual(hook.read_text(encoding="utf-8"), "keep = 1\n")
+            p_bad_replace = _build_search_replace_payload(
+                hook, "keep = 1", f"bad = '{auto_scheme}'"
+            )
+            self.assertFalse(self._apply(p_bad_replace))
+            self.assertEqual(hook.read_text(encoding="utf-8"), "keep = 1\n")
+            dup = Path(temp_dir) / "dup.py"
+            dup.write_text(f"u = '{www_host}'\nu = '{www_host}'\n", encoding="utf-8")
+            p_ambig = _build_search_replace_payload(dup, f"u = '{auto_www}'", "u = ''")
+            self.assertFalse(self._apply(p_ambig))
+
 
 if __name__ == "__main__":
     unittest.main()
