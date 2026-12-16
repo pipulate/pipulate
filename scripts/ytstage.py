@@ -64,6 +64,9 @@ DARK_FIREFOX_PREFS = (
     'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
     'user_pref("media.autoplay.default", 0);\n'
     'user_pref("media.autoplay.blocking_policy", 0);\n'
+    'user_pref("browser.download.folderList", 2);\n'
+    'user_pref("browser.download.dir", "/tmp/honeybot_ytapp_profile/downloads");\n'
+    'user_pref("browser.download.useDownloadDir", true);\n'
 )
 DARK_USERCHROME_CSS = (
     ":root, window, #main-window, #navigator-toolbox, #tabbrowser-tabpanels, "
@@ -82,6 +85,56 @@ STAGE_AUDIO_BRIDGE_FILE = "/tmp/pipulate_ytstage_audio.json"
 OPTICS_SLOT_FILE = "/tmp/honeybot_optics_slot.json"
 YTBREAKS_TMUX_SESSION = "ytbreaks"
 YTBREAKS_LOG_FILE = "/tmp/ytbreaks.log"
+PAID_DEED_WINDOW_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
+
+
+def _finalize_stage_deed_zip(
+    deed_path: Path | None,
+    watch_roots: list[Path] | tuple[Path, ...] | None = None,
+    paid_exempt: bool = False,
+    window_sec: int = PAID_DEED_WINDOW_SEC,
+    now_ts: float | None = None,
+    target_port: int = STAGE_PORT,
+) -> dict:
+    """Delete throwaway free-show optics_deed.zip immediately; exempt paid $250 deeds for window_sec."""
+    now = time.time() if now_ts is None else float(now_ts)
+    if watch_roots is None:
+        repo_root = Path(__file__).resolve().parents[1]
+        bases = [STAGE_DIR, repo_root] if target_port == STAGE_PORT else [repo_root, STAGE_DIR]
+        watch_roots = [sub for b in bases for sub in (b / "browser_cache" / "mikelev.in", b / "browser_cache" / "looking_at")]
+    deleted, exempted = [], None
+    if deed_path is not None:
+        dp = Path(deed_path)
+        stamp = dp.with_name(dp.name + ".paid_until")
+        if paid_exempt and window_sec > 0:
+            try:
+                stamp.write_text(f"{now + window_sec:.3f}\n", encoding="utf-8")
+                exempted = str(dp)
+            except OSError:
+                pass
+        else:
+            dp.unlink(missing_ok=True)
+            stamp.unlink(missing_ok=True)
+            deleted.append(str(dp))
+    for root in watch_roots:
+        for zp in (Path(root).rglob("optics_deed*.zip") if Path(root).is_dir() else ()):
+            if exempted and str(zp) == exempted:
+                continue
+            st_p = zp.with_name(zp.name + ".paid_until")
+            if st_p.is_file():
+                try:
+                    if float(st_p.read_text(encoding="utf-8").strip() or "0") > now:
+                        continue
+                except (OSError, ValueError):
+                    pass
+                st_p.unlink(missing_ok=True)
+            try:
+                if (now - zp.stat().st_mtime) >= 60.0:
+                    zp.unlink(missing_ok=True)
+                    deleted.append(str(zp))
+            except OSError:
+                continue
+    return {"deleted": deleted, "exempted": exempted}
 DEFAULT_OPTICS_SIFT_TEXT = (
     "Capturing live wire headers, raw HTML source, hydrated DOM, and RFC 9110 Markdown right now. "
     "This tool can be yours — you can just go get it at SunPug.io and join the army of AI-Readiness Consultants, "
@@ -679,7 +732,7 @@ prof = pathlib.Path({STAGE_PROFILE_DIR!r})
 prof.mkdir(parents=True, exist_ok=True)
 for stale_name in (".parentlock", "lock", "sessionstore.jsonlz4"):
     (prof / stale_name).unlink(missing_ok=True)
-for stale_dir in ("sessionstore-backups", "cache2", "startupCache"):
+for stale_dir in ("sessionstore-backups", "cache2", "startupCache", "downloads"):
     shutil.rmtree(prof / stale_dir, ignore_errors=True)
 chrome_dir = prof / "chrome"
 chrome_dir.mkdir(parents=True, exist_ok=True)
@@ -757,6 +810,8 @@ def run_ytapp(
             "    if d.get('state') == 'waiting' and (time.time() - float(d.get('requested_at', 0))) < 45:\n"
             "        d['state'] = 'claimed'\n"
             "        p.write_text(json.dumps(d), encoding='utf-8')\n"
+            "        if d.get('paid') or str(d.get('tier', '')).lower() == 'paid' or float(d.get('amount_usd') or 0) >= 250:\n"
+            "            print('PAID_SLOT=1')\n"
             "        print('CLAIMED')\n"
         )
         idle_polls = 0
@@ -818,7 +873,7 @@ def run_ytapp(
                     if _ensure_local_server(target_port, auto_start=True):
                         rc = run_ytapp(
                             action="start",
-                            subpath="/optics_workflow?demo=1",
+                            subpath="/optics_workflow?demo=1&paid=1" if "PAID_SLOT=1" in chk_out else "/optics_workflow?demo=1",
                             say_text=say_text,
                             outro_text=outro_text or DEFAULT_OPTICS_OUTRO_TEXT,
                             dry_run=False,
@@ -1003,6 +1058,13 @@ def run_ytapp(
                     print("⚠️ Timed out waiting for fresh optics_deed.zip; releasing stage cleanly.")
             finally:
                 run_ytapp("stop", dry_run=False, keep_tunnel=keep_tunnel)
+                sw = _finalize_stage_deed_zip(
+                    deed_sealed, paid_exempt=("paid=1" in clean_path), target_port=target_port
+                )
+                if sw["exempted"]:
+                    print(f"🛡️ Paid Optics Deed retained ({PAID_DEED_WINDOW_SEC}s window): {sw['exempted']}")
+                elif sw["deleted"]:
+                    print(f"🧹 Swept {len(sw['deleted'])} throwaway free-show optics_deed zip(s).")
             if not deed_sealed and target_port == STAGE_PORT and STAGE_PORT != LOCAL_PORT:
                 _refresh_stage_server(reason="optics_deed_timeout", sync_head=True)
         else:

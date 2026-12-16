@@ -35,6 +35,59 @@ from . import dom_tools
 # global statement to write it.
 _HEAL = {"version_main": None}
 
+
+def _cleanup_temp_profile(profile_path, verbose: bool = False) -> bool:
+    """Reap lingering --user-data-dir Chromium children and remove an ephemeral pipulate_automation_* dir."""
+    if not profile_path:
+        return False
+    p = Path(profile_path)
+    if p.is_symlink() or not p.name.startswith("pipulate_automation_"):
+        return False
+    try:
+        rp = p.resolve()
+    except OSError:
+        return False
+    tmp_roots = {Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
+    if not any(tr in rp.parents for tr in tmp_roots):
+        return False
+    if Path("/proc").is_dir():
+        import signal
+        me, needles, pids = os.getpid(), (f"--user-data-dir={p}", f"--user-data-dir={rp}"), []
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit() and int(entry.name) != me:
+                try:
+                    cmd = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+                    if any(n in cmd for n in needles):
+                        os.kill(int(entry.name), signal.SIGTERM)
+                        pids.append(int(entry.name))
+                except OSError:
+                    continue
+        if pids:
+            time.sleep(0.2)
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+    def _on_rm_err(func, fpath, _exc):
+        try:
+            os.chmod(os.path.dirname(fpath), 0o700)
+            os.chmod(fpath, 0o700)
+            func(fpath)
+        except OSError:
+            pass
+
+    for _ in range(5):
+        if not p.exists():
+            break
+        shutil.rmtree(p, onerror=_on_rm_err)
+        if p.exists():
+            time.sleep(0.15)
+    if not p.exists() and verbose:
+        logger.info(f"Cleaned up temporary profile: {p}")
+    return not p.exists()
+
 async def generate_optics_subprocess(target_dir_path: str):
     """Isolated wrapper to call llm_optics.py as a subprocess, protecting the event loop."""
     script_path = Path(__file__).resolve().parent / "llm_optics.py"
@@ -1216,13 +1269,8 @@ async def _selenium_capture(params: dict, checkpoint=None, capture_artifacts=Tru
             import gc
             gc.collect()
 
-        if temp_profile and profile_path and os.path.exists(profile_path):
-            try:
-                # Add ignore_errors=True to prevent ghost processes from crashing the cleanup
-                shutil.rmtree(profile_path, ignore_errors=True)
-                if verbose: logger.info(f"Cleaned up temporary profile: {profile_path}")
-            except Exception as e:
-                logger.warning(f"Could not completely remove temp profile (this is normal): {e}")
+        if temp_profile and profile_path:
+            _cleanup_temp_profile(profile_path, verbose=verbose)
 
 
 @auto_tool

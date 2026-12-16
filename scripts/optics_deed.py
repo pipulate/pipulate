@@ -5,10 +5,12 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urljoin, urlparse
 import zipfile
 
@@ -16,10 +18,26 @@ from bs4 import BeautifulSoup
 import httpx
 
 DEFAULT_OUT_DIR = Path.home() / ".local" / "share" / "pipulate" / "optics_deeds"
+PAID_RETENTION_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
 AI_BOT_TOKENS = (
     "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
     "PerplexityBot", "meta-externalagent", "ExaSearchBot", "ShapBot", "Google-Extended",
 )
+
+
+def prune_expired_deeds(out_dir: Path, window_sec: int = PAID_RETENTION_SEC, now_ts: float | None = None) -> list[str]:
+    """Prune hosted $250 optics_deed_*.zip files older than their window-of-existence (default 24h)."""
+    if not Path(out_dir).is_dir() or window_sec < 0:
+        return []
+    now, pruned = (time.time() if now_ts is None else float(now_ts)), []
+    for zp in Path(out_dir).glob("optics_deed_*.zip"):
+        try:
+            if (now - zp.stat().st_mtime) >= window_sec:
+                zp.unlink(missing_ok=True)
+                pruned.append(str(zp))
+        except OSError:
+            continue
+    return pruned
 
 
 def _norm_url(raw: str) -> str:
@@ -150,6 +168,7 @@ def run_audit(raw_url: str, out_dir: Path, wire_only: bool = False) -> dict:
     members["MANIFEST.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    prune_expired_deeds(out_dir)
     tmp_zip = out_dir / f".tmp_optics_{dom_slug}.zip"
     with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for k in sorted(members):
