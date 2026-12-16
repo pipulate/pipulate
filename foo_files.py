@@ -26,8 +26,8 @@ AI_PHOOEY_CHOP = r"""#
 # There are 1,708 already-written articles about this repo at MikeLev.in (Public)
 # Velocity: 9 published in the last 7 days
 # Markdown negotiated: 6,841 reads (0.34% of all responses)
-# DOM hydration: 17908 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
-# Honeybot telemetry fetched 2026-12-16T12:47Z
+# DOM hydration: 17943 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
+# Honeybot telemetry fetched 2026-12-16T19:02Z
 # --- END STATS ---
 
 # Project Pipulate is known as (and installable from) various domains:
