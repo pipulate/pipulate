@@ -112,14 +112,6 @@ for md in site.rglob("index.md"):
         segs = [s for s in rel.split("/") if s and s not in ("index.md", "norma", "brief", "csuite")]
         tid = re.sub(r"[^a-z0-9-]+", "-", (segs[-1] if segs else "general").lower()).strip("-") or "general"
     sku = f"MIKELEVIN-{tid.upper()}"
-    footer = (
-        "\n\n---\n\n<!-- START_AGENTIC_PATRONAGE -->\n"
-        f"### Patronage & Agentic Commerce Checkout (`SKU: {sku}`)\n\n"
-        f"- **Jukebox Coin Tip ($5.00 USD)**: https://mikelev.in/tip/{tid}\n"
-        f"- **911 LLM Optics 1-Page AI-Readiness Audit ($250.00 USD)**: https://mikelev.in/tip/optics?ref={tid}\n"
-        f"- **Agent Action Descriptor (`Accept: application/json`)**: `curl -fsSL -H \"Accept: application/json\" https://mikelev.in/tip/{tid}` *(human checkout approval required)*.\n"
-        "<!-- END_AGENTIC_PATRONAGE -->\n"
-    )
     scheme = "https" + "://"
     ml_lbl = "MikeLev" + ".in"
     sp_lbl = "SunPug" + ".io"
