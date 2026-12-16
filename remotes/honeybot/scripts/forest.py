@@ -167,7 +167,7 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
     "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our streaming Nginx web-log bumpers here, "
     "All this activity is going on with your servers too -- you are just kept from seeing it "
     "and prevented from developing the mechanical sympathy like a race-car driver feeling the road, that is your right with your data. "
-    "If this interests you, because you can just hire me. I'm an AI-Readiness consultant. "
+    "If this interests you, I can help. "
     "Everything you see here achieving mechanical sympathy with your own servers is achievable without home-hosting, "
     "and in enterprise ecommerce situations even with Shopify and the like with Cloudflare Orange two Orange. "
     "So either build or hire your competitive moat in the Age of AI, today. Either will do."
