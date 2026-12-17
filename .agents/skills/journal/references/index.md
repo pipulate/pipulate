@@ -1,8 +1,8 @@
 # The Pipulate journal, indexed
 
-> Auto-generated on 2026-10-21 by `scripts/articles/generate_ai_context.py` and
+> Auto-generated on 2026-12-17 by `scripts/articles/generate_ai_context.py` and
 > rewritten from scratch on every release. If this date looks stale, assume
-> the rest of the repo is newer than this map. 1566 entries indexed.
+> the rest of the repo is newer than this map. 1709 entries indexed.
 
 This repository holds the *machinery*. The *reasoning*, the running journal
 that explains why every piece exists, lives on a separate website and not in
@@ -27,34 +27,177 @@ The first 20 entries include full `index.md` URLs to establish
 the link pattern. All remaining entries are bare slugs. Reconstruct any full
 URL as: `https://mikelev.in/futureproof/{slug}/index.md`
 
-- [2026-10-21] [The Web Bot AI Observatory: RFC 9421 Signers, FCrDNS Audits, and 0-to-20% Horizon Bars](https://mikelev.in/futureproof/web-bot-ai-observatory-rfc9421-fcrdns-horizon-bars/index.md)
-- [2026-10-20] [Three-Shape Bot Badges, RFC 9421 Signatures, and the SVG Donut Seam](https://mikelev.in/futureproof/three-shape-bot-badges-rfc9421-svg-donut-seam/index.md)
-- [2026-10-20] [Do AI Crawlers Execute JavaScript? RFC 9110 Markdown, Claude-Code Rollups, and Cloaked Googlebots](https://mikelev.in/futureproof/do-ai-crawlers-execute-javascript-rfc9110-cloaked-googlebot/index.md)
-- [2026-10-20] [Synthetic Telepathy, Ambigram Constraints, and the Keyless YouTube Title Radar](https://mikelev.in/futureproof/synthetic-telepathy-ambigram-constraints-keyless-youtube-radar/index.md)
-- [2026-10-20] [Cooking Frogs, Rolling Thumbnails, and the Skyhook Context Drophook](https://mikelev.in/futureproof/cooking-frogs-rolling-thumbnails-skyhook-drophook/index.md)
-- [2026-10-20] [Your Site Is Your Feed: The NPvg Control Plane, Pebble-Drop Wire Pings, and the Breaky Seam](https://mikelev.in/futureproof/your-site-is-your-feed-npvg-pebble-drop/index.md)
-- [2026-10-19] [The Orbital Space-Gun: RFC 9111 Edge Markdown, 100/100 Open Graph Receipts, and the ythero Bicycle](https://mikelev.in/futureproof/orbital-space-gun-rfc9111-ythero-open-graph/index.md)
-- [2026-10-19] [John Henry on the Steam-Dinosaur: Site-Wide Hero Banners, 91/100 Open Graph Receipts, and the Anti-Skinner Box](https://mikelev.in/futureproof/john-henry-steam-dinosaur-hero-banner-open-graph/index.md)
-- [2026-10-18] [The Clipboard Bus, Myelinated Broadcasts, and Pruning Jekyll for Open Graph](https://mikelev.in/futureproof/clipboard-bus-myelinated-broadcast-jekyll-open-graph/index.md)
-- [2026-10-18] [Cadmium Rods, Nanny-Hammers, and Honeybot Tracer Dye: Governing Cascades with Checkable Context](https://mikelev.in/futureproof/cadmium-rods-nanny-hammers-tracer-dye/index.md)
-- [2026-10-18] [The Dilettante's Ratchet: Keyless YouTube Live Monitoring and the ntfy Pocket Bell](https://mikelev.in/futureproof/dilettantes-ratchet-keyless-ytwatch-ntfy-pocket-bell/index.md)
-- [2026-10-17] [Max Headroom in the Terminal: Preempting Automated Broadcasts with Live SSH Cards](https://mikelev.in/futureproof/max-headroom-live-operator-break-in-ytsay/index.md)
-- [2026-10-17] [Retiring Service Accounts, the Effort Dial, and the 4.92 MB Context Explosion](https://mikelev.in/futureproof/retiring-service-accounts-effort-dial-context-explosion/index.md)
-- [2026-10-17] [Decoupled Host Discovery: Un-Hardwiring NixOS from Portable Nix Flakes](https://mikelev.in/futureproof/decoupled-host-discovery-nix-flake-portability/index.md)
-- [2026-10-16] [The Coachman's Veto, Cursor-First Chronology, and the Honeybot VOD Loop](https://mikelev.in/futureproof/coachmans-veto-cursor-chronology-honeybot-vod-loop/index.md)
-- [2026-10-16] [The Article-Casting Kata: Remote OBS WebSocket Control, Polder Commons, and Checkable Broadcasts](https://mikelev.in/futureproof/article-casting-kata-obs-websocket-polder-commons/index.md)
-- [2026-10-16] [Endosynthesis, Inspector Gadget, and the Cut-and-Roll Broadcast Kit](https://mikelev.in/futureproof/endosynthesis-inspector-gadget-broadcast-kit/index.md)
-- [2026-10-16] [Double-Buffered Voice Cards, Primary-Monitor EWMH Placement, and Clamp Over Toggle](https://mikelev.in/futureproof/double-buffered-voice-cards-ewmh-clamp-over-toggle/index.md)
-- [2026-10-15] [The Phantom Limb of Computing: From Jack Tramiel and the Amiga to Neovim and NixOS](https://mikelev.in/futureproof/phantom-limb-amiga-jack-tramiel-vim-nixos/index.md)
-- [2026-10-15] [Watch the Seams: LangSec, Browser Telemetry, and Cybernetic Bookmarks](https://mikelev.in/futureproof/watch-the-seams-langsec-browser-telemetry-cybernetics/index.md)
+- [2026-12-16] [Beat Google's AI Slop Filter and Zero-Click AI Overviews](https://mikelev.in/futureproof/beat-google-ai-slop-filter-overviews/index.md)
+- [2026-12-16] [Clear a 100% Full NixOS Disk With AI Instead of Cloud Rent](https://mikelev.in/futureproof/clear-full-nixos-disk-ai-cloud/index.md)
+- [2026-12-15] [Arm Rival AI Search With Markdown to Force Google's Hand](https://mikelev.in/futureproof/arm-ai-search-markdown-force-google/index.md)
+- [2026-12-15] [Accept Stripe Payments With a $0 IRS EIN and Zero API Keys](https://mikelev.in/futureproof/stripe-payments-free-irs-ein-zero-keys/index.md)
+- [2026-12-14] [Your OS Isn't macOS or Windows: Pack Your Stack in Nix Flakes](https://mikelev.in/futureproof/your-os-isnt-macos-windows-nix-flakes/index.md)
+- [2026-12-13] [Agentic Commerce Without Shopify: Nginx HTTP 302 Checkouts](https://mikelev.in/futureproof/agentic-commerce-without-shopify-http-302/index.md)
+- [2026-12-13] [SQLite Origin Log Radars Catch AI Search Cracks GA4 Buries](https://mikelev.in/futureproof/sqlite-origin-log-radars-ai-search-cracks/index.md)
+- [2026-12-12] [Chained DNS Replaces Five SaaS Tools Blinded by AI Search](https://mikelev.in/futureproof/chained-dns-replaces-blind-seo-tools/index.md)
+- [2026-12-10] [Why Tech Gatekeepers Hide the Import Line to Tax Your Stack](https://mikelev.in/futureproof/tech-gatekeepers-hide-import-line-tax/index.md)
+- [2026-12-09] [Why Google Page 1 Sends Zero Clicks Under a 99.8% Portal Tax](https://mikelev.in/futureproof/google-page-1-zero-clicks-portal-tax/index.md)
+- [2026-12-08] [1-Page AI Readiness Audits Replace 500-Page SEO Crawls](https://mikelev.in/futureproof/one-page-ai-readiness-replaces-seo-crawls/index.md)
+- [2026-12-07] [Your CMS HTML Tax Is Pricing Your Site Out of AI Search](https://mikelev.in/futureproof/cms-html-tax-prices-ai-search/index.md)
+- [2026-12-06] [Why Jupyter Notebooks Birthed AI and Then Got Left Behind](https://mikelev.in/futureproof/jupyter-notebooks-birthed-ai-left-behind/index.md)
+- [2026-12-06] [Why Your HTTP 200 Health Check Lies at 1,019 Open Files](https://mikelev.in/futureproof/http-200-health-check-fd-leak/index.md)
+- [2026-12-06] [How Exploit Bots Poison Your 404 Logs and 301 Redirect Map](https://mikelev.in/futureproof/exploit-bots-poison-404-logs-redirect-map/index.md)
+- [2026-12-05] [Edit Audio in Text-Only LLMs With 32-Char UTF-8 Sparklines](https://mikelev.in/futureproof/text-only-llm-audio-utf8-sparklines/index.md)
+- [2026-12-05] [Two Raspberry Pis Unmask AI Crawlers $10K SEO Tools Miss](https://mikelev.in/futureproof/two-raspberry-pis-unmask-ai-crawlers/index.md)
+- [2026-12-05] [Live Log Pipes Cure AI Training Cutoffs Without LoRA Drift](https://mikelev.in/futureproof/live-log-pipes-cure-ai-cutoffs/index.md)
+- [2026-12-04] [AI Didn't Kill Long-Tail Traffic, Just Dead-End Blogs](https://mikelev.in/futureproof/ai-didnt-kill-long-tail-traffic/index.md)
+- [2026-12-04] [Why Shedding 85% of Your Prompt on Turn 2 Sharpens AI Code](https://mikelev.in/futureproof/shedding-prompt-turn-two-sharpens-ai-code/index.md)
 
 ## Compact slug index -- pattern: https://mikelev.in/futureproof/{slug}/index.md
 
 Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futureproof/{slug}/index.md`
 
+- [2026-12-04] [130k] metas-headless-crawler-null-404-logs
+- [2026-12-03] [429k] plain-text-idea-capture-beats-agent-apis
+- [2026-12-03] [193k] shors-algorithm-haskell-io-not-multiverses
+- [2026-12-02] [257k] linkedin-x-hijack-open-graph-cards
+- [2026-12-02] [237k] speaking-human-ai-fails-python-pivot
+- [2026-12-01] [186k] saas-vendors-reset-stack-muscle-memory
+- [2026-12-01] [248k] autonomous-ai-loops-gpu-dark-fiber
+- [2026-11-30] [176k] chronological-feeds-bury-best-pitch
+- [2026-11-30] [167k] nginx-http-418-rickroll-skinner-box-odds
+- [2026-11-29] [223k] short-feeds-swiped-ambient-live-dwell
+- [2026-11-29] [304k] exponential-backoff-audio-beats-live-dashboards
+- [2026-11-27] [350k] home-hosting-nine-sites-2017-laptop
+- [2026-11-26] [417k] paid-social-ads-skip-landing-pages
+- [2026-11-26] [393k] freeze-urls-ai-doorway-filters
+- [2026-11-25] [266k] adobe-semrush-js-beacons-went-blind
+- [2026-11-25] [162k] dirty-raw-logs-truer-clean-dashboards
+- [2026-11-24] [182k] link-preview-bots-fake-tagged-social-clicks
+- [2026-11-24] [198k] ram-salted-server-logs-user-journeys
+- [2026-11-24] [258k] sqlite-compound-key-tracks-dark-social
+- [2026-11-22] [348k] two-way-336ms-wire-feedback-zero-pii
+- [2026-11-21] [349k] enterprise-seos-hide-real-time-origin-logs
+- [2026-11-21] [182k] narrow-context-ai-agents-band-aid-bugs
+- [2026-11-21] [479k] sqlite-slopes-midnight-ip-purges-analytics
+- [2026-11-20] [534k] wargames-349ms-hook-50mb-ai-zip
+- [2026-11-20] [344k] 212ms-youtube-live-reactions-python-keepalive-ssh
+- [2026-11-20] [342k] ai-data-scrubbers-erase-prose-credit
+- [2026-11-20] [213k] reverse-sorted-zip-beats-custom-rag
+- [2026-11-20] [387k] youtube-chat-linux-stream-remote-no-llm
+- [2026-11-19] [383k] ad-feeds-kill-urls-spoken-domains
+- [2026-11-19] [507k] stateless-ai-chats-forget-repo-labs-tape
+- [2026-11-18] [221k] llms-ascii-art-2d-bitblt-vsync
+- [2026-11-18] [376k] server-log-referral-velocity-replaces-serp-scrapers
+- [2026-11-18] [385k] http-referer-logs-sqlite-retire-gsc
+- [2026-11-17] [261k] ai-agents-corrupt-repo-atomic-gates
+- [2026-11-17] [306k] os-clipboard-browser-ai-unix-pipe
+- [2026-11-17] [241k] 176k-prompts-kill-thinking-models-byte-one
+- [2026-11-16] [258k] web-isnt-dead-customer-ai-middleman
+- [2026-11-16] [242k] ai-summarizers-mulch-work-zero-bit-mush
+- [2026-11-16] [281k] vibe-coding-leaf-scripts-wrecks-core
+- [2026-11-16] [368k] googles-20b-address-bar-typed-url
+- [2026-11-15] [556k] smarter-ai-models-tighter-human-reins
+- [2026-11-15] [221k] stop-burning-push-alerts-bounce-traffic
+- [2026-11-15] [541k] ai-commerce-feeds-m-dot-mistake
+- [2026-11-14] [282k] html-strip-regex-eating-ai-markdown
+- [2026-11-14] [433k] upstream-bot-stream-chatgpt-dashboard-hides
+- [2026-11-14] [541k] cdn-cover-ten-year-ai-origin-rebuild
+- [2026-11-14] [146k] nginx-map-regex-redirects-tax-page-views
+- [2026-11-14] [540k] markdown-cdn-edge-retires-seo-crawlers
+- [2026-11-13] [385k] ai-starves-top-10-lists-outliers
+- [2026-11-13] [184k] json-key-order-llm-blurt-trap
+- [2026-11-13] [395k] googles-moat-evaporates-three-hops-homepage
+- [2026-11-13] [272k] homepage-secret-decoder-ring-first-contact
+- [2026-11-12] [183k] forget-aeo-geo-only-acronym-is-rfc
+- [2026-11-12] [667k] cutting-ai-context-bloat-without-losing-receipts
+- [2026-11-12] [168k] when-ai-makes-average-free-zero-bits
+- [2026-11-11] [427k] ai-click-dashboards-vs-server-logs
+- [2026-11-11] [347k] seos-assemble-open-source-cure-prerender-tax
+- [2026-11-11] [414k] killing-prerender-scam-sunpug-911-optics-vibe-coding
+- [2026-11-10] [385k] google-serp-poisoning-prerender-tax-post-seo-audit
+- [2026-11-10] [140k] butterfly-nets-monkeys-paws-flake-nix-for-matter
+- [2026-11-10] [455k] ninja-steel-triptych-amiga-halfbrite-piper-tts-cast
+- [2026-11-09] [312k] ugly-curly-cues-fahrenheit-451-shipmunk-otheseus-piper-tts
+- [2026-11-09] [142k] four-frogs-tevye-exposition-cortical-glossary-parity
+- [2026-11-09] [297k] bleacher-wager-4464-hour-sunset-ytwatch-viewer-titles
+- [2026-11-08] [195k] deadbeat-escapements-pop0-rabbits-hud-cadence-x11
+- [2026-11-08] [321k] tramiel-counter-offer-911-optics-deed-acme-pirate-radar
+- [2026-11-08] [253k] pinning-wins-three-repo-trilogy-19-domain-sunpug-fleet
+- [2026-11-07] [265k] textual-datatable-scroll-sigcont-flash-npvg-census
+- [2026-11-07] [192k] c64x-barker-channels-pre-push-gdoc-pirate-unmasking
+- [2026-11-07] [527k] 52-pickup-google-docs-catchup-rag-bell-ding
+- [2026-11-07] [268k] ear-orthography-piper-tts-capitonyms-acronym-friction
+- [2026-11-06] [289k] portable-exemplars-levinux-fb-opengraph-awk-guard
+- [2026-11-06] [122k] monokai-ascii-dom-lenses-rlvr-popper-straddles
+- [2026-11-05] [352k] 911-llm-optics-dom-tree-jensen-huang-python
+- [2026-11-05] [234k] bozometer-phoebus-cartel-nix-virtual-silicon
+- [2026-11-04] [117k] poisoned-serps-exa-wire-truth-learned-helplessness
+- [2026-11-04] [75k] proper-noun-domain-labels-textual-venv-unexported-shim
+- [2026-11-03] [115k] zero-post-dmz-discord-invite-api-v10-telemetry
+- [2026-11-03] [204k] lxc-lxd-nixos-ytlog-pulse-discord-flywheel
+- [2026-11-03] [262k] psx-doom-fire-wait-6502-tracer-dye-c64x-headend
+- [2026-11-02] [456k] franklins-thermometer-two-loop-ai-crawlers-wire-denominators
+- [2026-11-02] [151k] kuhn-lean-proofs-uniform-urls-sunpugio-sting
+- [2026-11-01] [282k] aside-publishing-ytfeature-backfill-storytime
+- [2026-10-31] [166k] seo-blues-word-for-blue-edge-seo-bimodal-feed
+- [2026-10-31] [80k] chisels-soaking-walnuts-perelman-grothendieck-hopper-lovelace
+- [2026-10-31] [112k] frontmatter-hero-popups-scala-infochannel-barker-channels
+- [2026-10-31] [141k] keyhole-rabbit-crc32-retire-bpe-ascii-geometry
+- [2026-10-31] [89k] first-url-wins-opengraph-half-isolated-css-honeybot-storytime
+- [2026-10-30] [168k] vampire-thresholds-8-door-dmz-telemetry-bahamas-amiga-receipt
+- [2026-10-30] [237k] bimodal-urls-ai-crawler-schism-exa-wire-receipts
+- [2026-10-30] [127k] basis-stroke-led-typography-carpenters-jig-vocabulary-vacuum
+- [2026-10-30] [104k] five-row-nyquist-led-matrix-cloaked-bot-receipts
+- [2026-10-29] [99k] amiga-paula-filter-comfort-noise-ytbgm-honeybot
+- [2026-10-29] [151k] idle-gated-split-flap-led-billboard-textual-ytticker
+- [2026-10-29] [159k] eo-14434-duck-decoys-neovim-lua-markdown-bisection
+- [2026-10-29] [107k] sofrut-checksums-ingerman-thunk-piper-tts-filter
+- [2026-10-29] [196k] sunpugio-decoder-ring-paper-bot-identity-receipts
+- [2026-10-28] [232k] forever-housekeeping-piper-tts-kramdown-mathjax-tool-roll
+- [2026-10-28] [247k] iphone-usb-configuration-4-ifuse-lean-proofs
+- [2026-10-28] [148k] chipmunk-overclocks-vits-voice-lab-paul-gauthier
+- [2026-10-27] [252k] zero-minima-jekyll-seed-comb-fix-live-video-json
+- [2026-10-27] [234k] four-shifts-of-search-ai-ouroboros-context-engineering
+- [2026-10-26] [436k] max-headroom-sigstop-xeyes-moov-atom-weebo
+- [2026-10-26] [74k] sub-wormrides-regex-backtracking-setun-snowball
+- [2026-10-25] [153k] alphabetical-default-server-hijack-nixos-nginx-vhosts
+- [2026-10-25] [52k] dwell-gate-debouncing-ytwatch-viewer-alerts
+- [2026-10-25] [75k] disarming-backtick-cues-piper-tts-rsplit-importlib
+- [2026-10-25] [360k] operation-weebo-xshape-cookie-cutter-rfc9111-smeaton
+- [2026-10-25] [141k] websub-sunpug-broadcast-bicycle-utf8-emoji-patch
+- [2026-10-25] [129k] eight-door-radio-headend-ruby-galactic-gumshoe-rfc9110
+- [2026-10-24] [173k] sunpug-pugio-vampire-value-proposition-curl-less
+- [2026-10-24] [95k] ytoutro-ytreboot-ast-hot-reload-standby-speech
+- [2026-10-24] [67k] mu-puzzle-phantom-limbs-f2-neovim-exemplars
+- [2026-10-24] [176k] method-of-loki-loci-pathlib-int-brain-zip-hydration
+- [2026-10-23] [150k] shannon-surprise-flyball-governors-rfc9110-ytmedia-weebo
+- [2026-10-23] [190k] daxs-area-nordic-commons-home-hosting-levinux-levinix
+- [2026-10-22] [36k] freeze-dried-weights-kv-cache-generators-ted-nelson-dream-machines
+- [2026-10-22] [238k] python-slice-corpus-zoom-ytmedia-honeybot
+- [2026-10-22] [245k] two-card-monte-piper-tts-libruby-abi-jekyll-flake
+- [2026-10-22] [153k] seven-at-one-swat-spatial-myelination-autognome-x11
+- [2026-10-21] [264k] markov-river-compass-ytstage-levinux-levinix
+- [2026-10-21] [98k] amiga-copper-hittail-referer-latest-nix-directive
+- [2026-10-21] [342k] parametric-memory-rag-bimodal-cdn-ytlog-spiderweb
+- [2026-10-21] [365k] web-bot-ai-observatory-rfc9421-fcrdns-horizon-bars
+- [2026-10-20] [190k] three-shape-bot-badges-rfc9421-svg-donut-seam
+- [2026-10-20] [262k] do-ai-crawlers-execute-javascript-rfc9110-cloaked-googlebot
+- [2026-10-20] [211k] synthetic-telepathy-ambigram-constraints-keyless-youtube-radar
+- [2026-10-20] [201k] cooking-frogs-rolling-thumbnails-skyhook-drophook
+- [2026-10-20] [106k] your-site-is-your-feed-npvg-pebble-drop
+- [2026-10-19] [153k] orbital-space-gun-rfc9111-ythero-open-graph
+- [2026-10-19] [98k] john-henry-steam-dinosaur-hero-banner-open-graph
+- [2026-10-18] [199k] clipboard-bus-myelinated-broadcast-jekyll-open-graph
+- [2026-10-18] [113k] cadmium-rods-nanny-hammers-tracer-dye
+- [2026-10-18] [199k] dilettantes-ratchet-keyless-ytwatch-ntfy-pocket-bell
+- [2026-10-17] [202k] max-headroom-live-operator-break-in-ytsay
+- [2026-10-17] [116k] retiring-service-accounts-effort-dial-context-explosion
+- [2026-10-17] [122k] decoupled-host-discovery-nix-flake-portability
+- [2026-10-16] [229k] coachmans-veto-cursor-chronology-honeybot-vod-loop
+- [2026-10-16] [201k] article-casting-kata-obs-websocket-polder-commons
+- [2026-10-16] [173k] endosynthesis-inspector-gadget-broadcast-kit
+- [2026-10-16] [234k] double-buffered-voice-cards-ewmh-clamp-over-toggle
+- [2026-10-15] [31k] phantom-limb-amiga-jack-tramiel-vim-nixos
+- [2026-10-15] [213k] watch-the-seams-langsec-browser-telemetry-cybernetics
 - [2026-10-15] [195k] golden-age-ai-complementarity-seven-blogs
 - [2026-10-14] [256k] ai-readiness-edge-blogs-nix-fleet
-- [2026-10-14] [109k] mathjax-finder-doubler-reproducible-workflows-neovim
+- [2026-10-14] [110k] mathjax-finder-doubler-reproducible-workflows-neovim
 - [2026-10-14] [388k] fermions-bosons-dax-symbiont-forget-kata
 - [2026-10-13] [179k] mark-nottingham-paul-gauthier-rfc9110-optics
 - [2026-10-13] [309k] two-commit-rename-bridge-keyless-instruments
@@ -64,7 +207,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-10-12] [116k] retiring-chromium-fleet-rfc9111-edge-caching
 - [2026-10-12] [125k] desktop-spectrometer-zero-credential-wire-receipts
 - [2026-10-11] [143k] multi-tenant-wire-replacing-prerender-debt-rfc9110
-- [2026-10-11] [45k] upstream-law-moving-prompt-invariants
+- [2026-10-11] [46k] upstream-law-moving-prompt-invariants
 - [2026-10-11] [103k] the-inverted-tool-call-and-the-book-command
 - [2026-10-11] [69k] dual-representation-web-content-negotiation
 - [2026-10-10] [82k] edge-cache-partition-rfc9110-markdown-negotiation
@@ -79,7 +222,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-10-07] [25k] removing-the-conversion-event
 - [2026-10-07] [71k] public-installers-private-entitlements-wire-telemetry
 - [2026-10-06] [29k] making-verification-cheaper-than-trust
-- [2026-10-06] [538k] the-router-that-learned-to-forget
+- [2026-10-06] [539k] the-router-that-learned-to-forget
 - [2026-10-06] [41k] declarative-editorial-framing-pipeline
 - [2026-10-04] [85k] digital-thunk-shannons-codebook-replayable-workflows
 - [2026-10-04] [353k] learning-to-walk-yaml-trails-and-the-quiet-skip
@@ -159,13 +302,13 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-09-03] [73k] restoring-replayable-navigation-data-driven-layouts
 - [2026-09-03] [35k] fixing-google-doc-titles-pipeline-repairs
 - [2026-09-03] [70k] scientific-method-vibe-coding-replayable-workflows
-- [2026-09-03] [142k] text-commands-the-mouse-for-ai
+- [2026-09-03] [143k] text-commands-the-mouse-for-ai
 - [2026-09-02] [189k] completing-the-loop-optional-stops-se-ticket-template
 - [2026-09-02] [32k] first-frame-responsiveness-vim
 - [2026-09-01] [179k] pre-flight-principle-deterministic-ai-workflows
 - [2026-09-01] [70k] claude-cowork-linux-vm-hypervisor-gates
 - [2026-09-01] [238k] myelinating-mcp-terminal-native-tooling-and-session-hygiene
-- [2026-08-31] [72k] first-cell-failures-setup-ergonomics-ai
+- [2026-08-31] [73k] first-cell-failures-setup-ergonomics-ai
 - [2026-08-31] [80k] taking-it-from-top-frictionless-command-line-workshop
 - [2026-08-31] [228k] the-notary-beat-session-finality-ai-workflows
 - [2026-08-31] [206k] flat-environment-linux-terminal-variables-secret-management
@@ -184,7 +327,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-08-28] [66k] sanitizing-oauth-terminals-neovim-credential-scrubber
 - [2026-08-28] [218k] closing-the-loop-credential-tripwires-fixtures
 - [2026-08-28] [180k] closing-the-slack-loop-credential-mastery
-- [2026-08-27] [87k] epistemic-exoskeleton-engineering-deterministic-ai-workflows
+- [2026-08-27] [88k] epistemic-exoskeleton-engineering-deterministic-ai-workflows
 - [2026-08-27] [307k] navigating-slack-api-tax-token-granularity
 - [2026-08-26] [110k] the-walk-ladder-progressive-disclosure-and-the-art-of-the-short-command
 - [2026-08-25] [219k] dual-lane-trail-design-schema-widening
@@ -204,7 +347,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-08-07] [508k] ratcheting-software-architecture-egress-barriers
 - [2026-08-06] [163k] the-notary-beat-session-finality
 - [2026-08-06] [187k] three-tier-shell-reachability-ai-workflows
-- [2026-08-06] [545k] credential-expires-recording-does-not
+- [2026-08-06] [546k] credential-expires-recording-does-not
 - [2026-08-05] [252k] debugging-terminal-noise-and-deploy-seams
 - [2026-08-05] [702k] sentinel-splices-workspace-tree-automation
 - [2026-08-04] [533k] disposable-installations-durable-backups
@@ -239,7 +382,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-07-27] [218k] the-forcing-pair-30-and-3-and-axis-forcing
 - [2026-07-27] [50k] mother-cat-path-consolidating-entry-points-ai-workflows
 - [2026-07-27] [45k] patch-tool-refuses-own-grammar
-- [2026-07-26] [542k] repairing-fasthtml-websocket-route
+- [2026-07-26] [543k] repairing-fasthtml-websocket-route
 - [2026-07-26] [212k] the-machine-that-has-to-mean-it
 - [2026-07-26] [149k] cartridge-and-codex-zero-dependency-replayability
 - [2026-07-26] [331k] falsifying-the-vibe-deterministic-codebase-upgrades
@@ -268,7 +411,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-07-20] [45k] wright-brothers-principle-ai-truth
 - [2026-07-20] [73k] llm-optics-wire-truth-automation
 - [2026-07-20] [153k] nixos-chromedriver-hyphen-fix-weblogin
-- [2026-07-20] [158k] spreadsheet-audit-blueprint
+- [2026-07-20] [159k] spreadsheet-audit-blueprint
 - [2026-07-20] [94k] stack-and-sentinel-sheet-acquisition
 - [2026-07-20] [197k] automating-truth-adversarial-qa-sheets
 - [2026-07-20] [60k] apprentice-machine-heart-workflow
@@ -277,7 +420,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-07-19] [137k] closing-the-loop-orchestrating-autonomous-pipelines
 - [2026-07-19] [150k] darmok-tanagra-ai-falsification
 - [2026-07-19] [196k] popper-governance-falsification-software-architecture
-- [2026-07-18] [221k] deterministic-ai-workflows-cartridges
+- [2026-07-18] [222k] deterministic-ai-workflows-cartridges
 - [2026-07-18] [174k] second-interpreter-rule-engineering-ai-workflows
 - [2026-07-17] [236k] engineering-deterministic-context-ai-workflows
 - [2026-07-17] [131k] mutation-trace-cause-deterministic-exoskeleton
@@ -288,7 +431,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-07-15] [113k] unix-inspired-ai-connectors
 - [2026-07-14] [221k] connectors-protocol-plain-text
 - [2026-07-14] [116k] anti-crichton-mantra-reproducible-truth
-- [2026-07-14] [19k] probe-economy-mobile-prompt-surface
+- [2026-07-14] [20k] probe-economy-mobile-prompt-surface
 - [2026-07-14] [71k] textile-of-logic-weave-tech-text
 - [2026-07-14] [17k] blast-radius-automation
 - [2026-07-13] [42k] the-maker-makes-the-navigators
@@ -319,7 +462,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-07-06] [122k] web-built-for-ai-honeybot-content-negotiation
 - [2026-07-06] [115k] ledger-sorcerers-apprentice-document-automation
 - [2026-07-05] [148k] immutable-cartridge-nixos-google-drive-pipeline
-- [2026-07-05] [47k] riding-the-maker
+- [2026-07-05] [48k] riding-the-maker
 - [2026-07-05] [76k] declarative-desktop-nix
 - [2026-07-04] [177k] velocity-of-the-living-book
 - [2026-07-04] [181k] myelin-moat-sorcerers-undo
@@ -348,7 +491,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-06-28] [19k] optimizing-tts-markdown-pipelines
 - [2026-06-28] [41k] defensive-layer-automation
 - [2026-06-28] [166k] pruning-public-documentation
-- [2026-06-28] [204k] terminal-telemetry-onboarding
+- [2026-06-28] [205k] terminal-telemetry-onboarding
 - [2026-06-28] [30k] closing-the-reproducibility-stack
 - [2026-06-28] [53k] shell-as-a-room-spatial-computing
 - [2026-06-27] [51k] engineering-the-installer-seam
@@ -465,7 +608,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-05-24] [80k] wax-seals-and-player-pianos
 - [2026-05-24] [135k] wax-seal-untokenized-checksums-ai
 - [2026-05-23] [15k] friction-of-execution-flat-protocols
-- [2026-05-23] [47k] two-player-pianos-automation
+- [2026-05-23] [48k] two-player-pianos-automation
 - [2026-05-23] [53k] clipboard-control-bus-transactional-ai-workflows
 - [2026-05-22] [85k] air-gapped-developer-cockpit
 - [2026-05-22] [180k] tale-of-two-alans-turing-church-local-ai
@@ -481,8 +624,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-05-19] [76k] liveness-coupled-agency-browser-kill-switch
 - [2026-05-19] [35k] unix-philosophy-nix-noise-reduction
 - [2026-05-19] [84k] reproducible-cockpit-nixos-gnome
-- [2026-05-19] [37k] tiling-terminals-x11-alacritty
 - [2026-05-19] [59k] witnessed-machine-stateless-ai-executive-function
+- [2026-05-19] [37k] tiling-terminals-x11-alacritty
 - [2026-05-19] [47k] ergonomics-of-oversight-ai-trust-rituals
 - [2026-05-18] [78k] context-window-build-artifact
 - [2026-05-18] [132k] inode-strategy-ai-context-management
@@ -511,11 +654,11 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-05-13] [50k] future-proofed-logic-of-tech
 - [2026-05-13] [80k] lambda-functions-local-ai-advantage
 - [2026-05-13] [62k] structural-security-shai-hulud-worm
-- [2026-05-12] [16k] fasthtml-incident-resilience
+- [2026-05-12] [17k] fasthtml-incident-resilience
 - [2026-05-11] [181k] architecting-living-codex-git-pedagogy
 - [2026-05-10] [125k] semantic-level-of-detail-engine
 - [2026-05-10] [30k] mac-to-nixos-tmux-bridge
-- [2026-05-10] [30k] mapping-digital-debris-ai-age
+- [2026-05-10] [31k] mapping-digital-debris-ai-age
 - [2026-05-10] [113k] global-voice-toggle-deterministic-patching
 - [2026-05-10] [49k] python-rich-blocking-io-error-fix
 - [2026-05-09] [164k] taming-the-amnesia-genie
@@ -621,7 +764,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-03-25] [106k] pipulate-state-driven-workflows
 - [2026-03-25] [73k] ai-native-ux-bonobo-transfer-wet-code-philosophy
 - [2026-03-24] [102k] blitter-chip-ai-workflows
-- [2026-03-24] [43k] art-of-deleting-code-building-resilient-ai-topological-parsing
+- [2026-03-24] [44k] art-of-deleting-code-building-resilient-ai-topological-parsing
 - [2026-03-23] [77k] semantic-compression-ai-context-optimization
 - [2026-03-23] [34k] instant-visual-feedback-ai-git-commits-neovim
 - [2026-03-22] [94k] trinary-collapse-bitnet-cpu-revival-pipulates-forever-machine-ai
@@ -797,7 +940,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2026-01-07] [83k] nixos-obs-hardware-acceleration-fix
 - [2026-01-06] [48k] spotting-ai-bots-user-agent-analysis
 - [2026-01-06] [84k] site-factory-declarative-automation-cognitive-ergonomics
-- [2026-01-06] [30k] rise-of-agent-experience-ax-unmasking-bots-data-demands
+- [2026-01-06] [31k] rise-of-agent-experience-ax-unmasking-bots-data-demands
 - [2026-01-05] [66k] cdn-to-cybernetic-hud-bot-trap-monitor
 - [2026-01-05] [118k] decoupling-d3-graph-data-ai-readiness
 - [2026-01-05] [65k] ai-bot-intent-analysis-textual-hud
@@ -823,7 +966,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-12-30] [62k] honeybots-pulse-real-time-web-log-insights-ai-nix
 - [2025-12-30] [29k] honeybot-unified-pulse-automated-audio-secure-nixos-access
 - [2025-12-29] [37k] silent-server-speaking-stream-ai-control
-- [2025-12-29] [66k] honeybots-voice-semantic-refactoring
+- [2025-12-29] [67k] honeybots-voice-semantic-refactoring
 - [2025-12-29] [73k] digital-voice-orchestrated-infrastructure
 - [2025-12-29] [36k] honeybots-first-heartbeat-self-healing-nixos-bash-watchdog
 - [2025-12-29] [51k] honeybot-speaks-declarative-voice-headless-webhead
@@ -896,7 +1039,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-12-05] [77k] pipulate-dayton-moment-context-aware-ai-demo-test-automation
 - [2025-12-04] [56k] pipulate-forever-machine-sovereignty-stack
 - [2025-12-04] [46k] the-technomancers-console-pipulate-and-the-art-of-digital-sovereignty
-- [2025-12-04] [16k] forever-machine-digital-sovereignty-ai
+- [2025-12-04] [17k] forever-machine-digital-sovereignty-ai
 - [2025-12-03] [62k] behavioral-moat-vibe-to-verification
 - [2025-12-02] [81k] wright-brothers-ai-on-rails
 - [2025-12-01] [104k] the-vibrating-edge-singleton-to-sovereign
@@ -918,7 +1061,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-11-21] [65k] faraday-phase-ai-digital-evolution
 - [2025-11-20] [44k] nixos-recovery-modular-ai-nvidia-vpn-conflict-resolution
 - [2025-11-20] [13k] pipulates-blueprint-integrative-ai-countering-emissarys-traps
-- [2025-11-19] [61k] dunning-kruger-determinism-future-proofing-ai-infrastructure
+- [2025-11-19] [62k] dunning-kruger-determinism-future-proofing-ai-infrastructure
 - [2025-11-18] [61k] nixos-caddy-https-internal-trust-debugging-journey
 - [2025-11-18] [74k] nixos-lan-services-declarative-https-caddy
 - [2025-11-18] [65k] orr-maneuver-system-crash-resilience-nixos
@@ -992,18 +1135,18 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-10-26] [83k] ghola-project-vigilant-innovator-sovereign-systems-ai
 - [2025-10-26] [94k] context-mastery-age-of-ai-ibm-microsoft
 - [2025-10-25] [41k] google-ai-buffalo-jump-infrastructure-intelligence-as-a-service
-- [2025-10-25] [34k] aie-mike-levin-blueprint-durable-computing-sovereignty
 - [2025-10-25] [12k] future-proof-python-nix-pipulate-ai
+- [2025-10-25] [34k] aie-mike-levin-blueprint-durable-computing-sovereignty
 - [2025-10-25] [65k] grokking-codebase-chisel-strikes-cultural-threads-workflow
 - [2025-10-25] [47k] master-prompt-ai-waking-reality-gdiff-chisel
 - [2025-10-25] [20k] echoes-of-gobekli-tepe-ai-buffalo-jump-abundance
 - [2025-10-25] [45k] pipulates-inflection-point-ai-sovereignty
 - [2025-10-24] [141k] master-prompt-chip-otheseus-ai-persistence
 - [2025-10-24] [77k] init-command-choreographing-ai-code-consciousness
-- [2025-10-24] [89k] ai-hardware-war-antitrust-human-agency
+- [2025-10-24] [90k] ai-hardware-war-antitrust-human-agency
 - [2025-10-24] [26k] human-os-engineering-optimism-ai-workflow-refinement
-- [2025-10-23] [86k] ai-driven-pipeline-refinement-antifragile-data-workflows
 - [2025-10-23] [24k] navigating-pythons-frontier-notebooks-assignment-expressions-secure-templating-ai
+- [2025-10-23] [86k] ai-driven-pipeline-refinement-antifragile-data-workflows
 - [2025-10-23] [79k] scaling-gapalyzer-state-storage-performance
 - [2025-10-23] [26k] javascript-seo-for-orphaned-products-a-tactical-pivot
 - [2025-10-23] [29k] decoding-ai-a-personal-odyssey-through-models-and-minds
@@ -1036,8 +1179,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-10-18] [55k] gapalyzer-mvp-excel-automation-ai-precision
 - [2025-10-18] [89k] uncompressible-truth-dirty-paths-canonical-keys-data-pipelines
 - [2025-10-18] [71k] human-ai-collaboration-data-workflows-repl-kmeans
-- [2025-10-18] [122k] mastering-excel-workflows-debugging-ai-collaboration
 - [2025-10-18] [66k] output-triad-ai-data-pipelines
+- [2025-10-18] [122k] mastering-excel-workflows-debugging-ai-collaboration
 - [2025-10-17] [42k] seo-python-data-engineering-workflow
 - [2025-10-17] [25k] human-in-the-loop-seo-semrush-downloads
 - [2025-10-17] [33k] automating-resilient-workflow-lowering-friction-pipulate
@@ -1130,10 +1273,10 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-10-03] [42k] a-tale-of-two-physics-pipulate-jupyter
 - [2025-10-03] [27k] ai-strange-loop-not-a-bubble
 - [2025-10-02] [26k] digital-crucible-lifelong-journal
-- [2025-10-02] [94k] debugging-post-refactor-ai-regressions
+- [2025-10-02] [95k] debugging-post-refactor-ai-regressions
 - [2025-10-02] [77k] sentinel-contract-ai-editing-workflow
 - [2025-10-02] [68k] forging-intelligent-workflow-ai-refinement
-- [2025-10-02] [120k] forging-the-chameleon-python-packaging-history
+- [2025-10-02] [121k] forging-the-chameleon-python-packaging-history
 - [2025-10-01] [44k] chronological-sorting-for-ai-context
 - [2025-10-01] [51k] refactoring-pipulate-persistent-notebook-workflows
 - [2025-10-01] [59k] automation-whack-a-mole-debugging
@@ -1190,15 +1333,15 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-09-18] [30k] daily-heuristics-ai-analogues
 - [2025-09-18] [20k] thinking-in-vim-futureproof-philosophy
 - [2025-09-18] [24k] bootstrapping-nixos-philosophy
-- [2025-09-18] [65k] agentic-cli-workflow
 - [2025-09-18] [48k] bootstrapping-nixos-installation-guide
+- [2025-09-18] [65k] agentic-cli-workflow
 - [2025-09-17] [31k] local-git-jupyter-playground
 - [2025-09-17] [17k] unix-bedrock-acceleration-ai
 - [2025-09-17] [17k] mastering-data-pivots-with-python
 - [2025-09-17] [47k] nomadic-rooted-history-tech-stack-pipulate
 - [2025-09-16] [33k] ai-tool-calling-magic-spells-mcp
-- [2025-09-15] [113k] mcp-chronicles-progressive-enhancement
 - [2025-09-15] [55k] sovereign-ai-symbiosis-skill-based
+- [2025-09-15] [113k] mcp-chronicles-progressive-enhancement
 - [2025-09-14] [60k] rule-of-7-self-healing-knowledge-tree
 - [2025-09-14] [54k] python-decorators-importlib-live-session
 - [2025-09-14] [46k] ai-golden-path-first-step-design
@@ -1207,7 +1350,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-09-13] [22k] developer-momentum-light-touch-refactor
 - [2025-09-13] [35k] gui-to-cli-foss-ai-workflow
 - [2025-09-13] [85k] ai-assisted-monolith-to-plugin-refactor
-- [2025-09-13] [34k] normalized-cli-solving-ai-amnesia
+- [2025-09-13] [35k] normalized-cli-solving-ai-amnesia
 - [2025-09-13] [83k] reliable-ai-tool-calling-case-study
 - [2025-09-12] [32k] chip-otheseus-sovereign-ai-blueprint
 - [2025-09-12] [26k] git-branch-takeover-promote-feature-branch.md
@@ -1314,8 +1457,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-05-20] [56k] ai-workflow-automation-living-book
 - [2025-05-19] [26k] core-workflow-helpers-development
 - [2025-05-19] [26k] ai-tools-that-make-tools
-- [2025-05-18] [103k] css-fasthtml-ast-helper-scripts-python
 - [2025-05-18] [135k] refactoring-ai-css-cleanup
+- [2025-05-18] [103k] css-fasthtml-ast-helper-scripts-python
 - [2025-05-16] [30k] llm-code-validation-developer-tools.md
 - [2025-05-16] [51k] user-roles-developer-velocity
 - [2025-05-15] [23k] compounding-craft-future-proof-tech-skills-ai
@@ -1323,7 +1466,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-05-14] [15k] ai-precision-paradox-helpful-code-assistants-astray
 - [2025-05-13] [17k] modular-widget-design-ai-workflow
 - [2025-05-12] [45k] pragmatic-future-proof-software-htmx-python
-- [2025-05-12] [90k] selenium-chrome-download-strategy-pivot-os-default
+- [2025-05-12] [91k] selenium-chrome-download-strategy-pivot-os-default
 - [2025-05-11] [73k] google-login-test-selenium-ai
 - [2025-05-10] [44k] selenium-wire-html-header-capture-coding-log
 - [2025-05-10] [112k] beyond-dom-capturing-full-web-context-selenium-automation
@@ -1337,8 +1480,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-05-06] [13k] seamless-nix-flake-deployments-magic-cookie-auto-update
 - [2025-05-05] [18k] nix-flakes-cure-fragile-jekyll-ruby-setups
 - [2025-05-04] [22k] custom-branding-white-labeling-seo-software
-- [2025-05-04] [16k] cursor-rules-project-workspace-git-solution
 - [2025-05-04] [18k] jekyll-bash-script-swap-template-files-testing
+- [2025-05-04] [16k] cursor-rules-project-workspace-git-solution
 - [2025-05-04] [62k] agentic-coding-wrangling-ai-assistants
 - [2025-05-02] [17k] home-hosting-bots-seo-signals-google-dominance
 - [2025-04-30] [65k] guiding-llms-pipulate-workflow-htmx-patterns
@@ -1377,8 +1520,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-04-17] [22k] github-pages-logfiles
 - [2025-04-17] [30k] ime-mse-psp-tee-sep
 - [2025-04-14] [179k] is-grok-better-than-chatgpt
-- [2025-04-13] [13k] cherry-picking
 - [2025-04-13] [87k] modern-seo-techniques
+- [2025-04-13] [13k] cherry-picking
 - [2025-04-12] [143k] algorithmic-information-architecture-jekyll-ai
 - [2025-04-11] [67k] top-keywords-per-page
 - [2025-04-10] [105k] google-search-console-api-python
@@ -1400,8 +1543,8 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-04-04] [118k] colab-vs-local-jupyter
 - [2025-04-03] [18k] zero-to-clicks-niche-content
 - [2025-04-02] [57k] nixos-appimage
-- [2025-04-01] [10k] cleaning-noteboook-cell-output-git
 - [2025-04-01] [29k] connect-with-botify-workflow
+- [2025-04-01] [10k] cleaning-noteboook-cell-output-git
 - [2025-03-31] [93k] dunning-kruger-deep-research-ai-seo
 - [2025-03-31] [158k] mcp-ai-api-server
 - [2025-03-30] [63k] integrating-llm-plugin-architecture
@@ -1414,7 +1557,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-03-28] [29k] future-proof-seo-nix
 - [2025-03-28] [194k] grok-vs-chatgpt-vs-gemini
 - [2025-03-27] [64k] cursor-ai-jupyter-notebook-cells
-- [2025-03-27] [25k] age-of-ai-vibe-coding
+- [2025-03-27] [26k] age-of-ai-vibe-coding
 - [2025-03-26] [51k] fastlite-todo-app
 - [2025-03-25] [52k] python-plugin-architectures
 - [2025-03-25] [26k] workflows-redirect-fix-attention
@@ -1479,7 +1622,7 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-01-25] [20k] ai-work-sheep-or-shepherds
 - [2025-01-22] [19k] amazon-manufacturer-disintermediation
 - [2025-01-15] [50k] simplifying-state-workflow-refactoring
-- [2025-01-14] [37k] ai-new-era-of-literacy
+- [2025-01-14] [38k] ai-new-era-of-literacy
 - [2025-01-13] [11k] vim-indention-selection
 - [2025-01-12] [117k] breaking-changes-learning-opportunities
 - [2025-01-11] [241k] refactoring-ai-assisted-code
@@ -1492,9 +1635,9 @@ Format: `[date] [size] slug` -- fetch any entry as `https://mikelev.in/futurepro
 - [2025-01-07] [65k] finding-focus-and-flow-in-the-age-of-ai
 - [2025-01-06] [25k] irrepressible-outlier
 - [2025-01-06] [39k] nixos-nvidia-wayland
-- [2025-01-05] [217k] htmx-pipelines-persistent-state
+- [2025-01-05] [218k] htmx-pipelines-persistent-state
 - [2025-01-04] [52k] anti-patterns-best-practices
-- [2025-01-04] [126k] un-externalizing-helper-function
+- [2025-01-04] [127k] un-externalizing-helper-function
 - [2025-01-03] [83k] git-cherry-picking
 - [2025-01-02] [91k] one-card-flow
 - [2025-01-01] [133k] rubber-ducking-with-llm
