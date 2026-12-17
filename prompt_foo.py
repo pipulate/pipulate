@@ -149,6 +149,7 @@ ENABLE_STATIC_ANALYSIS = True
 
 # Payload & Prompt Sizing Guardrails (warn-only; raw file bytes are never truncated)
 TINY_PROMPT_WARN_CHARS = 20
+PROMPT_TOKEN_WARN_THRESHOLD = 80_000
 ITEM_TOKEN_WARN_THRESHOLD = 40_000
 PAYLOAD_TOKEN_WARN_THRESHOLD = 140_000
 
@@ -780,6 +781,84 @@ def _fence_for(text: str) -> str:
     """Return a CommonMark backtick fence strictly longer than any run in text (min 3)."""
     max_run = max((len(m.group(0)) for m in re.finditer(r'`+', text)), default=2)
     return '`' * max(3, max_run + 1)
+
+
+_FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
+_HUMAN_TURN_BOUNDARY_RE = re.compile(r"^(?:\*\*Me\*\*\s*:|##[ \t]+THE AI-EDIT METHOD\b)")
+_AI_TRAIN_FOLD_HEAD_RE = re.compile(
+    r"^#{2,4}[ \t]*(\(([1245])\)[ \t]*(?:PROBES|NEXT CONTEXT|PROMPT|EXTERNAL DELIVERABLES))\b",
+    re.IGNORECASE,
+)
+_PROMPT_SECTION_STOP_RE = re.compile(
+    r"^(?:#{1,6}[ \t]+\S|\*\*(?:Me|Gemini[^*]*|Claude[^*]*|ChatGPT[^*]*|Human|Operator)\*\*\s*:|\*\*[1-5]:[ \t]*(?:BEFORE|AFTER|CHANGE|PROMPT|DELIVERABLE)\*\*|---[ \t]*$)"
+)
+_DELIM_INVERSION_RE = re.compile(r"\*\*(?:`[^`\n]+`|[^*\n`])*`[^`\n]{1,80}\*\*`")
+
+
+def _iter_unfenced_prompt_lines(lines: List[str]) -> List[bool]:
+    """Return a boolean mask (True when line i sits outside CommonMark fenced code blocks)."""
+    unfenced, in_fence, fence_ch, fence_len = [], False, "", 0
+    for raw in lines:
+        s = raw.rstrip("\r\n")
+        if not in_fence:
+            m = _FENCE_OPEN_RE.match(s)
+            if m and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                unfenced.append(False)
+                in_fence, fence_ch, fence_len = True, m.group(1)[0], len(m.group(1))
+                continue
+            unfenced.append(True)
+        else:
+            unfenced.append(False)
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_ch)}{{{fence_len},}}[ \t]*$", s):
+                in_fence, fence_ch, fence_len = False, "", 0
+    return unfenced
+
+
+def find_markdown_delimiter_inversions(prompt_text: str) -> List[Tuple[int, str]]:
+    """Return 1-based (lineno, snippet) for cross-nested `**...`code**`` spans outside code fences."""
+    lines = prompt_text.splitlines(keepends=True)
+    return [
+        (idx, m.group(0))
+        for idx, (raw, is_open) in enumerate(zip(lines, _iter_unfenced_prompt_lines(lines)), start=1)
+        if is_open and (m := _DELIM_INVERSION_RE.search(raw))
+    ]
+
+
+def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
+    """Elide superseded prior-turn AI train sections ((1), (2), (4), trivial (5)) outside disk prompt.md."""
+    lines = prompt_text.splitlines(keepends=True)
+    unfenced = _iter_unfenced_prompt_lines(lines)
+    human_idxs = [i for i, (r, ok) in enumerate(zip(lines, unfenced)) if ok and _HUMAN_TURN_BOUNDARY_RE.match(r)]
+    if not human_idxs:
+        return prompt_text, 0
+    last_human, spans, i, n = human_idxs[-1], [], 0, len(lines)
+    while i < n:
+        if unfenced[i] and (m_hd := _AI_TRAIN_FOLD_HEAD_RE.match(lines[i])):
+            label, num, j = " ".join(m_hd.group(1).split()), m_hd.group(2), i + 1
+            while j < n and not (unfenced[j] and _PROMPT_SECTION_STOP_RE.match(lines[j])):
+                j += 1
+            if j <= last_human and j < n and unfenced[j]:
+                body_s = "".join(lines[i + 1 : j]).strip()
+                if num != "5" or not body_s or re.fullmatch(r"(?i)none\.?", body_s):
+                    spans.append((i, j, label))
+                    i = j
+                    continue
+        i += 1
+    if not spans:
+        return prompt_text, 0
+    merged: List[Tuple[int, int, List[str]]] = []
+    for s_idx, e_idx, lbl in spans:
+        if merged and merged[-1][1] == s_idx:
+            merged[-1] = (merged[-1][0], e_idx, merged[-1][2] + [lbl])
+        else:
+            merged.append((s_idx, e_idx, [lbl]))
+    out, pos = [], 0
+    for s_idx, e_idx, lbls in merged:
+        out.extend(lines[pos:s_idx])
+        out.append(f"> *[Prior AI train scaffolding ({', '.join(lbls)}) elided in compiled payload; full text in disk prompt.md]*\n\n")
+        pos = e_idx
+    out.extend(lines[pos:])
+    return "".join(out), len(spans)
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -2732,6 +2811,7 @@ def main():
     # every compile keeps the default until a hand types it. The TODO that seeded this
     # refused choosing by prompt text: the caller names the lane.
     parser.add_argument('--frame', type=str, choices=('full', 'lean'), default='full', help='What rides ahead of the prompt: full is the complete checklist and five-car train (the default); lean is a reading frame for a question asked of a walk preview; pass it by hand as compile --frame lean.')
+    parser.add_argument('--no-fold-trains', action='store_true', help='Keep superseded prior-turn AI train sections ((1),(2),(4),(5)) un-elided in compiled Prompt.')
     parser.add_argument('--bumper', type=str, default=None, help='Inject a pre-registered bumper matrix from flippers.json (e.g., gold, cat)')
     parser.add_argument('--line-numbers', action='store_true', help='Prefix source lines with line numbers for review/navigation only. Do not use this mode for SEARCH/REPLACE patch generation.')
     parser.add_argument('--extra-prompt', type=str, default=None, help='Extra text to append to the primary prompt content.')
@@ -3241,10 +3321,18 @@ def main():
         })
 
     # 3. Build the prompt and add auto-generated context
+    raw_prompt_tokens = count_tokens(prompt_content)
+    if delim_invs := find_markdown_delimiter_inversions(prompt_content):
+        inv_lns = ", ".join(str(ln) for ln, _ in delim_invs[:4])
+        inv_more = f" (+{len(delim_invs) - 4} more)" if len(delim_invs) > 4 else ""
+        logger.print(f"⚠️  MARKDOWN DELIMITER INVERSION ({prompt_source}): {len(delim_invs)} cross-nested `**` span(s) on line(s) {inv_lns}{inv_more} — run \\f in Neovim before publishing.")
+    compiled_prompt_content, folded_train_sections = (
+        fold_superseded_ai_trains(prompt_content) if (args.frame == "full" and not args.no_fold_trains) else (prompt_content, 0)
+    )
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
-        prompt_content,
+        compiled_prompt_content,
         context_only=args.context_only,
         list_arg=args.list,
         tool_roster_content=tool_roster_content,
@@ -3484,7 +3572,11 @@ def main():
         builder.add_auto_context("Live Origin Wire Telemetry", f"{wire_label}\n{fence}text\n{raw_wire}\n{fence}")
 
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
-    user_prompt_tokens = count_tokens(prompt_content)
+    user_prompt_tokens = count_tokens(compiled_prompt_content)
+    if folded_train_sections:
+        logger.print(f"🪶 Folded {folded_train_sections} superseded AI train section(s) in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
+    if raw_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
+        logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} is {raw_prompt_tokens:,} raw tokens ({len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
     for f in processed_files_data:
         if f['tokens'] >= ITEM_TOKEN_WARN_THRESHOLD:
             rel_lbl = os.path.relpath(f['path'], REPO_ROOT) if f['path'].startswith(REPO_ROOT) else f['path']
@@ -3554,8 +3646,9 @@ def main():
         # what actually ships, and "what do I cut to fit" can see the prompt too.
         prompt_section = builder.all_sections.get("Prompt")
         if prompt_section:
+            p_tok_lbl = f"{user_prompt_tokens:,} tok, folded from {raw_prompt_tokens:,}" if folded_train_sections else f"{user_prompt_tokens:,} tok"
             ledger_rows.append({
-                'label': f"PROMPT ({prompt_source}: {user_prompt_tokens:,} tok + {args.frame} frame)",
+                'label': f"PROMPT ({prompt_source}: {p_tok_lbl} + {args.frame} frame)",
                 'tokens': prompt_section.get('tokens', 0),
                 'bytes': len(prompt_section.get('content', '').encode('utf-8'))
             })
