@@ -196,7 +196,8 @@ def extract_weebo_brief(meta: dict, body_text: str = "") -> list[dict]:
     """Combine inline `[[[weebo:...]]]` cues and `weebo_N_*` frontmatter keys with local enrollment status."""
     enrolled_low = {s.lower() for s in _enrolled_weebo_stems(limit=100)}
     cues = extract_weebo_cues(body_text)
-    n_slots = max(len(cues), 2 if (meta or {}).get("weebo_1_search") or (meta or {}).get("weebo_2_search") else 0)
+    fm_slots = [int(m.group(1)) for k in (meta or {}) if (m := re.match(r"^weebo_(\d+)_(?:cue|search)$", str(k)))]
+    n_slots = max([len(cues), *fm_slots, 0])
     rows = []
     for idx in range(n_slots):
         slot = idx + 1
@@ -405,21 +406,22 @@ def build_extraction_prompt(md_path: Path) -> dict:
         "3-VOICE PUPPET-THEATER MARKDOWN CONTRACT (ENCLOSE ENTIRE REPLY IN ONE ```markdown FENCE):\n"
         f"- Total spoken length: strictly {STORYTIME_MIN_WORDS}–{STORYTIME_MAX_WORDS} words (~6–8 min between 20-min breaks).\n"
         "- Zero fenced code blocks and zero unexplained internal repo filenames inside the story.\n"
-        "- Start with YAML frontmatter (`title`, `article_id: " + f"{aid}`, `ticker_tag: \"{suggested_tag}\"` [or a sharper 1–2 word uppercase topic <=18 chars], `jukebox_coin: true`, `source_url: {canon_url}`, `layout: post`, plus the 6 single-line double-quoted `weebo_1_*` / `weebo_2_*` sourcing keys below using single quotes inside strings).\n"
-        "- OPERATION WEEBO (2 VISUAL BLIP / PORTRAIT CUES — 1 PRE-INTERMISSION, 1 POST-INTERMISSION):\n"
+        "- Start with YAML frontmatter (`title`, `article_id: " + f"{aid}`, `ticker_tag: \"{suggested_tag}\"` [or a sharper 1–2 word uppercase topic <=18 chars], `jukebox_coin: true`, `source_url: {canon_url}`, `layout: post`, plus single-line double-quoted `weebo_N_*` sourcing keys for each Weebo cue below using single quotes inside strings).\n"
+        "- OPERATION WEEBO (2+ VISUAL BLIP / DIAGRAM / PORTRAIT CUES — SENSORY BRACKETING):\n"
         "  Honeybot airs a Midpoint Showcase intermission halfway through each episode, and pops frameless\n"
         "  X11 overlays over the HUD without interrupting speech whenever it hits a standalone `[[[weebo:<slug>:<sec>]]]` line.\n"
-        "  Place EXACTLY 2 standalone `[[[weebo:<slug>:<sec>]]]` lines (blank line above and below, never inline in a sentence):\n"
-        "    1. Pre-Intermission Cue #1 (in Act 1–2, BEFORE midpoint): `[[[weebo:<pre-slug>:<sec>]]]`\n"
-        "    2. Post-Intermission Cue #2 (in Act 3–4, AFTER midpoint): `[[[weebo:<post-slug>:<sec>]]]`\n"
+        "  Place 2 or more standalone `[[[weebo:<slug>:<sec>]]]` lines (default 2: at least 1 BEFORE midpoint and 1 AFTER midpoint;\n"
+        "  3–6 welcome on visually or culturally dense episodes), ALWAYS blank-line-isolated immediately ABOVE the `**Me**:` or\n"
+        "  `**Gemini**:` speaker turn they illustrate (never inline, and never trailing below the turn after the point has passed):\n"
+        "    1. Pre-Intermission Cue(s) (Act 1–2, immediately above the target turn): `[[[weebo:<pre-slug>:<sec>]]]`\n"
+        "    2. Post-Intermission Cue(s) (Act 3–4, immediately above the target turn): `[[[weebo:<post-slug>:<sec>]]]`\n"
         "  Choose the sharpest Content-ID-safe visual archetype for each beat (enrolled local stems if fitting: " + f"{enrolled_hint}; else mint descriptive kebab-case slugs):\n"
         "    • `blip_meme` (1.8–2.5s silent): 1997 *Flubber* 'Weebo' barely-a-blip visual pun or reaction ('did I just see that?'\n"
         "      transformative fair-use / public-domain / Prelinger / Wikimedia / silent-era gag — zero copyrighted audio).\n"
-        "    • `literal_photo` (3.5–5.0s PNG/JPEG): Real human builders or historical artifacts behind the ideas — e.g. when\n"
-        "      RFC 9110 or RFC 9111 is discussed, feature the 3 IETF HTTP specification authors: Roy Fielding, Mark Nottingham,\n"
-        "      and Julian Reschke (`[[[weebo:rfc-authors-trio:4.5]]]`), or inventors/patents named in the seed (Margaret E. Knight,\n"
-        "      Norbert Wiener, Claude Shannon, Wilbur & Orville Wright's 1901 wind-tunnel balance).\n"
-        "  Record your sourcing brief in YAML frontmatter (single-line double-quoted strings, never spoken aloud):\n"
+        "    • `literal_photo` (3.5–5.0s portraits, or 12.0–15.0s data charts/diagrams): Real human builders, charts, or historical\n"
+        "      artifacts behind the ideas — e.g. `[[[weebo:google-pincer:15.0]]]` for 32-month Search Console proof, or Roy Fielding,\n"
+        "      Mark Nottingham, and Julian Reschke (`[[[weebo:rfc-authors-trio:4.5]]]`), Margaret E. Knight, Norbert Wiener, Claude Shannon.\n"
+        "  Record your sourcing brief in YAML frontmatter for every cue `N` (`1..k`, single-line double-quoted strings, never spoken aloud):\n"
         "    `weebo_1_cue: \"[[[weebo:<pre-slug>:<sec>]]]\"`, `weebo_1_kind: \"blip_meme|literal_photo\"`, `weebo_1_search: \"<2-3 exact Wikimedia/Prelinger/image search queries + comedic/pedagogical beat>\"`\n"
         "    `weebo_2_cue: \"[[[weebo:<post-slug>:<sec>]]]\"`, `weebo_2_kind: \"literal_photo|blip_meme\"`, `weebo_2_search: \"<2-3 exact search queries (e.g. 'Roy Fielding' 'Mark Nottingham' 'Julian Reschke' IETF HTTP) + beat>\"`\n"
         "- Prologue (`## Setting the Stage: Context for the Curious Book Reader`): 1–2 short paragraphs\n"
