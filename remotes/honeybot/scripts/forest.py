@@ -298,6 +298,16 @@ ARCHIVED_STATION_BEADS = {
         ],
         ticker="QAMY.AI | SUNPUG.IO",
     ),
+    "pincer": _make_station_bead(
+        "THE GOOGLE\nPINCER",
+        "Thirty-two months of Search Console charts stacked against thirty-three thousand verified two-hundred O K Googlebot wire logs.",
+        ("MEDIA", {"path": "google-pincer", "duration": 28.0, "overlay": True}),
+        [
+            "Top chart: organic search climbed to four-point-five thousand clicks before an April twenty-seventh cliff cut ninety percent overnight while our origin server kept serving verified Googlebot zero four-oh-three blocks.",
+            "Bottom chart: eighteen months later, impressions surged past two thousand a day at an improved average rank of sixteen-point-five, yet clicks stayed starved at zero-point-five percent while paying Kagi engineers clicked more than twice as much across just four posts.",
+        ],
+        ticker="SUNPUG.IO | MIKELEV.IN",
+    ),
     "menu": _make_station_bead(
         "STORY\nMENU",
         "Here is the live A.I. Fishtank Story-Time menu.",
