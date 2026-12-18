@@ -114,14 +114,27 @@ def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, p
     return cues
 
 
+GOOGLE_PINCER_BEAD = _make_station_bead(
+    "THE GOOGLE\nPINCER",
+    "You are watching the live pulse of a one-person closet e-commerce server — the same fundamentals as a Shopify store, owned end-to-end by one D I Y builder exposing thirty-two months of Google Search Console receipts.",
+    ("MEDIA", {"path": "google-pincer", "duration": 28.0, "overlay": True}),
+    [
+        "Top chart: organic search climbed to four-point-five thousand clicks before an April twenty-seventh cliff cut ninety percent overnight — even while our S Q Lite logs prove verified Googlebot received thirty-three thousand seven hundred clean two-hundred O K pages and zero four-oh-three blocks.",
+        "Bottom chart: eighteen months later, impressions surged past two thousand a day at an improved rank of sixteen-point-five, yet clicks stayed starved at zero-point-five percent while paying Kagi engineers clicked more than twice as much across just four posts.",
+    ],
+    post_linger=2,
+    ticker="SUNPUG.IO | MIKELEV.IN/TIP",
+)
+
 # --- ACTIVE LINEAR-ARC STATION SEGMENTS ---
 # Paired with score.py's OVERTURE (Beat 1) and MIDPOINT INTERMISSION (Beat 4):
 #   Beat 1 (0%)   : OVERTURE — Around-the-HUDs stage & cast introduction
 #   Beat 2 (+7m)  : Bead 0 — RFC 9110 MARKDOWN (:overview data proof + 911 LLM Optics teaser)
 #   Beat 3 (+14m) : Bead 1 — 911 LLM OPTICS (FOSS "Screaming Frog for the Age of AI" live showcase @ SunPug.io)
-#   Beat 4 (50%)  : MIDPOINT INTERMISSION — Around-the-HUDs stage & cast refresh
-#   Beat 5a (+7m) : Bead 2 — DOM TRAPDOOR JS EXECS (:bimodal JS hydration proof)
-#   Beat 5b (+14m): Bead 3 — SEOS ASSEMBLE! (white_rabbit -> RFC 9110/9111 Edge readiness @ SunPug.io)
+#   Beat 4 (+21m) : Bead 2 — THE GOOGLE PINCER (32-mo Search Console diptych + 1-person DIY closet e-commerce pulse)
+#   Beat 5 (50%)  : MIDPOINT INTERMISSION — Around-the-HUDs stage & cast refresh
+#   Beat 6a (+7m) : Bead 3 — DOM TRAPDOOR JS EXECS (:bimodal JS hydration proof)
+#   Beat 6b (+14m): Bead 4 — PRIMARY FEED 1-2-3 (white_rabbit -> RFC 9110/9111 Edge readiness @ SunPug.io)
 STATION_SEGMENTS = [
     _make_station_bead(
         "RFC 9110\nMARKDOWN",
@@ -143,6 +156,7 @@ STATION_SEGMENTS = [
         ),
         ("OPTICS_SLOT", {"handshake_wait": 12.0, "claim_grace": 40.0, "timeout": 180.0}),
     ],
+    GOOGLE_PINCER_BEAD,
     _make_station_bead(
         "DOM TRAPDOOR\nJS EXECS",
         "Live wire report: do A I bots execute JavaScript?",
@@ -297,16 +311,7 @@ ARCHIVED_STATION_BEADS = {
         ],
         ticker="QAMY.AI | SUNPUG.IO",
     ),
-    "pincer": _make_station_bead(
-        "THE GOOGLE\nPINCER",
-        "Thirty-two months of Search Console charts stacked against thirty-three thousand verified two-hundred O K Googlebot wire logs.",
-        ("MEDIA", {"path": "google-pincer", "duration": 28.0, "overlay": True}),
-        [
-            "Top chart: organic search climbed to four-point-five thousand clicks before an April twenty-seventh cliff cut ninety percent overnight while our origin server kept serving verified Googlebot zero four-oh-three blocks.",
-            "Bottom chart: eighteen months later, impressions surged past two thousand a day at an improved average rank of sixteen-point-five, yet clicks stayed starved at zero-point-five percent while paying Kagi engineers clicked more than twice as much across just four posts.",
-        ],
-        ticker="SUNPUG.IO | MIKELEV.IN",
-    ),
+    "pincer": GOOGLE_PINCER_BEAD,
     "menu": _make_station_bead(
         "STORY\nMENU",
         "Here is the live A.I. Fishtank Story-Time menu.",
