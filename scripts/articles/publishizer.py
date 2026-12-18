@@ -482,6 +482,7 @@ def main():
     common.add_standard_arguments(parser)
     parser.add_argument('-m', '--keys', type=str, help="Pass a comma-separated list of keys for rotation")
     parser.add_argument('-v', '--verbose', action='store_true', help="Verbose output (show routine announcements and individual file syncs).")
+    parser.add_argument('--finalize-editions', action='store_true', help="Pre-publish pass: render new Norma MP3s, sync Good-Read editions, refresh post_nav.json, and update brain.zip.")
 
     args = parser.parse_args()
     
@@ -515,6 +516,24 @@ def main():
         extra_args.extend(['-k', args.key])
     if args.keys:
         extra_args.extend(['-m', args.keys])
+    if args.finalize_editions:
+        fin_start = time.time()
+        brand_markdown_files(target_path, verbose=args.verbose)
+        if target_path.is_dir():
+            import stamp_article_ids
+            id_res = stamp_article_ids.apply_article_id_plan(target_path, preserve_mtime=True)
+            if not id_res["ok"]:
+                print(f"❌ Article ID integrity error in {target_path} ({id_res['error']}).")
+                sys.exit(1)
+        if str(target_key) == "1" and target_path.is_dir():
+            import audioizer
+            audioizer.sync_audio_studio(target_path, mode="norma")
+        import good_reads_sieve
+        good_reads_sieve.sync_good_read_editions(target_key, target_path, verbose=args.verbose)
+        run_step("generate_post_nav.py", target_key, extra_args, verbose=args.verbose)
+        build_brain_archive(target_key, target_path, verbose=args.verbose)
+        print(f"✨ Finalized editions, audio nav & 2nd Brain in {time.time() - fin_start:.2f}s.")
+        return
 
     # 1.5 THE BRANDING SWEEP (Run this right before the JIU-JITSU Sweep!)
     brand_markdown_files(target_path, verbose=args.verbose)

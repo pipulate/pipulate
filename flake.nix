@@ -3065,6 +3065,8 @@ print('AI:\n', r.ai)
             if ! "$PIPULATE_ROOT/.venv/bin/python" "$PIPULATE_ROOT/scripts/articles/googledocizer.py" -t 1 --yes $GDOCS_SCOPE; then
                 echo "⚠️  Google Docs sync failed; continuing deployment anyway."
             fi
+            echo "🎭 [1.5/5] Editions & Audio Nav: Finalizing Norma MP3, 3-Version Chooser & post_nav.json..."
+            "$PIPULATE_ROOT/.venv/bin/python" "$PIPULATE_ROOT/scripts/articles/publishizer.py" -t 1 --finalize-editions
 
             echo "🚀 [2/5] Payload Delivery: Committing and Pushing $TARGET_REPO..."
             "$PIPULATE_ROOT/.venv/bin/python" -c "import sys; sys.path.insert(0, '$PIPULATE_ROOT/scripts/articles'); import common; common.ensure_indexnow_key_file('1')" || true
