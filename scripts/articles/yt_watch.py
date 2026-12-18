@@ -1504,28 +1504,38 @@ def _ytlog_ts():
 
 
 def parse_ytmax_mode(raw_spec=None) -> tuple:
-    """Return (mode, odds, asset_spec) for Max Headroom popups; defaults to ('off', 0, '') when unset."""
+    """Return (mode, odds, asset_spec) for Max Headroom popups; defaults to ('skinner', 12, 'mike-headroom') when unset."""
     if raw_spec is not None:
         raw = str(raw_spec).strip()
     else:
         vault_val = _load_vault_env().get("PIPULATE_YTWATCH_WEEBO", "").strip()
         raw = vault_val if vault_val else os.environ.get("PIPULATE_YTWATCH_WEEBO", "").strip()
     low = raw.lower()
-    if low in ("", "0", "off", "false", "none", "no", "stop", "mute", "disable", "disabled"):
+    if not low:
+        return ("skinner", 12, "mike-headroom")
+    if low in ("0", "off", "false", "none", "no", "stop", "mute", "disable", "disabled"):
         return ("off", 0, "")
     if low in ("1", "on", "true", "yes", "auto", "always", "enable", "enabled"):
-        return ("on", 1, "auto")
+        return ("on", 1, "mike-headroom")
     if low in ("skinner", "random", "slot", "vegas"):
-        return ("skinner", 12, "auto")
+        return ("skinner", 12, "mike-headroom")
     m = re.match(r"^(?:1[:/]|vr-?)?(\d+)$", low)
     if m:
         n = int(m.group(1))
         if n <= 0:
             return ("off", 0, "")
         if n == 1:
-            return ("on", 1, "auto")
-        return ("skinner", n, "auto")
+            return ("on", 1, "mike-headroom")
+        return ("skinner", n, "mike-headroom")
     return ("asset", 1, raw)
+
+
+def should_roll_skinner_headroom(prev_viewers: int, cur_viewers: int, clear_max: int = YT_VIEWER_CLEAR_MAX, is_live: bool = True) -> bool:
+    """True strictly when live viewers cross upward from baseline (<= max(1, clear_max)) into >= 2."""
+    if not is_live or int(clear_max) < 0:
+        return False
+    baseline = max(1, int(clear_max))
+    return int(prev_viewers) <= baseline < int(cur_viewers)
 
 
 def _sync_honeybot_no_max_sentinel(is_off: bool) -> bool:
@@ -1555,9 +1565,9 @@ def manage_ytmax_toggle(arg="status", dry_run=False) -> int:
             "OFF (viewer telemetry active, Max popups suppressed)"
             if mode == "off"
             else (
-                f"SKINNER BOX VR-{odds} (1-in-{odds} random payout per viewer +1)"
+                f"SKINNER BOX VR-{odds} (1-in-{odds} random payout on <=1 -> >=2 baseline ascent)"
                 if mode == "skinner"
-                else (f"ON (1:1 every viewer +1, asset={asset})"))
+                else (f"ON (1:1 on <=1 -> >=2 baseline ascent, asset={asset})"))
         )
         hb_sentinel = "UNKNOWN (dry-run)"
         if not dry_run:
@@ -2591,7 +2601,8 @@ def run_youtube_watch(
         if not greet_res.get("chime"):
             _play_honeybot_stream_chime("up", enabled=ding)
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
-        _trigger_ytwatch_weebo()
+        if should_roll_skinner_headroom(prev_viewers, state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"]):
+            _trigger_ytwatch_weebo()
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
         drop_ph0 = _resolve_drop_phase(str(persisted.get("hb_stage_article") or ""))
         _play_honeybot_stream_chime("down", enabled=ding)
@@ -2711,7 +2722,8 @@ def run_youtube_watch(
                     if not greet_res.get("chime"):
                         _play_honeybot_stream_chime("up", enabled=ding)
                     print(f"[{_ytlog_ts()}] ⚡ [FAST VIEWER +{fast_v - prev_viewers}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
-                    _trigger_ytwatch_weebo()
+                    if should_roll_skinner_headroom(prev_viewers, fast_v, _resolve_yt_clear_max(clear_max), True):
+                        _trigger_ytwatch_weebo()
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
                     drop_ph = _resolve_drop_phase(hb_stage_article)
@@ -2789,7 +2801,8 @@ def run_youtube_watch(
                 if state["is_live"] and not greet_res.get("chime"):
                     _play_honeybot_stream_chime("up", enabled=ding)
                 print(f"[{_ytlog_ts()}] 📈 [VIEWER +{viewers - prev_viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
-                _trigger_ytwatch_weebo()
+                if should_roll_skinner_headroom(prev_viewers, viewers, _resolve_yt_clear_max(clear_max), state["is_live"]):
+                    _trigger_ytwatch_weebo()
             elif viewers < prev_viewers:
                 last_activity_ts = now
                 drop_ph = _resolve_drop_phase(hb_stage_article) if state["is_live"] else ""
