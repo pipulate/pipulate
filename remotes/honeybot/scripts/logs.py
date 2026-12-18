@@ -777,7 +777,7 @@ GOOGLE_IP_PREFIXES = (
 )
 _COMPAT_BOT_RE = re.compile(r"compatible;\s*([A-Za-z0-9._-]+)", re.IGNORECASE)
 _KEYWORD_BOT_RE = re.compile(
-    r"\b([A-Za-z0-9._-]*(?:bot|spider|crawler|agent|radar|worker|mcp|research|scraper|fetcher|inspector|archiver|httpx|requests|axios|curl|wget|aiohttp|urllib|go-http-client|python)[A-Za-z0-9._-]*)",
+    r"\b([A-Za-z0-9._-]*(?:bot|spider|crawler|agent|radar|worker|mcp|research|scraper|fetcher|inspector|archiver|keenable|headlesschrome|playwright|puppeteer|phantomjs|httpx|requests|axios|curl|wget|aiohttp|urllib|go-http-client|python)[A-Za-z0-9._-]*)",
     re.IGNORECASE,
 )
 _LEADING_AGENT_RE = re.compile(r"^([A-Za-z0-9._-]+?)(?:/[\d.]+|\s+\(|\s*$)")
@@ -858,6 +858,44 @@ LOG_PATTERN = re.compile(
     r'"(?P<referrer>.*?)" "(?P<ua>.*?)"(?: Accept:"(?P<accept>.*?)" MarkdownServed:(?P<md>\d))?'
     r'(?: Host:"(?P<host>.*?)")?(?: Sig:"(?P<sig>.*?)")?'
 )
+_NGINX_HEX_RUN_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2})+")
+_HTTP_PROTO_TAIL_RE = re.compile(r"\s+HTTP/\d(?:\.\d)?$", re.IGNORECASE)
+_HTTP_VERB_HEAD_RE = re.compile(r"^([A-Z]{2,16})\s+(.*)$")
+
+
+def unescape_nginx_hex(text_s: str) -> str:
+    """Decode printable UTF-8 Nginx \\xHH runs while keeping control/invalid bytes escaped."""
+    s = str(text_s or "")
+    if "\\x" not in s and "\\X" not in s:
+        return s
+    def _dec(m):
+        raw_b = bytes.fromhex(m.group(0).replace("\\x", "").replace("\\X", ""))
+        try:
+            dec = raw_b.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return m.group(0)
+        return "".join("%20" if ch == " " else (ch if ch.isprintable() else "".join(f"\\x{b:02X}" for b in ch.encode("utf-8"))) for ch in dec)
+    return _NGINX_HEX_RUN_RE.sub(_dec, s)
+
+
+def normalize_nginx_request(request_str: str, status_code: int = 0) -> tuple[str, str, str]:
+    """Return (method, clean_target, anomaly_badge) collapsing TLS-on-80/binary dumps & decoding UTF-8 paths."""
+    req = str(request_str or "").strip()
+    if not req:
+        return "???", "/", ""
+    if req.startswith(("\\x16\\x03", "\\x80")) or "\\x16\\x03" in req[:24]:
+        return "TLS", "/[tls-clienthello-on-http-port-80]", "🔒 TLS-ON-HTTP:80"
+    body = _HTTP_PROTO_TAIL_RE.sub("", req)
+    m_verb = _HTTP_VERB_HEAD_RE.match(body)
+    if not m_verb:
+        if "\\x" in req or int(status_code or 0) == 400:
+            return "BIN", "/[malformed-binary-probe]", "🧱 BINARY-PROBE:400"
+        parts = body.split(None, 1)
+        return ("???", unescape_nginx_hex(parts[0]), "") if len(parts) == 1 else (parts[0][:12], unescape_nginx_hex(parts[1]), "")
+    method, raw_target = m_verb.group(1), m_verb.group(2).strip()
+    if "\\x16\\x03" in raw_target[:24]:
+        return "TLS", "/[tls-clienthello-on-http-port-80]", "🔒 TLS-ON-HTTP:80"
+    return method, (unescape_nginx_hex(raw_target).replace(" ", "%20") or "/"), ""
 
 class SonarApp(App):
     """The Cybernetic HUD (Dual-Panel Edition)."""
@@ -1727,17 +1765,16 @@ class SonarApp(App):
         return f"tip:{sku.lower()}", f"🪙 {kind}:{lbl}"
 
     def is_verified_tip_intent(self, clean_path, status_code=302, ua_str="", referrer_str="", accept_str=""):
-        """True for referred human clicks (?src=/Referer/?tag=) and JSON/Live-RAG agent handoffs; False for cold link prefetchers."""
-        st = int(status_code or 0)
-        wants_json = st == 200 or "application/json" in (accept_str or "").lower()
+        """True for referred human clicks (?src=/Referer/?tag=) and explicit Live-RAG/CLI JSON tests; False for crawlers & prefetchers."""
+        wants_json = "application/json" in (accept_str or "").lower()
         rag_src, _ = self.detect_live_rag_agent(ua_str)
         if rag_src:
-            return True
-        if self.detect_bot_token(ua_str):
             return wants_json
         has_tag = bool(re.search(r"(?:^|[?&])tag=[A-Za-z0-9]{1,6}(?:$|[&])", clean_path or ""))
         if _CLI_PIPE_UA_RE.search(ua_str or ""):
             return bool(wants_json or has_tag)
+        if self.detect_bot_token(ua_str) or (db and hasattr(db, "is_likely_human_ua") and not db.is_likely_human_ua(ua_str)):
+            return False
         if wants_json or has_tag:
             return True
         ref = (referrer_str or "").strip()
@@ -1857,7 +1894,8 @@ class SonarApp(App):
             tok = m_kw.group(1).strip(";/() ")
             if tok.lower() not in ("mozilla", "applewebkit", "safari", "chrome", "gecko", "khtml", "mobile"):
                 return tok
-        return None
+        m_url = re.search(r"\+https?://(?:www\.|bot\.|crawler\.)?([A-Za-z0-9-]+)\.[A-Za-z]{2,}", s, re.IGNORECASE)
+        return m_url.group(1) if m_url else None
 
     def stylize_agent(self, agent_str, is_spoof=False, is_verified=False, bot_token=None):
         """Converts a raw UA string into a Rich Text object with highlights."""
@@ -2172,14 +2210,9 @@ class SonarApp(App):
         except Exception:
             return Text("unknown-ip", style="dim cyan")
 
-    def parse_request(self, request_str):
-        try:
-            parts = request_str.split()
-            if len(parts) >= 2:
-                return parts[0], parts[1]
-            return "???", request_str
-        except:
-            return "???", request_str
+    def parse_request(self, request_str, status_code=0):
+        method, clean_target, _ = normalize_nginx_request(request_str, status_code=status_code)
+        return method, clean_target
 
     def format_host_domain(self, raw_host):
         """Normalize Nginx $host into a Proper-Noun display domain with trailing slash without leaking raw IP headers."""
@@ -2245,8 +2278,8 @@ class SonarApp(App):
                 # Persist to DB
                 if db:
                     try:
-                        # Extract path and strip query strings to prevent DB bloat
-                        raw_path = data['request'].split()[1] if len(data['request'].split()) > 1 else data['request']
+                        # Normalize method/path (collapsing TLS-on-80 dumps & decoding printable UTF-8 \xHH runs)
+                        req_method, raw_path, _ = normalize_nginx_request(data['request'], int(data['status']))
                         
                         # SELECTIVE QUERY STRING PRESERVATION
                         # We keep the ?src= tracking dyes (including social campaign referrals) for attribution
@@ -2270,7 +2303,6 @@ class SonarApp(App):
                                 clean_path += "?src=content_neg"
 
                         clean_sig = self.clean_sig_agent(data.get('sig'))
-                        req_method = data['request'].split()[0] if len(data['request'].split()) >= 2 else "GET"
                         is_pirate_req = self.detect_pirate_probe(clean_path, int(data['status']), data.get('ua'), method_str=req_method)
                         raw_ref = data.get('referrer')
                         norm_ext = normalize_external_referrer(raw_ref, raw_path) if (not raw_ref or raw_ref == '-') else None
@@ -2376,7 +2408,7 @@ class SonarApp(App):
         elif 400 <= status < 500: status_style = "bold #ffae42"
         else: status_style = "white on red"
 
-        method, path = self.parse_request(data['request'])
+        method, path, proto_badge = normalize_nginx_request(data['request'], status_code=status)
         ua = data['ua']
         is_pirate = self.detect_pirate_probe(path, status, ua, method_str=method)
         _, term_badge = self.detect_terminal_action(
@@ -2430,6 +2462,8 @@ class SonarApp(App):
         text.append("  ") # Just space
         if is_pirate:
             text.append("[🏴‍☠️ PIRATE] ", style="bold bright_white on #b00020")
+        if proto_badge:
+            text.append(f"[{proto_badge}] ", style="bold black on #ffae42")
         if status == 418:
             text.append("[🫖 418:RICKROLLED] ", style="bold black on #ffb300")
         elif is_pirate and status in (301, 302, 307, 308):
@@ -2447,7 +2481,7 @@ class SonarApp(App):
             ):
                 text.append(f"[{tip_badge}] ", style="bold black on #ffd700")
             else:
-                prefetch_lbl = tip_badge.replace("🪙 TIP:", "🔎 TIP-PREFETCH:")
+                prefetch_lbl = tip_badge.replace("🪙 AGENT-TIP:", "🔎 TIP-PREFETCH:").replace("🪙 TIP:", "🔎 TIP-PREFETCH:")
                 text.append(f"[{prefetch_lbl}] ", style="dim #94a3b8")
         _, rag_label = self.detect_live_rag_agent(ua)
         if rag_label:
