@@ -7,7 +7,7 @@ GIT_DIR="/home/mike/git/mikelev.in.git"
 WORK_TREE="/home/mike/www/mikelev.in"
 
 featured_story_id() {
-  python3 -c 'import sys; sys.path.insert(0, "/home/mike/www/mikelev.in/scripts"); import content_loader; f = content_loader.get_featured_article_id(); print("|".join(str(x) for x in f) if f else "")' 2>/dev/null || true
+  python3 -c 'import pathlib, sys; sys.path.insert(0, "/home/mike/www/mikelev.in/scripts"); import content_loader; f = content_loader.get_featured_article_id(); fn = str(f[-1]) if f else ""; tag = "norma" if (fn and (pathlib.Path("/home/mike/www/mikelev.in/_posts/_abstracts") / fn).is_file()) else "raw"; print("|".join([*(str(x) for x in f), tag]) if f else "")' 2>/dev/null || true
 }
 
 echo "🎯 [Hook] Received Push. Deploying..."

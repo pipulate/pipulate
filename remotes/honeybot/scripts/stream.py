@@ -181,24 +181,22 @@ PITCH_INTERVAL = 420        # 7-minute Copper grid: hits Markdown -> White Rabbi
 
 # Spoken cleanly (no UPDATING card, no tick.wav) when a new featured Storytime
 # article finishes building on Honeybot. Edit/audition on Prime with `ytoutro`.
-STANDBY_INTRO_LINE = "A new story was just published, and this story will now be coming to an end."
+STANDBY_INTRO_LINE = "Breaking news! A new story was just published, and this episode of Story-Time is wrapping up so the new episode can begin."
 
 STANDBY_MAINTENANCE_LINE = (
     "Minor maintenance is occurring and this article will continue reading in a moment..."
 )
 
 STANDBY_LOOP_LINES = (
-    "To hear the next article, visit YouTube dot com slash M I K E L E V I N slash live. "
-    "If you want someone else to hear something totally new along with you, this is when you should forward it to them. "
-    "If you get there too soon you might have to wait a bit and hit refresh to see the new live-stream appear, but it will be worth it. ",
-    "If you are actually here seeing this live-performance wrapping up at the time of first broadcast, then you are seeing something brand new. ",
-    "None of this is trained into the parametric memory of today's frontier models, meaning this is genuinely new information per Claude Shannon's second famous paper, A Mathematical Theory of Communication, in which he would tell you that anything that can be produced by prompting an A I that is built from its existing weights is not information. It is noise. ",
+    "To catch the brand-new episode from the top, rejoin right now at YouTube.com/MikeLevin/live — that is YouTube dot com slash M I K E L E V I N slash live. "
+    "If you want someone else to hear something genuinely new alongside you, forward that permanent live link right now; if you arrive during the stream rollover, give it a quick refresh and the new broadcast will appear. ",
+    "If you are actually here seeing this live performance wrap up at the moment of first broadcast, you are witnessing primary research before it ever enters an A I training run. ",
+    "None of this is trained into the parametric memory of today's frontier models, meaning this is genuinely new information per Claude Shannon's landmark paper, A Mathematical Theory of Communication, where anything an A I regurgitates purely from frozen weights is zero-bit noise. ",
     "This live-broadcast and the articles being read here are not that. "
     "The author is macheteing his way through the Noosphere of things being experimentally done for maybe the first time ever. ",
     "This is The Signal. "
-    "It may not be apparent to you right now, but this is the most unique thing you will see today, and if you tune in again later, then the next one will be the same -- and by that I mean different and equally new. "
-    "Grab your own self-replicating Sun Pug free at SunPug.io, forward this broadcast to one sharp builder who needs it, and join the Founding 1,000 on Discord at mikelev.in/discord. "
-    "Welcome to The Information. ",
+    "If this episode earned its keep, drop a five-dollar coin in the tip jar at mikelev.in/tip, validate everything inside your own A I with mikelev.in/brain.zip, grab the free toolkit at SunPug.io, and join the Founding 1,000 at mikelev.in/discord. "
+    "See you in moments at YouTube.com/MikeLevin/live — welcome to The Information. ",
 )
 
 
@@ -663,9 +661,9 @@ _HOST_TRANSIENT_RE = (
     "chat takeover", "switching now to story", "you can take control",
     "a new story was just published", "receiving updates", "minor maintenance", "signal check", "the article currently",
     "now i read", "resuming storytime", "returning to storytime", "notes from the wire",
-    "breaking news", "to hear the next article",
+    "breaking news", "to hear the next article", "to catch the brand-new",
     "if you are actually here", "none of this is trained", "this live-broadcast",
-    "this is the signal",
+    "this is the signal", "see you in moments",
 )
 
 
@@ -3398,8 +3396,11 @@ def dispatch_cue(command, content, env, profile_dir, pace_say=True):
             time.sleep(0.2)
             if say_text:
                 narrator.play_raw(raw_path, fallback_text=say_text)
-                narrator.queue.join()
-                if linger > 0:
+                if not _in_live_message and not narrator.exclusive_mode.is_set():
+                    wait_for_voice_or_live_interrupt(env, profile_dir)
+                else:
+                    narrator.queue.join()
+                if linger > 0 and not has_pending_update() and not has_restart_pending():
                     time.sleep(linger)
             else:
                 time.sleep(min(hold, max(2.5, linger)))
@@ -3667,17 +3668,34 @@ _active_featured_id = None
 _in_new_story_wrapup = False
 
 
+_announced_featured_sig = None
+_pending_wrapup_tk = ""
+
+
+def _current_storytime_signature(feat_id=None):
+    """Return (*featured_article_id, 'norma'|'raw') so raw->Norma upgrades and pre-bell checkouts never slip past."""
+    fid = get_featured_article_id() if feat_id is None else feat_id
+    if not fid:
+        return None
+    tup = tuple(fid) if isinstance(fid, (tuple, list)) else (str(fid),)
+    fname = str(tup[-1]) if tup else ""
+    has_norma = bool(fname and (Path(__file__).resolve().parents[1] / "_posts" / "_abstracts" / fname).is_file())
+    return (*tup, "norma" if has_norma else "raw")
+
+
 def _should_hard_interrupt_update() -> bool:
-    """True for chat RESTART/JUKEBOX or top-of-show ytbell/ytroll; False when a new story can let the current sentence finish."""
-    if has_restart_pending() or _in_new_story_wrapup:
+    """True for chat RESTART/JUKEBOX or explicit same-story ytbell; False when a new story should finish sentence + play wrap-up."""
+    if has_restart_pending() or Path("/home/mike/www/mikelev.in/.jukebox_request").exists():
         return True
-    if Path("/home/mike/www/mikelev.in/.jukebox_request").exists():
-        return True
-    return _active_featured_id is None or get_featured_article_id() == _active_featured_id
+    cur_sig = _current_storytime_signature()
+    if _in_new_story_wrapup:
+        return cur_sig is None or cur_sig != _announced_featured_sig
+    return _announced_featured_sig is None or cur_sig == _announced_featured_sig
 
 
 def wait_for_voice_or_live_interrupt(env, profile_dir):
     """Wait for the active voice queue to drain while polling for a live operator break-in."""
+    global _pending_wrapup_tk
     soft_flushed = False
     while True:
         if not _in_live_message:
@@ -3685,16 +3703,85 @@ def wait_for_voice_or_live_interrupt(env, profile_dir):
             if live_msg:
                 run_live_message(live_msg, env, profile_dir)
             if has_pending_update() or has_restart_pending():
-                if _should_hard_interrupt_update():
+                if _in_new_story_wrapup and not has_restart_pending() and _current_storytime_signature() == _announced_featured_sig:
+                    check_for_updates()
+                elif _should_hard_interrupt_update():
                     narrator.interrupt()
                     return
-                if not soft_flushed:
+                elif not soft_flushed:
                     narrator.flush_queue()
                     soft_flushed = True
+                    if not _pending_wrapup_tk:
+                        _pending_wrapup_tk = push_station_ticker("NEW STORY PUBLISHED! | WRAPPING UP CURRENT LINE | YOUTUBE.COM/MIKELEVIN/LIVE")
         with narrator.queue.all_tasks_done:
             if narrator.queue.unfinished_tasks == 0:
+                if _pending_wrapup_tk:
+                    pop_station_ticker(_pending_wrapup_tk)
+                    _pending_wrapup_tk = ""
                 return
             narrator.queue.all_tasks_done.wait(timeout=0.15)
+
+
+def _run_new_story_wrapup(env, profile_dir, new_sig=None) -> str:
+    """Play the full 'New Story Published / This is The Signal' Figlet card + speech transition once per new featured signature."""
+    global _announced_featured_sig, _in_new_story_wrapup, _pending_wrapup_tk
+    if _pending_wrapup_tk:
+        pop_station_ticker(_pending_wrapup_tk)
+        _pending_wrapup_tk = ""
+    sig = _current_storytime_signature() if new_sig is None else new_sig
+    if sig is not None:
+        _announced_featured_sig = sig
+    stop_storytime_bgm()
+    subprocess.run(["pkill", "firefox"], check=False)
+    narrator.flush_queue()
+    narrator.queue.join()
+    standby_intro_line, standby_loop_lines = load_standby_speech()
+    next_headline, card_sub = "", "Rejoin Live: YouTube.com/MikeLevin/live"
+    try:
+        from content_loader import get_playlist
+        arts = get_playlist(recent_n=1, include_archive=False)
+        if arts and (arts[0].get("title") or arts[0].get("raw_title")):
+            t_sp = arts[0].get("title") or arts[0].get("raw_title")
+            jb_n = arts[0].get("jukebox_index") or arts[0].get("article_id")
+            next_headline = f" Up next{f', story number {jb_n}' if jb_n else ''}: {t_sp}."
+            card_sub = f"Up Next{f' #{jb_n}' if jb_n else ''}: {arts[0].get('raw_title') or t_sp}\nRejoin Live: YouTube.com/MikeLevin/live"
+    except Exception:
+        pass
+    play_pinball_sfx("jackpot")
+    was_exclusive = narrator.exclusive_mode.is_set()
+    narrator.exclusive_mode.set()
+    _in_new_story_wrapup = True
+    wrap_card = None
+    try:
+        tk_urls = _extract_station_urls(" ".join(standby_loop_lines)) or "YOUTUBE.COM/MIKELEVIN/LIVE | MIKELEV.IN/TIP | SUNPUG.IO"
+        with station_ticker_override(tk_urls):
+            wrap_card = show_card("NEW STORY\nPUBLISHED!", max_hold=150.0, subtitle=card_sub)
+            time.sleep(0.25)
+            narrator.say(f"{standby_intro_line}{next_headline}")
+            for line in standby_loop_lines:
+                narrator.say(line)
+            wait_for_voice_or_live_interrupt(env, profile_dir)
+    finally:
+        dismiss_card(wrap_card)
+        _in_new_story_wrapup = False
+        if not was_exclusive:
+            narrator.exclusive_mode.clear()
+    return "BREAKING"
+
+
+def _maybe_handle_breaking_update(env, profile_dir):
+    """Consume pending .reading_trigger (or unannounced featured-story change) and run wrap-up whenever featured story changed."""
+    triggered = bool(check_for_updates())
+    cur_sig = _current_storytime_signature()
+    sig_changed = bool(cur_sig is not None and _announced_featured_sig is not None and cur_sig != _announced_featured_sig)
+    if not triggered and not sig_changed:
+        return None
+    if sig_changed or (_announced_featured_sig is None and cur_sig is not None):
+        return _run_new_story_wrapup(env, profile_dir, new_sig=cur_sig)
+    stop_storytime_bgm()
+    subprocess.run(["pkill", "firefox"], check=False)
+    narrator.interrupt()
+    return "BREAKING"
 
 
 def run_station_break(env, profile_dir, is_end_of_loop: bool = False) -> bool:
@@ -3978,8 +4065,11 @@ def perform_show(script):
 
     global _active_stage_article, _active_featured_id, _in_new_story_wrapup
     profile_dir = tempfile.mkdtemp(prefix="honeybot_fx_")
+    global _announced_featured_sig
     active_article_id = get_featured_article_id()
     _active_featured_id = active_article_id
+    if _announced_featured_sig is None:
+        _announced_featured_sig = _current_storytime_signature(active_article_id)
     script_art = next(
         (str(val["article"]).strip() for cmd, val in (script or ()) if cmd in ("CARD", "OVERTURE") and isinstance(val, dict) and val.get("article")),
         "",
@@ -4016,45 +4106,9 @@ def perform_show(script):
                     pass
                 return ("JUKEBOX", jb_req)
 
-            if check_for_updates():
-                new_featured_id = get_featured_article_id()
-                is_new_show = (
-                    active_article_id is None
-                    or (new_featured_id is not None and new_featured_id != active_article_id)
-                )
-                stop_storytime_bgm()
-                try:
-                    subprocess.run(["pkill", "firefox"], check=False)
-                except Exception:
-                    pass
-                if is_new_show:
-                    narrator.flush_queue()
-                    narrator.queue.join()
-                    standby_intro_line, standby_loop_lines = load_standby_speech()
-                    next_headline = ""
-                    try:
-                        from content_loader import get_playlist
-                        arts = get_playlist(recent_n=1, include_archive=False)
-                        if arts and arts[0].get("title"):
-                            next_headline = f" Up next: {arts[0]['title']}."
-                    except Exception:
-                        pass
-                    was_exclusive = narrator.exclusive_mode.is_set()
-                    narrator.exclusive_mode.set()
-                    _in_new_story_wrapup = True
-                    try:
-                        with station_ticker_override(_extract_station_urls(" ".join(standby_loop_lines))):
-                            narrator.say(f"{standby_intro_line}{next_headline}")
-                            for line in standby_loop_lines:
-                                narrator.say(line)
-                            wait_for_voice_or_live_interrupt(env, profile_dir)
-                    finally:
-                        _in_new_story_wrapup = False
-                        if not was_exclusive:
-                            narrator.exclusive_mode.clear()
-                else:
-                    narrator.interrupt()
-                return "BREAKING"
+            brk_res = _maybe_handle_breaking_update(env, profile_dir)
+            if brk_res:
+                return brk_res
 
             # One dispatcher, two rolls. Loop-control (timer, standby, breaking
             # news) stays above; the station-break trigger stays here; the brush
@@ -4093,11 +4147,17 @@ def perform_show(script):
                 next_pitch_time = max(next_pitch_time, time.time() + 30.0)
         if check_restart_request():
             return _handle_restart_interrupt()
+        brk_end = _maybe_handle_breaking_update(env, profile_dir)
+        if brk_end:
+            return brk_end
         if script and not _shutting_down.is_set() and not has_pending_update() and not has_restart_pending():
             used_optics = run_station_break(env, profile_dir, is_end_of_loop=True)
             if not used_optics and not _shutting_down.is_set() and not has_pending_update():
                 _conjure_detached_alice(passes=60, duration=45.0)
                 time.sleep(7.5)
+        brk_tail = _maybe_handle_breaking_update(env, profile_dir)
+        if brk_tail:
+            return brk_tail
     finally:
         stop_storytime_bgm()
         # CLEANUP: Destroy the memory of this session
@@ -4156,7 +4216,11 @@ def start_director_track():
     # import, score is None and the conditional short-circuits to False before
     # trigger_is_fresh is ever looked up; a stale or absent trigger also yields
     # False, leaving a genuine idle cold start completely unchanged.
+    global _announced_featured_sig
+    _announced_featured_sig = _current_storytime_signature() if score else None
     breaking = trigger_is_fresh() if score else False
+    if breaking:
+        check_for_updates()
     jukebox_idx = None
     is_jukebox_detour = False
     ab_slot = _sync_ab_slot_state(0) if breaking else _sync_ab_slot_state(None)
