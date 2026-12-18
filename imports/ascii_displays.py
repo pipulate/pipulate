@@ -1550,33 +1550,64 @@ def conjure_falling_alice(passes: int = 3, duration: float = 6.5, display: Optio
     )
 
 
+TITLED_CARD_PAD_X = 3
+TITLED_CARD_OUTER_GUTTER_X = 6
+
+
+def measure_titled_card(label: str, subtitle: str = "") -> dict:
+    """Compute tight, non-wrapping Alacritty geometry for a Figlet + subtitle card."""
+    import textwrap
+    label_str = str(label or "").replace("\\n", "\n")
+    sub_str = str(subtitle or "").replace("\\n", "\n").strip()
+    fig_w, fig_h = measure_figlet(label_str, width=160)
+    wrap_w = max(68, min(96, fig_w + 10))
+    wrapped_sub = "\n".join(
+        textwrap.fill(ln, width=wrap_w) if ln.strip() else ""
+        for ln in sub_str.splitlines()
+    )
+    sub_lns = wrapped_sub.splitlines()
+    content_w = max(fig_w, max((len(s) for s in sub_lns), default=0))
+    panel_w = content_w + 2 + (2 * TITLED_CARD_PAD_X)
+    columns = min(156, max(56, panel_w + (2 * TITLED_CARD_OUTER_GUTTER_X)))
+    lines = max(15, fig_h + len(sub_lns) + 9)
+    return {
+        "fig_w": fig_w,
+        "fig_h": fig_h,
+        "wrapped_sub": wrapped_sub,
+        "content_w": content_w,
+        "panel_w": panel_w,
+        "columns": columns,
+        "lines": lines,
+        "outer_gutter_x": (columns - panel_w) // 2,
+    }
+
+
 def render_titled_card_hold(label: str, subtitle: str = "", max_hold: float = 60.0, stop_file: str = "") -> None:
     """Render a wide, un-squeezed Figlet banner + centered headline subtitle inside a Rich Panel."""
     import os
-    import shutil
     import sys
     import time
     from rich.console import Group
     def _paint(sz) -> None:
-        term_w, term_h = max(60, sz.columns), max(14, sz.lines)
-        clean_fig = render_centered_figlet(str(label), font="standard", width=max(48, term_w - 10)) or str(label)
+        term_w, term_h = max(56, sz.columns), max(14, sz.lines)
+        clean_fig = render_centered_figlet(str(label), font="standard", width=max(160, term_w)) or str(label)
         fig_rows = len(clean_fig.splitlines()) or 1
         parts = [Align.center(Text(clean_fig, style="bold bright_cyan", no_wrap=True))]
         if subtitle:
             parts.append(Text(""))
             parts.append(Align.center(Text(str(subtitle).strip(), style="bold bright_white", justify="center")))
-        panel = Panel(Group(*parts), border_style="bright_cyan", box=HEAVY, padding=(1, 4), expand=False)
+        panel = Panel(Group(*parts), border_style="bright_cyan", box=HEAVY, padding=(1, TITLED_CARD_PAD_X), expand=False)
         est_h = fig_rows + (len(str(subtitle).strip().splitlines()) + 1 if subtitle else 0) + 4
         card_console = Console(width=term_w, force_terminal=True, color_system="truecolor")
         sys.stdout.write("\033[?25l\033[2J\033[H" + ("\n" * max(0, (term_h - est_h) // 2)))
         card_console.print(Align.center(panel, width=term_w, pad=False), end="")
         sys.stdout.flush()
 
-    last_sz = _live_terminal_size((116, 20))
+    last_sz = _live_terminal_size((94, 20))
     _paint(last_sz)
     deadline = time.time() + max(0.05, float(max_hold))
     while time.time() < deadline and not (stop_file and os.path.exists(stop_file)):
-        cur_sz = _live_terminal_size((116, 20))
+        cur_sz = _live_terminal_size((94, 20))
         if cur_sz != last_sz:
             last_sz = cur_sz
             _paint(last_sz)

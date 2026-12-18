@@ -2981,18 +2981,11 @@ def show_card(label, max_hold=60.0, subtitle="", pace="standard"):
                 site_root = Path(__file__).resolve().parents[1]
                 if str(site_root) not in sys.path:
                     sys.path.insert(0, str(site_root))
-                import textwrap
-                from imports.ascii_displays import conjure_window as shared_cw, measure_figlet
-                fig_w, fig_h = measure_figlet(label_str, width=160)
-                wrap_w = max(72, min(104, max(fig_w + 6, 84)))
-                wrapped_sub = "\n".join(
-                    textwrap.fill(ln, width=wrap_w) if ln.strip() else ""
-                    for ln in sub_str.splitlines()
-                )
-                sub_lns = wrapped_sub.splitlines()
-                content_w = max(fig_w, max((len(s) for s in sub_lns), default=0))
-                cols = min(168, max(116, content_w + 28))
-                lns = max(15, fig_h + len(sub_lns) + 9)
+                from imports.ascii_displays import conjure_window as shared_cw, measure_titled_card
+                geom = measure_titled_card(label_str, sub_str)
+                wrapped_sub = geom["wrapped_sub"]
+                cols = geom["columns"]
+                lns = geom["lines"]
                 py_code = (
                     f"import sys; sys.path.insert(0, {str(site_root)!r}); "
                     "from imports.ascii_displays import render_titled_card_hold; "
