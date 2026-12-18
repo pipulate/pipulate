@@ -824,7 +824,67 @@ def find_markdown_delimiter_inversions(prompt_text: str) -> List[Tuple[int, str]
     ]
 
 
-def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
+_AFTER_CONTEXT_HEAD_RE = re.compile(
+    r"^(?:\*\*2:[ \t]*AFTER\*\*|#{2,4}[ \t]*2:[ \t]*AFTER\b)",
+    re.IGNORECASE,
+)
+
+
+def fold_context_pyramids(prompt_text: str) -> Tuple[str, int]:
+    """Elide double-commented '# # Context' history pyramids inside '**2: AFTER**' fences."""
+    lines = prompt_text.splitlines(keepends=True)
+    unfenced = _iter_unfenced_prompt_lines(lines)
+    edits: List[Tuple[int, int, str]] = []
+    i, n = 0, len(lines)
+    while i < n:
+        if unfenced[i] and _AFTER_CONTEXT_HEAD_RE.match(lines[i]):
+            sec_end = i + 1
+            while sec_end < n and not (unfenced[sec_end] and _PROMPT_SECTION_STOP_RE.match(lines[sec_end])):
+                sec_end += 1
+            in_f, f_ch, f_len, f_open = False, "", 0, 0
+            for k in range(i + 1, sec_end):
+                s = lines[k].rstrip("\r\n")
+                if not in_f:
+                    m = _FENCE_OPEN_RE.match(s)
+                    if m and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                        in_f, f_ch, f_len, f_open = True, m.group(1)[0], len(m.group(1)), k
+                elif re.match(rf"^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$", s):
+                    inner = lines[f_open + 1 : k]
+                    first_act = next((idx for idx, ln in enumerate(inner) if ln.strip() and not ln.lstrip().startswith("#")), None)
+                    if first_act:
+                        ctx_hdrs = [
+                            idx for idx in range(first_act)
+                            if re.match(r"^[ \t]*#(?!\s*#)[ \t]*Context\b", inner[idx], re.IGNORECASE)
+                        ]
+                        if ctx_hdrs:
+                            keep_at = ctx_hdrs[-1]
+                        else:
+                            keep_at = first_act
+                            while keep_at > 0 and inner[keep_at - 1].strip() and not re.match(r"^[ \t]*#\s*#", inner[keep_at - 1]):
+                                keep_at -= 1
+                        prefix = inner[:keep_at]
+                        stanza_n = sum(1 for ln in prefix if re.match(r"^[ \t]*#(?:[ \t]*#)+[ \t]*Context\b", ln, re.IGNORECASE))
+                        comment_n = sum(1 for ln in prefix if ln.lstrip().startswith("#"))
+                        if stanza_n >= 1 and comment_n >= 3:
+                            noun = "stanza" if stanza_n == 1 else "stanzas"
+                            marker = f"# [{stanza_n} prior commented context {noun} ({comment_n} lines) elided in compiled payload; see context.txt]\n"
+                            edits.append((f_open + 1, f_open + 1 + keep_at, marker))
+                    in_f, f_ch, f_len = False, "", 0
+            i = sec_end
+            continue
+        i += 1
+    if not edits:
+        return prompt_text, 0
+    out, pos = [], 0
+    for s_idx, e_idx, repl in edits:
+        out.extend(lines[pos:s_idx])
+        out.append(repl)
+        pos = e_idx
+    out.extend(lines[pos:])
+    return "".join(out), len(edits)
+
+
+def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
     """Elide superseded prior-turn AI train sections ((1), (2), (4), trivial (5)) outside disk prompt.md."""
     lines = prompt_text.splitlines(keepends=True)
     unfenced = _iter_unfenced_prompt_lines(lines)
@@ -859,6 +919,13 @@ def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
         pos = e_idx
     out.extend(lines[pos:])
     return "".join(out), len(spans)
+
+
+def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
+    """Elide superseded prior-turn AI train sections and commented '**2: AFTER**' context pyramids."""
+    folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
+    folded_txt, pyr_n = fold_context_pyramids(folded_txt)
+    return folded_txt, ai_n + pyr_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -1778,7 +1845,7 @@ Before addressing the user's prompt, perform the following verification steps:
     ███████ ███████ ██     ██
     ██   ██ ██   ██ ██     ██
     ██   ██ ██   ██ █████  ██
-15. **CHISEL-STRIKE & ALLEY-OOP GOVERNOR (NO OCEAN-BOILING):** `apply.py` enforces a hard pre-write fence of `<= 5` files, `<= 12` blocks, and `<= 220` replacement lines per car (refusing larger cars unless `PIPULATE_DEEP_CAR=1`). On multi-step work or payloads `>= 100k` tokens, default to **1-2 file / `<= 120` replacement-line alley-oop passes**: land the cleanest prerequisite now, shed unedited heavyweight (`>= 40k`-token) bystander files from `(2) NEXT CONTEXT`, title the new `# Context N` stanza after the single next mechanism, and pass the baton in `(4) PROMPT` so pre-output thinking buffers never time out.
+15. **CHISEL-STRIKE & ALLEY-OOP GOVERNOR (NO OCEAN-BOILING):** `apply.py` enforces a hard pre-write fence of `<= 5` files, `<= 12` blocks, and `<= 220` replacement lines per car (refusing larger cars unless `PIPULATE_DEEP_CAR=1`). On multi-step work or payloads `>= 100k` tokens, default to **1-2 file / `<= 120` replacement-line alley-oop passes**: land the cleanest prerequisite now, shed unedited heavyweight (`>= 40k`-token) bystander files from `(2) NEXT CONTEXT`, title the new `# Context N` stanza after the single next mechanism, and pass the baton in `(4) PROMPT` so pre-output thinking buffers never time out. Once the ride's stated deliverables are witnessed green with no repo patches remaining ("none means done"), re-mount `foo_files.py` in `(2) NEXT CONTEXT` for the Notary Dismount rather than pulling an unrequested on-deck project into the current article.
 '''
 
     def _generate_summary_content(self, verified_token_count: int) -> str:
@@ -2811,7 +2878,7 @@ def main():
     # every compile keeps the default until a hand types it. The TODO that seeded this
     # refused choosing by prompt text: the caller names the lane.
     parser.add_argument('--frame', type=str, choices=('full', 'lean'), default='full', help='What rides ahead of the prompt: full is the complete checklist and five-car train (the default); lean is a reading frame for a question asked of a walk preview; pass it by hand as compile --frame lean.')
-    parser.add_argument('--no-fold-trains', action='store_true', help='Keep superseded prior-turn AI train sections ((1),(2),(4),(5)) un-elided in compiled Prompt.')
+    parser.add_argument('--no-fold-trains', action='store_true', help='Keep superseded prior-turn AI train sections and commented context.txt pyramids un-elided in compiled Prompt.')
     parser.add_argument('--bumper', type=str, default=None, help='Inject a pre-registered bumper matrix from flippers.json (e.g., gold, cat)')
     parser.add_argument('--line-numbers', action='store_true', help='Prefix source lines with line numbers for review/navigation only. Do not use this mode for SEARCH/REPLACE patch generation.')
     parser.add_argument('--extra-prompt', type=str, default=None, help='Extra text to append to the primary prompt content.')
@@ -3326,9 +3393,12 @@ def main():
         inv_lns = ", ".join(str(ln) for ln, _ in delim_invs[:4])
         inv_more = f" (+{len(delim_invs) - 4} more)" if len(delim_invs) > 4 else ""
         logger.print(f"⚠️  MARKDOWN DELIMITER INVERSION ({prompt_source}): {len(delim_invs)} cross-nested `**` span(s) on line(s) {inv_lns}{inv_more} — run \\f in Neovim before publishing.")
-    compiled_prompt_content, folded_train_sections = (
-        fold_superseded_ai_trains(prompt_content) if (args.frame == "full" and not args.no_fold_trains) else (prompt_content, 0)
-    )
+    if args.frame == "full" and not args.no_fold_trains:
+        compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
+        compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
+        folded_train_sections = folded_ai_n + folded_pyr_n
+    else:
+        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_train_sections = prompt_content, 0, 0, 0
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -3574,7 +3644,8 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        logger.print(f"🪶 Folded {folded_train_sections} superseded AI train section(s) in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
+        pyr_note = f" + {folded_pyr_n} context pyramid(s)" if folded_pyr_n else ""
+        logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){pyr_note} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
     if raw_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
         logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} is {raw_prompt_tokens:,} raw tokens ({len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
     for f in processed_files_data:
