@@ -177,13 +177,17 @@ STATION_SEGMENTS = [
 
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
-    "Play A.I. Fishtank Pinball live on YouTube! "
-    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our streaming Nginx web-log bumpers here, "
-    "All this activity is going on with your servers too -- you are just kept from seeing it "
-    "and prevented from developing the mechanical sympathy like a race-car driver feeling the road. "
-    "Everything you see here achieving mechanical sympathy with your own servers is achievable without home-hosting, "
-    "and in enterprise ecommerce situations even with Shopify and the like with Cloudflare Orange two Orange. "
-    "So either build or hire your competitive moat in the Age of AI, today. Either will do."
+    "Play AI Fishtank Pinball live on YouTube as you future-proof yourself in the Age of AI! "
+    "Grab the free zipped-up book, drop it into favorite AI and talk with them about it to understand and validate everything I say. "
+    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our streaming Nginx web-log bumpers here. "
+    "All this activity is going on with your servers too. You don't know it, but it is and it's your right to see it. "
+    "You're prevented from seeing the pulse of your site critically right as all these new Commerce Agents are starting to visit. "
+    "You don't need to stay blind. Develop mechanical sympathy like a race-car driver feeling the road -- but the road is bots on your site. "
+    "Think of this as watching the Matrix-rain and seeing the woman in red. Get the idea here how that is actually a real thing. "
+    "Everything you see here can be done on your own cloud-hosted enterprise servers, even Shopify, "
+    "through Cloudflare Orange two Orange and things like it from Akamai, Fastly and the other content distribution networks. "
+    "All this is based on the actual ratified standards of the Internet written by Roy Fielding, Mark Nottingham, Julian Reschke "
+    "that few people understand and even fewer realize how critical it is today, yet easy to implement. "
 )
 PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
 PODCAST_BRIDGE_LINE = (
@@ -209,7 +213,7 @@ def format_arcade_leader_callout(lb_path: str = "/tmp/honeybot_leaderboard.json"
     if isinstance(ldr, dict) and int(ldr.get("pts") or 0) > 0:
         tag = _re_lb.sub(r"[^A-Z0-9]", "", str(ldr.get("tag") or "PLY").upper())[:3] or "PLY"
         return f"Today's number one arcade leader is {' '.join(tag)} with {int(ldr['pts']):,} points."
-    return "The high-score-board is ready for you to drop your initials — type tag as in graffiti tagging, that's the letters T ayyy G followed by your initials to graffiti the board."
+    return "The high-score-board is ready for you to drop your initials — type tag as in graffiti tagging, that's the letters T A G followed by your initials to graffiti the board."
 
 def build_attract_bumper_speech(lb_path: str = "/tmp/honeybot_leaderboard.json", today_s: str = "") -> str:
     """Combine YOUTUBE_LIVE_ATTRACT_LINE with live daily #1 arcade leader callout."""
