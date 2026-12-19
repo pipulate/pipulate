@@ -50,9 +50,14 @@ PROTOCOL_GRAMMAR_FILES = frozenset({
 # this cannot become the kind of always-firing guard that gets deleted. Same
 # design philosophy as SECRET_TRIPWIRES: demand the exact shape, not the topic.
 # .md targets are exempt -- a markdown document may legitimately carry one.
+_BARE_HOST_URL_PAT = (
+    r'(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}'
+    r'(?::\d{2,5})?(?:[/?#][^\]\s]*)?'
+)
 _AUTOLINK_CONTAMINATION_RE = re.compile(
-    r'\[(www\.[^\]\s]+)\]\(https?://\1/?\)'
-    r'|\[(https?://[^\]\s]+)\]\(\2/?\)'
+    rf'\[((?:www\.[^\]\s]+|{_BARE_HOST_URL_PAT}))\]\(https?://\1/?\)'
+    r'|\[(https?://[^\]\s]+)\]\(\2/?\)',
+    re.IGNORECASE,
 )
 def _autolink_contamination(text: str):
     """Return (lineno, line) for every self-referential markdown autolink."""

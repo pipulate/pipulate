@@ -1,7 +1,10 @@
 import re
 import argparse
 from pathlib import Path
-import common
+try:
+    import common
+except ImportError:
+    from scripts.articles import common
 
 # Paths
 ARTICLE_FILE = Path(__file__).parent / "article.txt"
@@ -141,11 +144,26 @@ def heal_corpus_mathjax(posts_dir: Path, dry_run: bool = False) -> tuple[int, in
     return files_changed, spans_changed
 
 
+_BARE_AUTOLINK_IN_CODE_RE = re.compile(
+    r'\[((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}'
+    r'(?::\d{2,5})?(?:[/?#][^\]\s`]*)?)\]\(https?://\1/?\)',
+    re.IGNORECASE,
+)
+_INLINE_CODE_SPAN_RE = re.compile(r'(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)')
+
+
+def _unwrap_single_backtick_autolinks(match: re.Match) -> str:
+    """Unwrap chat-serialized bare-domain autolinks strictly inside single-backtick code spans."""
+    if len(match.group(1)) != 1 or "](" not in match.group(2):
+        return match.group(0)
+    return f"`{_BARE_AUTOLINK_IN_CODE_RE.sub(lambda m: m.group(1), match.group(2))}`"
+
+
 def neutralize_inception_artifacts(content: str) -> str:
     """Heal web-UI autolinks, inverted bold/code closures, and wrapped backticked cue examples."""
     # 1. Unwrap self-referential web-UI autolink contamination back to bare URLs (safe everywhere)
-    content = re.sub(r'\[(https?://[^\]\s]+)\]\(\1/?\)', r'\1', content)
-    content = re.sub(r'\[(www\.[^\]\s]+)\]\(https?://\1/?\)', r'\1', content)
+    content = re.sub(r'\[(https?://[^\]\s]+)\]\(\1/?\)', r'\1', content, flags=re.IGNORECASE)
+    content = re.sub(r'\[(www\.[^\]\s]+)\]\(https?://\1/?\)', r'\1', content, flags=re.IGNORECASE)
     # Split by fenced code blocks so prose-only repairs never touch code inside fences
     parts = FENCE_SEGMENT_RE.split(content)
     for idx in range(0, len(parts), 2):
@@ -153,6 +171,8 @@ def neutralize_inception_artifacts(content: str) -> str:
         # 2. Repair inverted bold/inline-code closures using flat character classes (zero backtracking)
         seg = re.sub(r'`\*\*([^`*\n]+)`([^`*\n]+)\*\*`', r'`**\1`\2`**`', seg)
         seg = re.sub(r'\*\*((?:[^*`\n]*`[^`*\n]+`)*[^*`\n]*`[^`*\n]+)\*\*`', r'**\1`**', seg)
+        # 2b. Unwrap bare-domain autolinks inside single-backtick inline code spans (preserving prose links & meta-quotes)
+        seg = _INLINE_CODE_SPAN_RE.sub(_unwrap_single_backtick_autolinks, seg)
         # 3. Collapse hard-wrapped newlines inside single-backticked player-piano cue examples
         seg = re.sub(
             r'(?<!`)`(\s*(?:<!--\s*(?:pp4|weebo|media)\b[^`]{1,200}?-->|\[{3}\s*(?:weebo|media|image|video|patronus)\s*:[^`\]]{1,200}?\]{3})\s*)`(?!`)',

@@ -35,6 +35,11 @@ def _make_autolink_scheme(domain="probe.invalid", scheme="https"):
     return f"[{url}]({url})"
 
 
+def _make_autolink_bare(label="YouTube.com/MikeLevin/live", target=None, scheme="https"):
+    href_body = label.lower() if target is None else target
+    return f"[{label}]({scheme}://{href_body})"
+
+
 def _build_search_replace_payload(target, search, replace):
     s_tag = "[" * 3 + "SEARCH" + "]" * 3
     d_tag = "[" * 3 + "DIVIDER" + "]" * 3
@@ -232,6 +237,46 @@ class TestApplyAutolinkAirlock(unittest.TestCase):
             dup.write_text(f"u = '{www_host}'\nu = '{www_host}'\n", encoding="utf-8")
             p_ambig = _build_search_replace_payload(dup, f"u = '{auto_www}'", "u = ''")
             self.assertFalse(self._apply(p_ambig))
+
+    def test_bare_domain_mixed_case_autolink_unwraps_search_and_refuses_writes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mod = Path(temp_dir) / "bare.py"
+            mod.write_text("u = 'YouTube.com/MikeLevin/live'\nkeep = 1\n", encoding="utf-8")
+            auto_yt = _make_autolink_bare("YouTube.com/MikeLevin/live")
+            auto_slash = _make_autolink_bare("sunpug.io", target="sunpug.io/")
+            self.assertTrue(
+                self._apply(_build_search_replace_payload(mod, f"u = '{auto_yt}'", "u = 'clean'"))
+            )
+            self.assertEqual(mod.read_text(encoding="utf-8"), "u = 'clean'\nkeep = 1\n")
+            self.assertFalse(
+                self._apply(_build_search_replace_payload(mod, "keep = 1", f"keep = '{auto_yt}'"))
+            )
+            self.assertEqual(mod.read_text(encoding="utf-8"), "u = 'clean'\nkeep = 1\n")
+            fresh = Path(temp_dir) / "fresh_bare.py"
+            self.assertFalse(self._apply(_build_write_file_payload(fresh, f"s = '{auto_slash}'\n")))
+            self.assertFalse(fresh.exists())
+            doc = Path(temp_dir) / "notes.md"
+            doc.write_text("Link:\n", encoding="utf-8")
+            self.assertTrue(self._apply(_build_search_replace_payload(doc, "Link:", f"Link: {auto_yt}")))
+
+    def test_sanitizer_unwraps_single_backtick_bare_autolinks_only(self):
+        from scripts.articles import sanitizer
+
+        bt = chr(96)
+        f2, f3 = bt * 2, bt * 3
+        auto_yt = _make_autolink_bare("YouTube.com/MikeLevin/live")
+        auto_tip = _make_autolink_bare("mikelev.in/tip")
+        sample = (
+            f"Inline {bt}{auto_yt}{bt} and bold **visit {bt}{auto_tip}**{bt} "
+            f"vs prose {auto_tip} vs meta {f2} {bt}{auto_yt}{bt} {f2}\n"
+            f"{f3}text\n{bt}{auto_yt}{bt}\n{f3}\n"
+        )
+        cleaned = sanitizer.neutralize_inception_artifacts(sample)
+        self.assertIn(f"Inline {bt}YouTube.com/MikeLevin/live{bt}", cleaned)
+        self.assertIn(f"bold **visit {bt}mikelev.in/tip{bt}**", cleaned)
+        self.assertIn(f"vs prose {auto_tip}", cleaned)
+        self.assertIn(f"vs meta {f2} {bt}{auto_yt}{bt} {f2}", cleaned)
+        self.assertIn(f"\n{bt}{auto_yt}{bt}\n", cleaned)
 
 
 if __name__ == "__main__":
