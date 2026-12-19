@@ -137,7 +137,27 @@ def _is_oauth_client_json(path: Path) -> bool:
         return False
 
 
-def _find_oauth_client_candidate(creds_path: str | Path | None = None) -> Path | None:
+def _oauth_client_info(path: str | Path | None = None) -> tuple[str, str]:
+    try:
+        p = Path(path or CREDS_PATH).expanduser()
+        data = json.loads(p.read_text(encoding='utf-8')) if _is_oauth_client_json(p) else {}
+        blk = (data.get('installed') or data.get('web')) or {}
+        return str(blk.get('project_id') or '').strip(), str(blk.get('client_id') or '').strip()
+    except Exception:
+        return '', ''
+
+
+def _token_client_mismatch(token_path: str | Path | None = None, creds_path: str | Path | None = None) -> bool:
+    try:
+        _, c_cid = _oauth_client_info(creds_path or CREDS_PATH)
+        tp = Path(token_path or TOKEN_PATH).expanduser()
+        t_cid = str((json.loads(tp.read_text(encoding='utf-8')).get('client_id') or '')).strip() if tp.is_file() else ''
+        return bool(c_cid and t_cid and c_cid != t_cid)
+    except Exception:
+        return False
+
+
+def _find_oauth_client_candidate(creds_path: str | Path | None = None, exclude_cid: str = '') -> Path | None:
     target = Path(creds_path or CREDS_PATH).expanduser().resolve()
     wsl_root = Path('/mnt/c/Users')
     wsl_dl = sorted(wsl_root.glob('*/Downloads')) if wsl_root.is_dir() else []
@@ -149,10 +169,8 @@ def _find_oauth_client_candidate(creds_path: str | Path | None = None) -> Path |
         seen.add(d)
         for p in d.glob('*.json'):
             low = p.name.lower()
-            if p.resolve() != target and (
-                low.startswith(('client_secret', 'credentials')) or low.endswith('_credentials.json')
-            ):
-                if _is_oauth_client_json(p):
+            if p.resolve() != target and (low.startswith(('client_secret', 'credentials')) or low.endswith('_credentials.json')):
+                if _is_oauth_client_json(p) and (not exclude_cid or _oauth_client_info(p)[1] != exclude_cid):
                     cands.append(p)
     return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
 
@@ -240,20 +258,55 @@ def parse_service_disabled_error(err: object) -> str | None:
     return m.group(0).rstrip('.,;)') if m else _GCP_STEPS[1][1]
 
 
+def relink_credentials_interactively(creds_path: str | Path | None = None, token_path: str | Path | None = None) -> Path:
+    dest, tok = Path(creds_path or CREDS_PATH).expanduser(), Path(token_path or TOKEN_PATH).expanduser()
+    _, old_cid = _oauth_client_info(dest)
+    for p in (dest, tok):
+        if p.is_file():
+            _write_0600(p.with_name(p.name + '.bak'), p.read_text(encoding='utf-8'))
+            p.unlink(missing_ok=True)
+    cand = _find_oauth_client_candidate(dest, exclude_cid=old_cid)
+    if cand:
+        c_proj = redact_gcp_project_numbers(_oauth_client_info(cand)[0] or cand.name)
+        ans = input(f"  Adopt '{c_proj}' ({cand.name}) from Downloads? [Enter = yes | n = download new | q = quit]: ").strip().lower()
+        if ans == 'q':
+            sys.exit(1)
+        if ans not in ('n', 'no'):
+            return adopt_oauth_client_json(dest, source=cand)
+    _, url, instruction = _GCP_STEPS[3]
+    sys.stderr.write(f'\n# Re-link Google Cloud Desktop OAuth Client\n  URL: {url}\n  Do : Select your active project, open/create a Desktop app client, and click Download JSON.\n')
+    _speak_mother_cat(f'Select your active Google Cloud project, and {instruction}')
+    if input('  [Enter = open OAuth Clients page in browser | q = quit]: ').strip().lower() == 'q':
+        sys.exit(1)
+    with contextlib.suppress(Exception):
+        webbrowser.open(url)
+    manual = input('  Download JSON in browser, then press Enter (or paste file path): ').strip().strip('\'"')
+    src = Path(manual) if manual else _find_oauth_client_candidate(dest, exclude_cid=old_cid)
+    adopted = adopt_oauth_client_json(dest, source=src) if src else None
+    return adopted if adopted else run_mother_cat_gcp_guide(dest)
+
+
 def recover_service_disabled_interactively(enable_url: str) -> bool:
-    """Guide an interactive user across Gate 1 (SERVICE_DISABLED) and return True to retry."""
+    """Guide an interactive user across Gate 1 (SERVICE_DISABLED) or re-link a stale project."""
     if not _interactive_tty():
         return False
-    sys.stderr.write('\n# Mother Cat Step 2 Catch — Gmail API is disabled on your Google Cloud project.\n')
+    proj, _ = _oauth_client_info(CREDS_PATH)
+    p_note = f" (active client project: {redact_gcp_project_numbers(proj)})" if proj else ""
+    sys.stderr.write(f'\n# Mother Cat Step 2 Catch — Gmail API is disabled on this OAuth project{p_note}.\n')
     sys.stderr.write(f'# URL: {redact_gcp_project_numbers(enable_url)}\n')
-    sys.stderr.write('# Do : Click "Enable" on the Gmail API page, then press Enter here to retry.\n')
-    _speak_mother_cat('Almost there. Your Google Cloud project needs the Gmail A P I switched on. Press Enter to open the Enable button in your browser, click Enable, then press Enter here to retry.')
+    sys.stderr.write('# Do : Click "Enable" on that project, OR type r if that project was deleted/replaced.\n')
+    _speak_mother_cat('Press Enter to open the Gmail A P I Enable page, or type R if that project was deleted and you need to re-link your active project.')
     try:
-        if input('  [Enter = open Gmail API Enable page in browser | q = quit]: ').strip().lower() == 'q':
+        ans = input('  [Enter = open Enable page | r = re-link OAuth client file | q = quit]: ').strip().lower()
+        if ans == 'q':
             return False
+        if ans == 'r':
+            relink_credentials_interactively(CREDS_PATH, TOKEN_PATH)
+            return True
         with contextlib.suppress(Exception):
             webbrowser.open(enable_url)
-        input('  Click "Enable" in your browser, then press Enter here to retry... ')
+        if input('  Click "Enable" in browser, then press Enter to retry (or type r to re-link)... ').strip().lower() == 'r':
+            relink_credentials_interactively(CREDS_PATH, TOKEN_PATH)
         return True
     except (EOFError, KeyboardInterrupt):
         sys.stderr.write('\n')
@@ -434,11 +487,16 @@ def get_service():
     """Return an authenticated Gmail service, minting/refreshing tokens as needed."""
     creds = None
     if os.path.exists(TOKEN_PATH):
-        try:
-            creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
-        except (json.JSONDecodeError, ValueError):
-            # Empty or poisoned token (the classic truncated-write trap). Re-auth.
-            creds = None
+        if _token_client_mismatch(TOKEN_PATH, CREDS_PATH):
+            proj = redact_gcp_project_numbers(_oauth_client_info(CREDS_PATH)[0] or 'active project')
+            if not _interactive_tty():
+                sys.exit(f"Gmail token client mismatches active OAuth client ({proj}). Run `gmail` in terminal to re-authorize.")
+            sys.stderr.write(f"# Stale token belonged to an older OAuth project; re-authorizing against '{proj}'...\n")
+        else:
+            try:
+                creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
+            except (json.JSONDecodeError, ValueError):
+                creds = None
 
     if creds and creds.valid:
         return build('gmail', 'v1', credentials=creds)
@@ -702,6 +760,9 @@ def check():
     if not os.path.exists(TOKEN_PATH):
         sys.stderr.write(f"gmail RED gate1: no token at {TOKEN_PATH}\n")
         return 1
+    if _token_client_mismatch(TOKEN_PATH, CREDS_PATH):
+        sys.stderr.write("gmail RED gate1: token OAuth client mismatches active OAuth client -- run `gmail` in terminal\n")
+        return 1
     try:
         creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
     except (json.JSONDecodeError, ValueError) as e:
@@ -781,10 +842,11 @@ def identity() -> int:
     creds_ok = _is_oauth_client_json(Path(CREDS_PATH).expanduser())
     tok_p = Path(TOKEN_PATH).expanduser()
     tok_ok = tok_p.is_file() and tok_p.stat().st_size > 0
+    proj = redact_gcp_project_numbers(_oauth_client_info(CREDS_PATH)[0]) if creds_ok else ''
     active = str(_load_accounts_meta().get('active') or '').strip()
-    tok_state = f'minted ({active})' if (tok_ok and active) else ('minted' if tok_ok else 'not yet minted')
+    tok_state = 'STALE CLIENT (run `gmail` to re-authorize)' if (creds_ok and tok_ok and _token_client_mismatch(tok_p, CREDS_PATH)) else (f'minted ({active})' if (tok_ok and active) else ('minted' if tok_ok else 'not yet minted'))
     print('# gmail.py -- read-only Gmail gateway for AI context (OAuth: local-only)')
-    print(f"credentials : {CREDS_PATH}  [{'present' if creds_ok else 'MISSING (run `gmail` in terminal for guided setup)'}]")
+    print(f"credentials : {CREDS_PATH}  [{('present (' + proj + ')' if proj else 'present') if creds_ok else 'MISSING (run `gmail` in terminal for guided setup)'}]")
     print(f'token       : {TOKEN_PATH}  [{tok_state}]')
     print('# Try:  gmail "Security report for Pipulate: is there a private contact?"')
     print('#       gmail sender@domain.com   |   gmail --accounts')
@@ -825,6 +887,7 @@ def main():
                         help='Skip automatic clipboard copy on interactive terminals.')
     parser.add_argument('-q', '--quiet', action='store_true',
                         help='Suppress transcript stdout while still copying to the clipboard.')
+    parser.add_argument('--relink', action='store_true', help='Re-link OAuth client file to a new Google Cloud project.')
     args = parser.parse_args()
 
     if args.delete_account:
@@ -835,13 +898,20 @@ def main():
         global TOKEN_PATH
         tok_p = _find_banked_token(args.account)[1] or sys.exit(switch_account(args.account, offline=True))
         TOKEN_PATH = str(tok_p)
+    if args.relink:
+        if not _interactive_tty():
+            sys.exit('gmail --relink requires an interactive terminal.')
+        relink_credentials_interactively(CREDS_PATH, TOKEN_PATH)
+        get_service()
+        if args.query is None:
+            sys.exit(check())
     if args.check:
         sys.exit(check())
     if args.query is None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             sys.exit(identity())
         tok_p = Path(TOKEN_PATH).expanduser()
-        if not (_is_oauth_client_json(Path(CREDS_PATH).expanduser()) and tok_p.is_file() and tok_p.stat().st_size > 0):
+        if not (_is_oauth_client_json(Path(CREDS_PATH).expanduser()) and tok_p.is_file() and tok_p.stat().st_size > 0) or _token_client_mismatch(tok_p, CREDS_PATH):
             get_service()
         else:
             identity()
