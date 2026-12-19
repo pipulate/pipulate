@@ -921,11 +921,95 @@ def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
     return "".join(out), len(spans)
 
 
+_DIFF_META_RE = re.compile(r"^(?:index [0-9a-f]{6,}\.\.[0-9a-f]{6,}|(?:old|new|deleted) (?:file )?mode \d+|similarity index \d+%|rename (?:from|to) |copy (?:from|to) |Binary files |--- (?:/dev/null|a/)|\+\+\+ (?:/dev/null|b/))")
+
+
+def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int]:
+    """Elide all except the most recent Payload Ledger table and git diff block in prompt_text."""
+    lines = prompt_text.splitlines(keepends=True)
+    n, is_delim, in_fence = len(lines), [False] * len(lines), [False] * len(lines)
+    in_f, f_ch, f_len = False, "", 0
+    for idx, raw in enumerate(lines):
+        s = raw.rstrip("\r\n")
+        if not in_f:
+            if (m := _FENCE_OPEN_RE.match(s)) and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                is_delim[idx], in_f, f_ch, f_len = True, True, m.group(1)[0], len(m.group(1))
+        elif re.match(rf"^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$", s):
+            is_delim[idx], in_f, f_ch, f_len = True, False, "", 0
+        else:
+            in_fence[idx] = True
+    ledger_spans, diff_spans, i = [], [], 0
+    while i < n:
+        if not is_delim[i] and re.match(r"^[ \t]*📦 Payload Ledger\b", lines[i]) and i + 2 < n and not is_delim[i + 1] and re.match(r"^[ \t]*[┏┌+]", lines[i + 1]):
+            j, tot_s, closed = i + 2, "", False
+            while j < n and not is_delim[j] and in_fence[j] == in_fence[i]:
+                s = lines[j].rstrip("\r\n")
+                if re.match(r"^[ \t]*[└┗+][─━┴+-]*[┘┛+][ \t]*$", s):
+                    closed, j = True, j + 1
+                    break
+                if not re.match(r"^[ \t]*[┃┡│├|+]", s):
+                    break
+                if m_t := re.search(r"\bTOTAL\b[^0-9]*([\d,]+)\s*[│|]\s*([\d,]+)", s):
+                    tot_s = f"TOTAL: {m_t.group(1)} tok | {m_t.group(2)} B"
+                j += 1
+            if closed:
+                ledger_spans.append((i, j, f"# [🪶 Folded superseded Payload Ledger ({tot_s or f'{j - i} lines'}); full table in disk prompt.md]\n"))
+                i = j
+                continue
+        if not is_delim[i] and (m_dg := re.match(r"^diff --git a/(\S+) b/(\S+)", lines[i])):
+            files, j, in_hunk, saw_hunk = [m_dg.group(2)], i + 1, False, False
+            while j < n and not is_delim[j] and in_fence[j] == in_fence[i]:
+                s = lines[j].rstrip("\r\n")
+                if m_nx := re.match(r"^diff --git a/(\S+) b/(\S+)", s):
+                    files.extend([m_nx.group(2)] if m_nx.group(2) not in files else [])
+                    in_hunk, j = False, j + 1
+                elif s.startswith("@@ "):
+                    in_hunk, saw_hunk, j = True, True, j + 1
+                elif _DIFF_META_RE.match(s) or (in_hunk and s.startswith((" ", "+", "-", "\\"))):
+                    j += 1
+                elif in_hunk and s == "":
+                    k = j + 1
+                    while k < n and not is_delim[k] and in_fence[k] == in_fence[i] and not lines[k].rstrip("\r\n"):
+                        k += 1
+                    cont = (" ", "+", "-", "\\", "@@ ", "diff --git ") if in_fence[i] else ("@@ ", "diff --git ")
+                    if k < n and not is_delim[k] and in_fence[k] == in_fence[i] and lines[k].startswith(cont):
+                        j = k
+                    else:
+                        break
+                else:
+                    break
+            if saw_hunk and (j - i) >= 4:
+                sha = ""
+                for k in range(j, min(n, j + 8)):
+                    if is_delim[k] or in_fence[k] != in_fence[i] or lines[k].startswith("diff --git "):
+                        break
+                    if m_sha := re.match(r"^\[[\w./-]+ ([0-9a-f]{7,12})\]\s", lines[k]):
+                        sha = m_sha.group(1)
+                        break
+                f_lbl = ", ".join(files[:3]) + (f" (+{len(files) - 3} more)" if len(files) > 3 else "")
+                diff_spans.append((i, j, f"# [🪶 Folded superseded git diff: {f_lbl}{f' -> commit {sha}' if sha else ''} ({j - i} lines); live file & git telemetry mounted]\n"))
+                i = j
+                continue
+        i += 1
+    edits = sorted([(s, e, r, "d") for s, e, r in diff_spans[:-1]] + [(s, e, r, "l") for s, e, r in ledger_spans[:-1]], key=lambda x: x[0])
+    if not edits:
+        return prompt_text, 0, 0
+    out, pos, nd, nl = [], 0, 0, 0
+    for s_idx, e_idx, repl, kind in edits:
+        if s_idx >= pos:
+            out.extend(lines[pos:s_idx])
+            out.append(repl)
+            pos, nd, nl = e_idx, nd + int(kind == "d"), nl + int(kind == "l")
+    out.extend(lines[pos:])
+    return "".join(out), nd, nl
+
+
 def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
-    """Elide superseded prior-turn AI train sections and commented '**2: AFTER**' context pyramids."""
+    """Elide superseded prior-turn AI trains, context pyramids, scrollback diffs, and payload ledgers."""
     folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
     folded_txt, pyr_n = fold_context_pyramids(folded_txt)
-    return folded_txt, ai_n + pyr_n
+    folded_txt, diff_n, led_n = fold_superseded_scrollback(folded_txt)
+    return folded_txt, ai_n + pyr_n + diff_n + led_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -1201,9 +1285,21 @@ def _identity_table_state(path, stage_enabled: bool) -> str:
     return f"{len(rules)} rule(s)"
 
 
-def scrub_compile_payload(text: str, apply_substitutions: bool = True, scan_denylist: bool = True):
-    """Apply compile-lane pii_substitutions.txt rewrites then scan commit_denylist.txt; return (text, sub_count, leaks)."""
+BUILTIN_COMPILE_SCRUBS = (
+    ("gcp_project_number", re.compile(r"(?i)(project(?:s/|(?:\s+number)?[=:\s\u00a0]+)|target\s+resource\s*:\s*)\d{10,14}\b"), r"\1[REDACTED_GCP_PROJECT]"),
+    ("google_oauth_url", re.compile(r"(?i)(accounts\.google\.com/o/oauth2/(?:v2/)?auth\)?\?)(?!\[REDACTED_OAUTH_PARAMS\])[^\s\"'<>)\]]+"), r"\1[REDACTED_OAUTH_PARAMS]"),
+)
+
+
+def scrub_compile_payload(text: str, apply_substitutions: bool = True, scan_denylist: bool = True, quiet: bool = False):
+    """Apply built-in + pii_substitutions.txt rewrites then scan commit_denylist.txt; return (text, sub_count, leaks)."""
     total = 0
+    if apply_substitutions:
+        for label, rx, repl in BUILTIN_COMPILE_SCRUBS:
+            text, n = rx.subn(repl, text)
+            total += n
+            if n and not quiet:
+                print(f"🧼 Built-in scrub: {n}x {label}")
     if apply_substitutions and PII_SUBSTITUTIONS_FILE.exists():
         for line in PII_SUBSTITUTIONS_FILE.read_text(encoding='utf-8').splitlines():
             if not line.strip() or line.startswith('#'):
@@ -3396,9 +3492,10 @@ def main():
     if args.frame == "full" and not args.no_fold_trains:
         compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
-        folded_train_sections = folded_ai_n + folded_pyr_n
+        compiled_prompt_content, folded_diff_n, folded_led_n = fold_superseded_scrollback(compiled_prompt_content)
+        folded_train_sections = folded_ai_n + folded_pyr_n + folded_diff_n + folded_led_n
     else:
-        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_train_sections = prompt_content, 0, 0, 0
+        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_diff_n, folded_led_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -3644,10 +3741,10 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        pyr_note = f" + {folded_pyr_n} context pyramid(s)" if folded_pyr_n else ""
-        logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){pyr_note} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
-    if raw_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
-        logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} is {raw_prompt_tokens:,} raw tokens ({len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
+        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_pyr_n, "context pyramid(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
+        logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){extras} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
+    if user_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
+        logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} compiles to {user_prompt_tokens:,} tokens ({raw_prompt_tokens:,} raw, {len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
     for f in processed_files_data:
         if f['tokens'] >= ITEM_TOKEN_WARN_THRESHOLD:
             rel_lbl = os.path.relpath(f['path'], REPO_ROOT) if f['path'].startswith(REPO_ROOT) else f['path']
