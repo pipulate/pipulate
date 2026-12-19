@@ -45,9 +45,12 @@ import re
 import sys
 import json
 import base64
+import io
+import shutil
 import argparse
 import subprocess
 import webbrowser
+import contextlib
 import html as html_lib
 from pathlib import Path
 from datetime import datetime
@@ -687,6 +690,57 @@ def check():
     return 0
 
 
+def copy_to_clipboard(text: str) -> str | None:
+    """Copy text to the host OS clipboard across macOS, WSL2, Wayland, and X11."""
+    if not text:
+        return None
+    cmds = []
+    if sys.platform == 'darwin' and shutil.which('pbcopy'):
+        cmds.append(('pbcopy', ['pbcopy']))
+    if os.environ.get('WSL_DISTRO_NAME') and shutil.which('clip.exe'):
+        cmds.append(('clip.exe', ['clip.exe']))
+    if os.environ.get('WAYLAND_DISPLAY') and shutil.which('wl-copy'):
+        cmds.append(('wl-copy', ['wl-copy']))
+    if os.environ.get('DISPLAY'):
+        if shutil.which('xclip'):
+            cmds.append(('xclip', ['xclip', '-selection', 'clipboard']))
+        if shutil.which('xsel'):
+            cmds.append(('xsel', ['xsel', '--clipboard', '--input']))
+    for name in ('pbcopy', 'clip.exe', 'wl-copy', 'xclip', 'xsel'):
+        if shutil.which(name) and all(name != c[0] for c in cmds):
+            argv = (
+                ['xclip', '-selection', 'clipboard'] if name == 'xclip'
+                else (['xsel', '--clipboard', '--input'] if name == 'xsel' else [name])
+            )
+            cmds.append((name, argv))
+    for name, argv in cmds:
+        try:
+            res = subprocess.run(
+                argv, input=text.encode('utf-8'),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+            )
+            if res.returncode == 0:
+                return name
+        except Exception:
+            continue
+    return None
+
+
+def identity() -> int:
+    """No-argument status walk: safe and non-blocking inside `! ` compiles."""
+    creds_ok = _is_oauth_client_json(Path(CREDS_PATH).expanduser())
+    tok_p = Path(TOKEN_PATH).expanduser()
+    tok_ok = tok_p.is_file() and tok_p.stat().st_size > 0
+    active = str(_load_accounts_meta().get('active') or '').strip()
+    tok_state = f'minted ({active})' if (tok_ok and active) else ('minted' if tok_ok else 'not yet minted')
+    print('# gmail.py -- read-only Gmail gateway for AI context (OAuth: local-only)')
+    print(f"credentials : {CREDS_PATH}  [{'present' if creds_ok else 'MISSING (run `gmail` in terminal for guided setup)'}]")
+    print(f'token       : {TOKEN_PATH}  [{tok_state}]')
+    print('# Try:  gmail "Security report for Pipulate: is there a private contact?"')
+    print('#       gmail sender@domain.com   |   gmail --accounts')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Unix-philosophy gateway to the Gmail API for Prompt Fu context."
@@ -715,6 +769,10 @@ def main():
     parser.add_argument('--delete', '--forget', dest='delete_account', metavar='ACCOUNT',
                         help='Remove a banked Gmail account and its aliases.')
     parser.add_argument('--offline', action='store_true', help='Skip live API check on --use.')
+    parser.add_argument('--clip', action='store_true',
+                        help='Copy fetched thread/list transcript to the OS clipboard.')
+    parser.add_argument('--no-clip', action='store_true',
+                        help='Skip automatic clipboard copy on interactive terminals.')
     args = parser.parse_args()
 
     if args.delete_account:
@@ -728,32 +786,63 @@ def main():
     if args.check:
         sys.exit(check())
     if args.query is None:
-        parser.error(
-            'a query is required: an email address (LIST), a Gmail thread URL '
-            'or hex id (FETCH), or "subject words" (SEARCH)')
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            sys.exit(identity())
+        tok_p = Path(TOKEN_PATH).expanduser()
+        if not (_is_oauth_client_json(Path(CREDS_PATH).expanduser()) and tok_p.is_file() and tok_p.stat().st_size > 0):
+            get_service()
+        else:
+            identity()
+        try:
+            entered = input('\nSubject, sender@email, or thread ID to copy for AI (Enter to finish): ').strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            entered = ''
+        if not entered:
+            sys.exit(0)
+        args.query = entered
 
     query = args.query.strip()
     try:
         service = get_service()
-        if query.startswith(('http://', 'https://')):
-            kind, seg = parse_gmail_url(query)
-            if kind == 'thread_id':
-                fetch_thread(service, seg)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            if query.startswith(('http://', 'https://')):
+                kind, seg = parse_gmail_url(query)
+                if kind == 'thread_id':
+                    fetch_thread(service, seg)
+                else:
+                    sys.stderr.write(
+                        f"That Gmail URL carries an opaque web id ({seg or '(empty)'}), "
+                        "which the Gmail\nAPI never returns and cannot convert to a "
+                        "thread id. Search by subject\ninstead and FETCH the hex thread "
+                        "id it prints:\n"
+                        '    gmail "SM Store Locator upgrade"\n'
+                    )
+                    sys.exit(1)
+            elif '@' in query:
+                list_threads(service, query, args.max)
+            elif any(ch.isspace() for ch in query) or not _HEX_ID_RE.match(query):
+                search_threads(service, query, args.max, full=not args.list)
             else:
+                fetch_thread(service, query)
+        rendered = buf.getvalue()
+        sys.stdout.write(rendered)
+        sys.stdout.flush()
+        want_clip = bool(args.clip or (not args.no_clip and sys.stdout.isatty()))
+        has_hits = (
+            bool(rendered.strip())
+            and not rendered.startswith('# No Gmail threads')
+            and '\n(no threads found)' not in rendered
+            and '\n(no messages found)' not in rendered
+        )
+        if want_clip and has_hits:
+            clip_tool = copy_to_clipboard(rendered)
+            if clip_tool:
                 sys.stderr.write(
-                    f"That Gmail URL carries an opaque web id ({seg or '(empty)'}), "
-                    "which the Gmail\nAPI never returns and cannot convert to a "
-                    "thread id. Search by subject\ninstead and FETCH the hex thread "
-                    "id it prints:\n"
-                    '    python connectors/gmail.py "SM Store Locator upgrade"\n'
+                    f"\n# 📋 Copied to clipboard ({len(rendered):,} chars via {clip_tool}) "
+                    "— paste straight into your AI chat.\n"
                 )
-                sys.exit(1)
-        elif '@' in query:
-            list_threads(service, query, args.max)
-        elif any(ch.isspace() for ch in query) or not _HEX_ID_RE.match(query):
-            search_threads(service, query, args.max, full=not args.list)
-        else:
-            fetch_thread(service, query)
     except HttpError as e:
         sys.stderr.write(f"Gmail API error: {e}\n")
         sys.exit(1)
