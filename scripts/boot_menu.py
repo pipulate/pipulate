@@ -55,6 +55,7 @@ ALL_WORDS = (
     ("book", "list or update the 2nd Brain book spine (newest first)."),
     ("talk", "turn text-to-speech narration on or off."),
     ("connect", "put mcp, jira, email, docs, etc. into your contexts."),
+    ("gmail", "connect Gmail or copy an email thread by subject for AI."),
     ("context", "edit the list of files an AI will read (after the walk)."),
     ("prompt", "save your clipboard as the question for the AI."),
     ("compile", "build the list and the question into one payload for a chatbot."),
@@ -120,8 +121,102 @@ def print_words(words) -> None:
 
 MENU_HINT = "Type menu on the command line at any time to see this menu again."
 
+# THE SCRUFF-OF-THE-NECK THRESHOLD (Mother Cat Kata): specialty doorways expose
+# one primary blade on entry so newcomers cross from Side A to Side B without
+# 10-blade choice paralysis, while `pipulate`, `menu`, and `all` open the full
+# Swiss Army Knife drawer.
+DOOR_SCRUFF_BLADES = {
+    "sunpug": {
+        "headline": "Gmail-to-AI Workshop — one step to start:",
+        "command": "gmail",
+        "description": "connect Gmail (guided) or copy an email thread for AI.",
+        "example": 'gmail "Security report for Pipulate: is there a private contact?"',
+        "speech": "Type gmail and press Enter for guided email setup, or type menu for all tools.",
+    },
+    "qamy": {
+        "headline": "AI Quality Assurance Workshop — one step to start:",
+        "command": "walk",
+        "description": "start the 3-page Flight Data Recorder browser tour.",
+        "example": "walk",
+        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+    },
+    "npvg": {
+        "headline": "Future-Proof Computing Workshop — one step to start:",
+        "command": "walk",
+        "description": "start the guided tour of your reproducible workshop.",
+        "example": "walk",
+        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+    },
+    "levinix": {
+        "headline": "Cross-Platform Nix Flake Workshop — one step to start:",
+        "command": "walk",
+        "description": "start the guided Write-Once-Run-Anywhere tour.",
+        "example": "walk",
+        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+    },
+    "guerillatech": {
+        "headline": "DIY Home-Observatory Workshop — one step to start:",
+        "command": "brief",
+        "description": "copy this home-observatory blueprint for your AI.",
+        "example": "brief",
+        "speech": "Type brief and press Enter to copy this blueprint for your AI, or type menu for all tools.",
+    },
+    "rfc9110": {
+        "headline": "RFC 9110 Markdown Workshop — one step to start:",
+        "command": "walk",
+        "description": "start the guided HTML vs. Markdown inspection tour.",
+        "example": "walk",
+        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+    },
+    "rfc9111": {
+        "headline": "RFC 9111 Edge-Caching Workshop — one step to start:",
+        "command": "walk",
+        "description": "start the guided Vary: Accept wire-header tour.",
+        "example": "walk",
+        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+    },
+}
 
-def speak_menu_hint() -> None:
+
+def resolve_door(root: Path | None = None, override: str | None = None) -> str:
+    """Resolve active doorway slug from explicit override, PIPULATE_DOOR, or .door."""
+    if override and override.strip():
+        return override.strip().lower()
+    env_door = os.environ.get("PIPULATE_DOOR", "").strip().lower()
+    if env_door:
+        return env_door
+    base = Path(root) if root else Path(
+        os.environ.get("PIPULATE_ROOT") or Path(__file__).resolve().parent.parent
+    )
+    door_file = base / ".door"
+    try:
+        if door_file.is_file():
+            for raw in door_file.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if line.startswith("door="):
+                    val = line.split("=", 1)[1].strip().lower()
+                    if val:
+                        return val
+    except OSError:
+        pass
+    return "pipulate"
+
+
+def render_threshold(door: str) -> str:
+    """Render 1-blade Scruff Menu for specialty doors, or SHORT_WORDS for pipulate."""
+    spec = DOOR_SCRUFF_BLADES.get((door or "").strip().lower())
+    if not spec:
+        print_words(SHORT_WORDS)
+        return MENU_HINT
+    print(spec["headline"])
+    print("type this:")
+    print(f"{spec['command']}  {spec['description']}")
+    print(f"try:   {spec['example']}")
+    print("more:  menu (short list)  |  all (every tool)  |  talk (voice on/off)")
+    return spec["speech"]
+
+
+def speak_menu_hint(hint: str = MENU_HINT) -> None:
     """Say MENU_HINT if narration is on. Never waits, never raises.
 
     voice_consent() decides, inside speak_text(), in a detached child, so this
@@ -139,7 +234,7 @@ def speak_menu_hint() -> None:
             "v and v.speak_text(sys.argv[2])"
         )
         subprocess.Popen(
-            [sys.executable, "-c", code, root, MENU_HINT],
+            [sys.executable, "-c", code, root, hint],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -150,10 +245,23 @@ def speak_menu_hint() -> None:
 
 
 def main() -> int:
-    args = set(sys.argv[1:])
+    raw_argv = sys.argv[1:]
+    door_override = None
+    for idx, tok in enumerate(raw_argv):
+        if tok == "--door" and idx + 1 < len(raw_argv):
+            door_override = raw_argv[idx + 1]
+        elif tok.startswith("--door="):
+            door_override = tok.split("=", 1)[1]
+    args = set(raw_argv)
     # about is a display, like recall: it runs before the unattended gates.
     if "--about" in args:
         print_about()
+        return 0
+
+    if "--scruff" in args:
+        print()
+        hint = render_threshold(resolve_door(override=door_override))
+        speak_menu_hint(hint)
         return 0
 
     # Recall is a display, not the startup threshold. It deliberately runs
@@ -178,8 +286,8 @@ def main() -> int:
 
     try:
         print()
-        print_words(SHORT_WORDS)
-        speak_menu_hint()
+        hint = render_threshold(resolve_door(override=door_override))
+        speak_menu_hint(hint)
     except Exception:
         return EXIT_START
     return EXIT_SHELL
