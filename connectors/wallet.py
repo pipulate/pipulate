@@ -527,26 +527,78 @@ def scoreboard(wallet, max_items, stale_days):
 # login -- mints OAuth by reusing the connector's own walk; for every other
 # kind it NAMES how that kind is warmed instead of pretending it can mint.
 # ---------------------------------------------------------------------------
+def _is_oauth_client_json(path):
+    """True when path is a non-empty Google Desktop/Web OAuth client JSON."""
+    try:
+        p = Path(path).expanduser()
+        if not p.is_file() or not (0 < p.stat().st_size <= 262144):
+            return False
+        data = json.loads(p.read_text(encoding='utf-8'))
+        blk = (data.get('installed') or data.get('web')) if isinstance(data, dict) else None
+        return isinstance(blk, dict) and bool(blk.get('client_id') and blk.get('client_secret'))
+    except Exception:
+        return False
+
+
 def _find_oauth_client_candidate(creds_path):
-    """Return first local Desktop-app OAuth client JSON candidate path, or None."""
-    dirs = []
-    if creds_path:
-        dirs.append(Path(creds_path).expanduser().parent)
-    dirs.extend([
-        Path.home() / '.config' / 'pipulate',
+    """Return newest valid local Desktop-app OAuth client JSON candidate path, or None."""
+    target = Path(creds_path).expanduser().resolve() if creds_path else None
+    wsl_root = Path('/mnt/c/Users')
+    wsl_dl = sorted(wsl_root.glob('*/Downloads')) if wsl_root.is_dir() else []
+    dirs = ([target.parent] if target else []) + [
         Path.home() / 'Downloads',
+        *wsl_dl,
+        Path.home() / '.config' / 'pipulate',
         Path.home() / 'repos' / 'nixos' / 'credentials',
-    ])
-    seen = set()
+    ]
+    cands, seen = [], set()
     for d in dirs:
         if d in seen or not d.is_dir():
             continue
         seen.add(d)
-        for p in sorted(d.glob('*.json')):
+        for p in d.glob('*.json'):
             low = p.name.lower()
-            if low.startswith(('client_secret', 'credentials')) or low.endswith('_credentials.json'):
-                return p
-    return None
+            if (target is None or p.resolve() != target) and (
+                low.startswith(('client_secret', 'credentials')) or low.endswith('_credentials.json')
+            ):
+                if _is_oauth_client_json(p):
+                    cands.append(p)
+    return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
+
+
+def _adopt_oauth_client_candidate(creds_path, candidate=None):
+    """Copy a valid downloaded OAuth client JSON into creds_path at mode 0600."""
+    if not creds_path:
+        return None
+    dest = Path(creds_path).expanduser()
+    if _is_oauth_client_json(dest):
+        return dest
+    cand = Path(candidate).expanduser() if (candidate and _is_oauth_client_json(candidate)) else _find_oauth_client_candidate(dest)
+    if cand is None:
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(cand.read_text(encoding='utf-8'), encoding='utf-8')
+    dest.chmod(0o600)
+    print(f"# Adopted OAuth client JSON: {cand} -> {dest} (0600)", file=sys.stderr)
+    return dest
+
+
+def _connector_declares_own_credentials(slot_name):
+    """True when connectors/<slot_name>.py sets literal ENSURES_OWN_CREDENTIALS = True."""
+    source = Path(__file__).resolve().parent / f"{slot_name}.py"
+    if not source.is_file():
+        return False
+    try:
+        tree = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
+        return any(
+            isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == 'ENSURES_OWN_CREDENTIALS' for t in n.targets)
+            and isinstance(n.value, ast.Constant)
+            and n.value.value is True
+            for n in tree.body
+        )
+    except Exception:
+        return False
 
 
 def login(slot_name, stale_days, account=None, from_warm=False):
@@ -585,17 +637,19 @@ def login(slot_name, stale_days, account=None, from_warm=False):
         die(f"Slot '{slot_name}' declares no paths.token -- cannot mint. "
             "Fix the wallet entry first.")
 
-    if not creds_path or not Path(creds_path).exists():
-        cand = _find_oauth_client_candidate(creds_path)
-        hint = (f"\nFound existing OAuth client JSON -- adopt it with:\n"
-                f"    cp '{cand}' '{creds_path}'"
-                if cand and creds_path else "")
-        die(f"Missing credentials.json for '{slot_name}' at: "
-            f"{creds_path or '(no paths.credentials declared)'}\n"
-            "Download the Desktop-app OAuth client JSON from the Google Cloud\n"
-            "Console and place it there (the same client the other Google\n"
-            "connectors use), then re-run:\n"
-            f"    warm {slot_name}{hint}")
+    if not creds_path or not _is_oauth_client_json(creds_path):
+        adopted = _adopt_oauth_client_candidate(creds_path) if (_interactive() and creds_path) else None
+        if not adopted and not (_interactive() and creds_path and _connector_declares_own_credentials(slot_name)):
+            cand = _find_oauth_client_candidate(creds_path)
+            hint = (f"\nFound existing OAuth client JSON -- adopt it with:\n"
+                    f"    cp '{cand}' '{creds_path}'"
+                    if cand and creds_path else "")
+            die(f"Missing credentials.json for '{slot_name}' at: "
+                f"{creds_path or '(no paths.credentials declared)'}\n"
+                "Download the Desktop-app OAuth client JSON from the Google Cloud\n"
+                "Console and place it there (the same client the other Google\n"
+                "connectors use), then re-run:\n"
+                f"    warm {slot_name}{hint}")
 
     connector_file = Path(__file__).resolve().parent / f"{slot_name}.py"
     if not connector_file.exists():
