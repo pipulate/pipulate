@@ -46,6 +46,8 @@ import sys
 import json
 import base64
 import argparse
+import subprocess
+import webbrowser
 import html as html_lib
 from pathlib import Path
 from datetime import datetime
@@ -79,6 +81,134 @@ AUTH_SLOT = {
         "PIPULATE_GMAIL_TOKEN": "optional override for paths.token",
     },
 }
+ENSURES_OWN_CREDENTIALS = True
+
+_GCP_STEPS = (
+    ("Step 1 of 4 — Create a personal Google Cloud project",
+     "https://console.cloud.google.com/projectcreate",
+     "Create a project (for example, My Local AI), then come back here."),
+    ("Step 2 of 4 — Enable the Gmail API on that project",
+     "https://console.cloud.google.com/apis/library/gmail.googleapis.com",
+     "Click Enable on the Gmail API page, then come back here."),
+    ("Step 3 of 4 — Set External Testing & add your Gmail under Test users",
+     "https://console.cloud.google.com/auth/audience",
+     "Pick External in Testing mode and add your own Gmail address under Test users."),
+    ("Step 4 of 4 — Create a Desktop app OAuth client & click Download JSON",
+     "https://console.cloud.google.com/auth/clients",
+     "Click Create Client, choose Desktop app, and click Download JSON into Downloads."),
+)
+
+
+def _interactive_tty() -> bool:
+    return bool(sys.stdin.isatty() and sys.stderr.isatty())
+
+
+def _speak_mother_cat(text: str) -> None:
+    if not _interactive_tty() or os.environ.get('PIPULATE_NO_VOICE', '').strip().lower() in ('1', 'true', 'yes'):
+        return
+    try:
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from imports.voice_synthesis import chip_voice_system as v; "
+            "v and v.speak_text(sys.argv[2])"
+        )
+        subprocess.Popen(
+            [sys.executable, '-c', code, str(REPO_ROOT), text],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def _is_oauth_client_json(path: Path) -> bool:
+    try:
+        p = Path(path).expanduser()
+        if not p.is_file() or not (0 < p.stat().st_size <= 262144):
+            return False
+        data = json.loads(p.read_text(encoding='utf-8'))
+        blk = (data.get('installed') or data.get('web')) if isinstance(data, dict) else None
+        return isinstance(blk, dict) and bool(blk.get('client_id') and blk.get('client_secret'))
+    except Exception:
+        return False
+
+
+def _find_oauth_client_candidate(creds_path: str | Path | None = None) -> Path | None:
+    target = Path(creds_path or CREDS_PATH).expanduser().resolve()
+    wsl_root = Path('/mnt/c/Users')
+    wsl_dl = sorted(wsl_root.glob('*/Downloads')) if wsl_root.is_dir() else []
+    dirs = [target.parent, Path.home() / 'Downloads', *wsl_dl, Path.home() / '.config' / 'pipulate']
+    cands, seen = [], set()
+    for d in dirs:
+        if not d.is_dir() or d in seen:
+            continue
+        seen.add(d)
+        for p in d.glob('*.json'):
+            low = p.name.lower()
+            if p.resolve() != target and (
+                low.startswith(('client_secret', 'credentials')) or low.endswith('_credentials.json')
+            ):
+                if _is_oauth_client_json(p):
+                    cands.append(p)
+    return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
+
+
+def adopt_oauth_client_json(creds_path: str | Path | None = None, source: Path | None = None) -> Path | None:
+    dest = Path(creds_path or CREDS_PATH).expanduser()
+    if _is_oauth_client_json(dest):
+        return dest
+    src = Path(source).expanduser() if (source and _is_oauth_client_json(source)) else _find_oauth_client_candidate(dest)
+    if src is None:
+        return None
+    _write_0600(dest, src.read_text(encoding='utf-8'))
+    sys.stderr.write(f'# Adopted OAuth client JSON: {src} -> {dest} (0600)\n')
+    return dest
+
+
+def run_mother_cat_gcp_guide(creds_path: str | Path | None = None) -> Path:
+    dest = Path(creds_path or CREDS_PATH).expanduser()
+    adopted = adopt_oauth_client_json(dest)
+    if adopted:
+        return adopted
+    sys.stderr.write('\n# Mother Cat Gmail Setup (one-time localhost OAuth, ~2 minutes)\n')
+    sys.stderr.write('# Your token stays on this machine — zero third-party servers read your mail.\n')
+    _speak_mother_cat('Lets connect Gmail on your machine. Four quick stops in Google Cloud, and I will grab the downloaded file from your Downloads folder.')
+    for title, url, instruction in _GCP_STEPS:
+        sys.stderr.write(f'\n{title}\n  URL: {url}\n  Do : {instruction}\n')
+        _speak_mother_cat(f'{title}. {instruction}')
+        ans = input('  [Enter = open page in browser | s = already done | q = quit]: ').strip().lower()
+        if ans == 'q':
+            sys.exit(1)
+        if ans != 's':
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+            input('  Press Enter here once that page step is done... ')
+        adopted = adopt_oauth_client_json(dest)
+        if adopted:
+            return adopted
+    manual = input('  Paste path to downloaded client_secret*.json (or Enter to re-scan Downloads): ').strip().strip('\'"')
+    adopted = adopt_oauth_client_json(dest, source=Path(manual) if manual else None)
+    if adopted:
+        return adopted
+    sys.exit(f'Missing credentials.json at: {dest}\nDownload the Desktop-app OAuth JSON into ~/Downloads and run `gmail` again.')
+
+
+def _ensure_credentials_ready() -> None:
+    if _is_oauth_client_json(Path(CREDS_PATH).expanduser()):
+        return
+    if adopt_oauth_client_json(CREDS_PATH):
+        return
+    if not _interactive_tty():
+        sys.exit(f'Missing credentials.json at: {CREDS_PATH}\nRun `gmail` in an interactive terminal for guided setup.')
+    run_mother_cat_gcp_guide(CREDS_PATH)
+
+
+def _announce_oauth_popup(headline: str) -> None:
+    print(headline, file=sys.stderr)
+    print("# Note: On Google's 'unverified app' screen, click Advanced -> Go to app -> Continue.", file=sys.stderr)
+    _speak_mother_cat('Select your Google account in the browser. If Google shows an unverified app warning for your personal project, click Advanced, Go to app, and Continue.')
 
 # A Gmail API thread id is lowercase hex (e.g. 18f4ad923b1c83e2). Gmail's
 # opaque web ids (FMfcg..., Ktbx..., CXKn...) carry letters outside [a-f], so
@@ -235,9 +365,8 @@ def warm_or_switch(account: str | None = None) -> None:
         account = input('  Account to switch/add (Enter to pick in browser, or name): ').strip() or None
     if account and account.strip().lower() != 'new' and _find_banked_token(account)[1] is not None and switch_account(account) == 0:
         return
-    if not os.path.exists(CREDS_PATH):
-        sys.exit(f'Missing credentials.json at: {CREDS_PATH}')
-    print('Opening local browser window for Google Account selection...', file=sys.stderr)
+    _ensure_credentials_ready()
+    _announce_oauth_popup('Opening local browser window for Google Account selection...')
     creds = InstalledAppFlow.from_client_secrets_file(CREDS_PATH, SCOPES).run_local_server(port=0, prompt='consent select_account')
     email_addr = _profile_email(creds)
     stem = _bank_token_json(creds.to_json(), email_addr=email_addr, alias='' if (account or '').lower() == 'new' else (account or ''), activate=True)
@@ -274,24 +403,18 @@ def get_service():
             creds = None
 
     # From here we need the interactive browser loopback flow.
-    if not sys.stdout.isatty():
+    if not _interactive_tty():
         sys.stderr.write(
             "Gmail auth needs a one-time interactive login.\n"
-            "Run this directly in your terminal first to mint the token:\n"
-            "    python connectors/gmail.py your-email@domain.com\n"
-            "After that, the `!` invocation inside foo_files runs silently.\n"
+            "Run this directly in your terminal first for guided setup:\n"
+            "    gmail\n"
+            "After that, `!` invocations inside context.txt run silently.\n"
         )
         sys.exit(1)
 
-    if not os.path.exists(CREDS_PATH):
-        sys.stderr.write(
-            f"Missing credentials.json at: {CREDS_PATH}\n"
-            "Download the Desktop-app OAuth client JSON from Google Cloud Console.\n"
-        )
-        sys.exit(1)
+    _ensure_credentials_ready()
 
-    print("Opening local browser window for Workspace OAuth negotiation...",
-          file=sys.stderr)
+    _announce_oauth_popup("Opening local browser window for Workspace OAuth negotiation...")
     creds = InstalledAppFlow.from_client_secrets_file(CREDS_PATH, SCOPES).run_local_server(port=0, prompt='consent select_account')
     _bank_token_json(creds.to_json(), email_addr=_profile_email(creds), activate=True)
     return build('gmail', 'v1', credentials=creds)
