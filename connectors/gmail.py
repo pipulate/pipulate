@@ -46,6 +46,7 @@ import sys
 import json
 import base64
 import io
+import time
 import shutil
 import argparse
 import subprocess
@@ -213,6 +214,51 @@ def _announce_oauth_popup(headline: str) -> None:
     print("# Note: On Google's 'unverified app' screen, click Advanced -> Go to app -> Continue.", file=sys.stderr)
     _speak_mother_cat('Select your Google account in the browser. If Google shows an unverified app warning for your personal project, click Advanced, Go to app, and Continue.')
 
+
+_GCP_PROJECT_NUM_RE = re.compile(r'(?i)(project(?:s/|(?:\s+number)?[=:\s]+))\d{10,14}\b')
+_GCP_ENABLE_URL_RE = re.compile(r'https://console\.(?:developers|cloud)\.google\.com/apis/[^\s"\'<>]+')
+
+
+def redact_gcp_project_numbers(text: object) -> str:
+    """Mask 10-14 digit Google Cloud project numbers in terminal/log strings."""
+    return _GCP_PROJECT_NUM_RE.sub(r'\1[REDACTED_GCP_PROJECT]', str(text or ''))
+
+
+def parse_service_disabled_error(err: object) -> str | None:
+    """Return the GCP Gmail API enable URL when err is a 403 SERVICE_DISABLED / accessNotConfigured fault."""
+    status = getattr(getattr(err, 'resp', None), 'status', None)
+    raw = str(err or '')
+    content = getattr(err, 'content', b'')
+    if isinstance(content, bytes):
+        raw = f"{raw}\n{content.decode('utf-8', errors='ignore')}"
+    low = raw.lower()
+    is_403 = status == 403 or str(status) == '403' or 'httperror 403' in low or 'http 403' in low
+    is_off = any(k in low for k in ('accessnotconfigured', 'service_disabled', 'has not been used in project', 'it is disabled'))
+    if not (is_403 and is_off):
+        return None
+    m = _GCP_ENABLE_URL_RE.search(raw)
+    return m.group(0).rstrip('.,;)') if m else _GCP_STEPS[1][1]
+
+
+def recover_service_disabled_interactively(enable_url: str) -> bool:
+    """Guide an interactive user across Gate 1 (SERVICE_DISABLED) and return True to retry."""
+    if not _interactive_tty():
+        return False
+    sys.stderr.write('\n# Mother Cat Step 2 Catch — Gmail API is disabled on your Google Cloud project.\n')
+    sys.stderr.write(f'# URL: {redact_gcp_project_numbers(enable_url)}\n')
+    sys.stderr.write('# Do : Click "Enable" on the Gmail API page, then press Enter here to retry.\n')
+    _speak_mother_cat('Almost there. Your Google Cloud project needs the Gmail A P I switched on. Press Enter to open the Enable button in your browser, click Enable, then press Enter here to retry.')
+    try:
+        if input('  [Enter = open Gmail API Enable page in browser | q = quit]: ').strip().lower() == 'q':
+            return False
+        with contextlib.suppress(Exception):
+            webbrowser.open(enable_url)
+        input('  Click "Enable" in your browser, then press Enter here to retry... ')
+        return True
+    except (EOFError, KeyboardInterrupt):
+        sys.stderr.write('\n')
+        return False
+
 # A Gmail API thread id is lowercase hex (e.g. 18f4ad923b1c83e2). Gmail's
 # opaque web ids (FMfcg..., Ktbx..., CXKn...) carry letters outside [a-f], so
 # this regex cleanly discriminates a usable id from an unconvertible web id.
@@ -372,8 +418,9 @@ def warm_or_switch(account: str | None = None) -> None:
     _announce_oauth_popup('Opening local browser window for Google Account selection...')
     creds = InstalledAppFlow.from_client_secrets_file(CREDS_PATH, SCOPES).run_local_server(port=0, prompt='consent select_account')
     email_addr = _profile_email(creds)
-    stem = _bank_token_json(creds.to_json(), email_addr=email_addr, alias='' if (account or '').lower() == 'new' else (account or ''), activate=True)
-    print(f'gmail GREEN {email_addr or stem}')
+    _bank_token_json(creds.to_json(), email_addr=email_addr, alias='' if (account or '').lower() == 'new' else (account or ''), activate=True)
+    if check() != 0:
+        sys.exit(1)
 
 def _save_token(creds):
     raw, (tp, adir, _) = creds.to_json(), _vault_paths()
@@ -676,6 +723,9 @@ def check():
         profile = build('gmail', 'v1', credentials=creds).users().getProfile(
             userId='me').execute()
     except HttpError as e:
+        if parse_service_disabled_error(e):
+            sys.stderr.write("gmail RED gate2: HTTP 403 SERVICE_DISABLED -- run `gmail` in terminal to enable Gmail API\n")
+            return 1
         status = getattr(getattr(e, 'resp', None), 'status', '?')
         sys.stderr.write(f"gmail RED gate2: API rejected (HTTP {status})\n")
         return 1
@@ -773,6 +823,8 @@ def main():
                         help='Copy fetched thread/list transcript to the OS clipboard.')
     parser.add_argument('--no-clip', action='store_true',
                         help='Skip automatic clipboard copy on interactive terminals.')
+    parser.add_argument('-q', '--quiet', action='store_true',
+                        help='Suppress transcript stdout while still copying to the clipboard.')
     args = parser.parse_args()
 
     if args.delete_account:
@@ -803,49 +855,61 @@ def main():
         args.query = entered
 
     query = args.query.strip()
-    try:
-        service = get_service()
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            if query.startswith(('http://', 'https://')):
-                kind, seg = parse_gmail_url(query)
-                if kind == 'thread_id':
-                    fetch_thread(service, seg)
+    rendered = ''
+    for attempt in range(7):
+        try:
+            service = get_service()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                if query.startswith(('http://', 'https://')):
+                    kind, seg = parse_gmail_url(query)
+                    if kind == 'thread_id':
+                        fetch_thread(service, seg)
+                    else:
+                        sys.stderr.write(
+                            f"That Gmail URL carries an opaque web id ({seg or '(empty)'}), "
+                            "which the Gmail\nAPI never returns and cannot convert to a "
+                            "thread id. Search by subject\ninstead and FETCH the hex thread "
+                            "id it prints:\n"
+                            '    gmail "SM Store Locator upgrade"\n'
+                        )
+                        sys.exit(1)
+                elif '@' in query:
+                    list_threads(service, query, args.max)
+                elif any(ch.isspace() for ch in query) or not _HEX_ID_RE.match(query):
+                    search_threads(service, query, args.max, full=not args.list)
                 else:
-                    sys.stderr.write(
-                        f"That Gmail URL carries an opaque web id ({seg or '(empty)'}), "
-                        "which the Gmail\nAPI never returns and cannot convert to a "
-                        "thread id. Search by subject\ninstead and FETCH the hex thread "
-                        "id it prints:\n"
-                        '    gmail "SM Store Locator upgrade"\n'
-                    )
-                    sys.exit(1)
-            elif '@' in query:
-                list_threads(service, query, args.max)
-            elif any(ch.isspace() for ch in query) or not _HEX_ID_RE.match(query):
-                search_threads(service, query, args.max, full=not args.list)
-            else:
-                fetch_thread(service, query)
-        rendered = buf.getvalue()
+                    fetch_thread(service, query)
+            rendered = buf.getvalue()
+            break
+        except HttpError as e:
+            enable_url = parse_service_disabled_error(e)
+            if enable_url and attempt == 0 and recover_service_disabled_interactively(enable_url):
+                continue
+            if enable_url and 0 < attempt < 6:
+                sys.stderr.write(f'# Waiting 5s for Google Cloud Gmail API enablement to propagate ({attempt}/5)...\n')
+                time.sleep(5)
+                continue
+            sys.stderr.write(f"Gmail API error: {redact_gcp_project_numbers(e)}\n")
+            sys.exit(1)
+    if not args.quiet:
         sys.stdout.write(rendered)
         sys.stdout.flush()
-        want_clip = bool(args.clip or (not args.no_clip and sys.stdout.isatty()))
-        has_hits = (
-            bool(rendered.strip())
-            and not rendered.startswith('# No Gmail threads')
-            and '\n(no threads found)' not in rendered
-            and '\n(no messages found)' not in rendered
-        )
-        if want_clip and has_hits:
-            clip_tool = copy_to_clipboard(rendered)
-            if clip_tool:
-                sys.stderr.write(
-                    f"\n# 📋 Copied to clipboard ({len(rendered):,} chars via {clip_tool}) "
-                    "— paste straight into your AI chat.\n"
-                )
-    except HttpError as e:
-        sys.stderr.write(f"Gmail API error: {e}\n")
-        sys.exit(1)
+    want_clip = bool(args.clip or (not args.no_clip and (sys.stdout.isatty() or args.quiet)))
+    has_hits = (
+        bool(rendered.strip())
+        and not rendered.startswith('# No Gmail threads')
+        and '\n(no threads found)' not in rendered
+        and '\n(no messages found)' not in rendered
+    )
+    if want_clip and has_hits:
+        clip_tool = copy_to_clipboard(rendered)
+        if clip_tool:
+            q_note = ' (stdout suppressed via --quiet)' if args.quiet else ''
+            sys.stderr.write(
+                f"\n# 📋 Copied to clipboard ({len(rendered):,} chars via {clip_tool}){q_note} "
+                "— paste straight into your AI chat.\n"
+            )
 
 
 if __name__ == '__main__':
