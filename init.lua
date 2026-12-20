@@ -49,9 +49,21 @@ set.matchpairs:append('*:*')
 vim.cmd([[hi Visual ctermbg=2 ctermfg=0 guibg=green guifg=black]])
 
 -- Filetype Specific Settings
+-- Keep journal.txt responsive as a 1-file-4life archive grows past 1 MB:
+-- use Markdown highlighting up to 1 MB, and plain text above that ceiling.
+local JOURNAL_MD_MAX_BYTES = 1024 * 1024
 vim.api.nvim_create_autocmd({"BufRead", "BufNewFile"}, {
     pattern = "journal.txt",
-    command = "set filetype=markdown"
+    callback = function(ev)
+        local fpath = vim.api.nvim_buf_get_name(ev.buf)
+        local disk_bytes = (fpath ~= "" and vim.fn.getfsize(fpath)) or 0
+        local buf_bytes = vim.api.nvim_buf_get_offset(ev.buf, vim.api.nvim_buf_line_count(ev.buf)) or 0
+        if math.max(disk_bytes, buf_bytes) <= JOURNAL_MD_MAX_BYTES then
+            vim.bo[ev.buf].filetype = "markdown"
+        else
+            vim.bo[ev.buf].filetype = "text"
+        end
+    end,
 })
 
 -- context.txt: the list of files an AI will read. The walk writes it and
@@ -87,8 +99,26 @@ function new_journal_entry()
     local current_line = vim.fn.search(marker, 'nw')
     
     if current_line == 0 then
-        print("Marker '# Beginning of Notes' not found.")
-        return
+        local tail = vim.fn.expand('%:t'):lower()
+        local buf_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        local is_blank = true
+        for _, ln in ipairs(buf_lines) do
+            if not ln:match("^%s*$") then
+                is_blank = false
+                break
+            end
+        end
+        if tail == "journal.txt" and is_blank then
+            vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+                "# Private 1-File-4-Life Journal (local only, outside git)",
+                "",
+                marker,
+            })
+            current_line = 3
+        else
+            print("Marker '# Beginning of Notes' not found.")
+            return
+        end
     end
 
     -- Generate the new entry

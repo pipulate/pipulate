@@ -38,6 +38,7 @@ EXIT_SHELL = 10
 SHORT_WORDS = (
     ("menu", "print this list again (useful once it scrolls away)."),
     ("walk", "take guided tour of context compiler (recommended)."),
+    ("journal", "open your private 1-file-4life journal in vim."),
     ("brain", "download or update the 2nd Brain article corpus."),
     ("talk", "turn text-to-speech narration on or off."),
     ("connect", "put mcp, jira, email, docs, etc. into your contexts."),
@@ -51,6 +52,7 @@ SHORT_WORDS = (
 ALL_WORDS = (
     ("menu", "print the shorter list."),
     ("walk", "take guided tour of context compiler (recommended)."),
+    ("journal", "open your private 1-file-4life journal in vim."),
     ("brain", "download or update the 2nd Brain article corpus."),
     ("book", "list or update the 2nd Brain book spine (newest first)."),
     ("talk", "turn text-to-speech narration on or off."),
@@ -142,10 +144,10 @@ DOOR_SCRUFF_BLADES = {
     },
     "npvg": {
         "headline": "Future-Proof Computing Workshop — one step to start:",
-        "command": "walk",
-        "description": "start the guided tour of your reproducible workshop.",
-        "example": "walk",
-        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+        "command": "journal",
+        "description": "open your private 1-file-4life journal in vim (Neovim).",
+        "example": "journal",
+        "speech": "Type journal and press Enter to open your private journal in vim, or type menu for all tools.",
     },
     "levinix": {
         "headline": "Cross-Platform Nix Flake Workshop — one step to start:",
