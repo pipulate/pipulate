@@ -183,7 +183,7 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
     "All this activity is going on with your servers too. You probably don't know it, but it's your right to see the pulse of your site "
     "especially now as all these new agents, commerce and otherwise, are coming to visit. Watch them on your site like we do here. "
     "Don't stay blind. Develop mechanical sympathy like a race-car driver feeling the road. "
-    "Think of this seeing the woman in red in the Matrix-rain of your site. "
+    "Think of this as seeing the woman in red in the Matrix-rain of your site. "
     "That is actually a real thing and not just for home-hosted servers like this "
     "but for your Shopify, Salesforce Commerce Cloud and cloud-hosted enterprise servers too. "
     "Everything you see here can be done on your own site through Cloudflare's Orange two Orange chained-DNS "
