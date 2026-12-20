@@ -178,7 +178,7 @@ STATION_SEGMENTS = [
 YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
 YOUTUBE_LIVE_ATTRACT_LINE = (
     "Play AI Fishtank Pinball live on YouTube as you future-proof yourself in the Age of AI! "
-    "Grab the free zip-book, drop it into your favorite AI and talk with them about it to understand what's going on here. "
+    "Grab the free book which is really just a zip-file, and drop it into your favorite AI and talk with them about it to understand what's going on here. "
     "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our streaming Nginx web-log bumpers here. "
     "All this activity is going on with your servers too. You probably don't know it, but it's your right to see the pulse of your site "
     "especially now as all these new agents, commerce and otherwise, are coming to visit. Watch them on your site like we do here. "
