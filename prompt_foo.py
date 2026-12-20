@@ -922,10 +922,13 @@ def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
 
 
 _DIFF_META_RE = re.compile(r"^(?:index [0-9a-f]{6,}\.\.[0-9a-f]{6,}|(?:old|new|deleted) (?:file )?mode \d+|similarity index \d+%|rename (?:from|to) |copy (?:from|to) |Binary files |--- (?:/dev/null|a/)|\+\+\+ (?:/dev/null|b/))")
+_AI_PATCHES_HEAD_RE = re.compile(r"^#{2,4}[ \t]*\(3\)[ \t]*PATCHES\b", re.IGNORECASE)
+_PATCH_TARGET_RE = re.compile(r"^[ \t]*(?:File|Target):[ \t]*`?([^`\s*]+)`?[ \t]*$", re.IGNORECASE)
+_PATCH_BLOCK_OPEN_RE = re.compile(r"^[ \t]*[\[{]{3,5}(?:SEARCH|WRITE_FILE)[\]}]{3,5}[ \t]*$", re.IGNORECASE)
 
 
-def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int]:
-    """Elide all except the most recent Payload Ledger table and git diff block in prompt_text."""
+def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
+    """Elide superseded (3) PATCHES blocks and all except the newest Payload Ledger and git diff."""
     lines = prompt_text.splitlines(keepends=True)
     n, is_delim, in_fence = len(lines), [False] * len(lines), [False] * len(lines)
     in_f, f_ch, f_len = False, "", 0
@@ -938,6 +941,27 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int]:
             is_delim[idx], in_f, f_ch, f_len = True, False, "", 0
         else:
             in_fence[idx] = True
+    human_idxs = [k for k in range(n) if not is_delim[k] and not in_fence[k] and _HUMAN_TURN_BOUNDARY_RE.match(lines[k])]
+    last_human, raw_patch_secs, kp = (human_idxs[-1] if human_idxs else -1), [], 0
+    while kp < n:
+        if not is_delim[kp] and not in_fence[kp] and _AI_PATCHES_HEAD_RE.match(lines[kp]):
+            jp, t_files, blk_n = kp + 1, [], 0
+            while jp < n and not (not is_delim[jp] and not in_fence[jp] and (_PROMPT_SECTION_STOP_RE.match(lines[jp]) or lines[jp].startswith("> *[Prior AI train scaffolding "))):
+                sm = lines[jp].rstrip("\r\n")
+                if _PATCH_BLOCK_OPEN_RE.match(sm):
+                    blk_n += 1
+                elif (in_fence[jp] or (jp + 1 < n and _PATCH_BLOCK_OPEN_RE.match(lines[jp + 1].rstrip("\r\n")))) and (mt := _PATCH_TARGET_RE.match(sm)) and mt.group(1).strip() not in t_files:
+                    t_files.append(mt.group(1).strip())
+                jp += 1
+            raw_patch_secs.append((kp, jp, t_files, blk_n))
+            kp = jp
+        else:
+            kp += 1
+    patch_spans = [
+        (sp_i, ep_i, f"> *[🪶 Folded superseded (3) PATCHES: {(', '.join(tfs[:3]) + (f' (+{len(tfs) - 3} more)' if len(tfs) > 3 else '')) if tfs else 'unspecified'} ({bn} {'block' if bn == 1 else 'blocks'}, {ep_i - sp_i} lines); full patch in disk prompt.md]*\n\n")
+        for idx_p, (sp_i, ep_i, tfs, bn) in enumerate(raw_patch_secs)
+        if bn > 0 and (ep_i <= last_human or idx_p < len(raw_patch_secs) - 1)
+    ]
     ledger_spans, diff_spans, i = [], [], 0
     while i < n:
         if not is_delim[i] and re.match(r"^[ \t]*📦 Payload Ledger\b", lines[i]) and i + 2 < n and not is_delim[i + 1] and re.match(r"^[ \t]*[┏┌+]", lines[i + 1]):
@@ -991,25 +1015,25 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int]:
                 i = j
                 continue
         i += 1
-    edits = sorted([(s, e, r, "d") for s, e, r in diff_spans[:-1]] + [(s, e, r, "l") for s, e, r in ledger_spans[:-1]], key=lambda x: x[0])
+    edits = sorted([(s, e, r, "p") for s, e, r in patch_spans] + [(s, e, r, "d") for s, e, r in diff_spans[:-1]] + [(s, e, r, "l") for s, e, r in ledger_spans[:-1]], key=lambda x: x[0])
     if not edits:
-        return prompt_text, 0, 0
-    out, pos, nd, nl = [], 0, 0, 0
+        return prompt_text, 0, 0, 0
+    out, pos, nd, nl, np_c = [], 0, 0, 0, 0
     for s_idx, e_idx, repl, kind in edits:
         if s_idx >= pos:
             out.extend(lines[pos:s_idx])
             out.append(repl)
-            pos, nd, nl = e_idx, nd + int(kind == "d"), nl + int(kind == "l")
+            pos, nd, nl, np_c = e_idx, nd + int(kind == "d"), nl + int(kind == "l"), np_c + int(kind == "p")
     out.extend(lines[pos:])
-    return "".join(out), nd, nl
+    return "".join(out), nd, nl, np_c
 
 
 def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
     """Elide superseded prior-turn AI trains, context pyramids, scrollback diffs, and payload ledgers."""
     folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
     folded_txt, pyr_n = fold_context_pyramids(folded_txt)
-    folded_txt, diff_n, led_n = fold_superseded_scrollback(folded_txt)
-    return folded_txt, ai_n + pyr_n + diff_n + led_n
+    folded_txt, diff_n, led_n, patch_n = fold_superseded_scrollback(folded_txt)
+    return folded_txt, ai_n + pyr_n + diff_n + led_n + patch_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -1040,6 +1064,23 @@ def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], rep
             stack = []
         annotated.append(line)
     return '\n'.join(annotated)
+
+_CONTEXT_STANZA_HEAD_RE = re.compile(r"^[ \t]*#(?:[ \t]*#)*[ \t]*(Context(?:[ \t]+[A-Za-z0-9_.-]+)?)(?:[ \t]*[:—-]|[ \t]*$)", re.IGNORECASE)
+
+
+def find_active_context_stanzas(overlay_text: str) -> List[str]:
+    """Return ordered labels of `# Context ...` stanzas that contain >= 1 uncommented active line."""
+    active, cur_lbl, cur_active = [], None, False
+    for raw in (overlay_text or "").splitlines():
+        s = raw.strip()
+        if s.startswith("#"):
+            if m := _CONTEXT_STANZA_HEAD_RE.match(raw):
+                cur_lbl, cur_active = " ".join(m.group(1).split()), False
+        elif s and cur_lbl and not cur_active:
+            active.append(cur_lbl)
+            cur_active = True
+    return active
+
 
 def parse_file_list_from_config(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs: dict = None) -> List[Tuple[str, str]]:
     try:
@@ -1090,6 +1131,9 @@ def parse_file_list_from_config(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
                 logger.print(f"ROUTER LOADED: {adhoc_overlay} ({len(active_lines)} active line(s))")
             else:
                 logger.note(f"Adhoc overlay spliced from {adhoc_overlay}")
+            active_stanzas = find_active_context_stanzas(overlay_content)
+            if len(active_stanzas) >= 2:
+                logger.print(f"⚠️  MULTI-STANZA CONTEXT ({os.path.basename(adhoc_overlay)}): {len(active_stanzas)} active stanzas ({', '.join(active_stanzas)}) — comment out prior stanzas unless intentional.")
 
     # 💥 SAFE REPLACEMENT: Prevents crashing on bash/awk curly braces {}
     if format_kwargs:
@@ -1098,7 +1142,7 @@ def parse_file_list_from_config(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
             files_raw = files_raw.replace(placeholder, str(val))
             
     lines = files_raw.strip().splitlines()
-    seen_files, parsed_files = set(), []
+    seen_files, parsed_files, dup_probes = set(), [], 0
     for line in lines:
         line = line.strip()
         if not line or line.startswith('#'): continue
@@ -1114,10 +1158,17 @@ def parse_file_list_from_config(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
         else:
             parts = re.split(r'\s*<--\s*|\s*#\s*', line, 1)
         file_path = parts[0].strip()
+        if file_path.startswith('!') and (len(file_path) == 1 or file_path[1].isspace()):
+            file_path = f"! {file_path[1:].strip()}" if file_path[1:].strip() else ""
         comment = parts[1].strip() if len(parts) > 1 else ""
-        if file_path and file_path not in seen_files:
+        if file_path:
+            if file_path in seen_files:
+                dup_probes += int(file_path.startswith('! '))
+                continue
             seen_files.add(file_path)
             parsed_files.append((file_path, comment))
+    if dup_probes:
+        logger.print(f"🪶 Deduplicated {dup_probes} duplicate '! ' probe line(s) in {chop_var}.")
     return parsed_files
 
 # ============================================================================
@@ -3527,10 +3578,10 @@ def main():
     if args.frame == "full" and not args.no_fold_trains:
         compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
-        compiled_prompt_content, folded_diff_n, folded_led_n = fold_superseded_scrollback(compiled_prompt_content)
-        folded_train_sections = folded_ai_n + folded_pyr_n + folded_diff_n + folded_led_n
+        compiled_prompt_content, folded_diff_n, folded_led_n, folded_patch_n = fold_superseded_scrollback(compiled_prompt_content)
+        folded_train_sections = folded_ai_n + folded_pyr_n + folded_diff_n + folded_led_n + folded_patch_n
     else:
-        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_diff_n, folded_led_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0
+        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -3776,7 +3827,7 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_pyr_n, "context pyramid(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
+        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
         logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){extras} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
     if user_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
         logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} compiles to {user_prompt_tokens:,} tokens ({raw_prompt_tokens:,} raw, {len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
