@@ -3049,13 +3049,25 @@ if __name__ == "__main__":
         watch_clear_max = cli_args.clear_max
         watch_dwell = cli_args.dwell
         watch_chime_dir = None
+        persist_channel = bool(watch_channel)
+        if watch_channel and not _yt_watch._normalize_channel_setting(watch_channel):
+            print(f"❌ Invalid --channel target: {watch_channel!r} (use @Handle, YouTube URL, or 11-char video ID).", file=sys.stderr)
+            sys.exit(2)
         daemon_act = "stop" if cli_args.stop else ("daemon" if cli_args.daemon else None)
         if cli_args.message:
-            first_arg = cli_args.message[0].strip().lower()
-            if first_arg in ("daemon", "start", "restart"):
-                daemon_act = "daemon"
-            elif first_arg in ("reset", "reset-peak"):
-                daemon_act = "reset"
+            raw_first = cli_args.message[0].strip()
+            first_arg = raw_first.lower()
+            if first_arg in ("daemon", "start", "restart", "reset", "reset-peak"):
+                daemon_act = "reset" if first_arg in ("reset", "reset-peak") else "daemon"
+                if len(cli_args.message) > 1:
+                    arg2 = cli_args.message[1].strip()
+                    if arg2.isdigit() and daemon_act == "daemon":
+                        watch_interval = int(arg2)
+                    elif not watch_channel and _yt_watch.is_explicit_yt_target(arg2):
+                        watch_channel, persist_channel = arg2, True
+                    else:
+                        print(f"❌ Invalid argument after '{raw_first}': {arg2!r} (pass @Handle or --channel @Handle).", file=sys.stderr)
+                        sys.exit(2)
             elif first_arg in ("chime", "greet", "quiet", "mute", "unmute", "party"):
                 daemon_act = first_arg
                 if len(cli_args.message) > 1:
@@ -3076,15 +3088,22 @@ if __name__ == "__main__":
                         watch_clear_max = int(arg2)
             elif first_arg in ("stop", "kill"):
                 daemon_act = "stop"
-            elif first_arg == "status":
-                daemon_act = "status"
+            elif first_arg in ("status", "help"):
+                daemon_act = first_arg
             elif first_arg in ("attach", "log", "logs", "tail", "tmux"):
                 daemon_act = "attach"
             elif first_arg.isdigit():
                 watch_interval = int(first_arg)
                 watch_loop = True
-            elif not watch_channel:
-                watch_channel = cli_args.message[0].strip()
+            elif not watch_channel and _yt_watch.is_explicit_yt_target(raw_first):
+                watch_channel = raw_first
+            else:
+                import difflib
+                near = difflib.get_close_matches(first_arg, sorted(_yt_watch._YTWATCH_RESERVED_ACTIONS), n=2, cutoff=0.5)
+                hint = f" (did you mean: {', '.join(near)}?)" if near else ""
+                print(f"❌ Unknown ytwatch subcommand: {raw_first!r}{hint}.", file=sys.stderr)
+                print("   Usage: ytwatch [status|start|stop|restart|reset|log|clear|dwell|chime|greet|quiet|unmute|help] [--channel @Handle]", file=sys.stderr)
+                sys.exit(2)
         sys.exit(
             run_youtube_watch(
                 channel=watch_channel,
@@ -3099,6 +3118,7 @@ if __name__ == "__main__":
                 clear_max=watch_clear_max,
                 dwell=watch_dwell,
                 chime_dir=watch_chime_dir,
+                persist_channel=persist_channel,
             )
         )
     if cli_args.broadcast == "top":

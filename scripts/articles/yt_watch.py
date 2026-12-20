@@ -56,7 +56,7 @@ def read_article_id(md_path):
 VAULT_ENV_FILE = CONFIG_DIR / ".env"
 YTWATCH_STATE_FILE = CONFIG_DIR / "ytwatch_state.json"
 HONEYBOT_VIEWERS_FILE = "/tmp/honeybot_viewers.json"
-DEFAULT_YT_LIVE_URL = "https://www.youtube.com/MikeLevin/live"
+DEFAULT_YT_LIVE_URL = "https://www.youtube.com/@MikeLevin/live"
 HONEYBOT_SSH_MUX_SOCK = f"/tmp/pipulate-hb-mux-{getattr(os, 'getuid', lambda: 0)()}"
 
 
@@ -334,7 +334,7 @@ _YTWATCH_RESERVED_ACTIONS = {
     "start", "stop", "status", "restart", "daemon", "kill",
     "attach", "log", "logs", "tail", "tmux", "reset", "reset-peak",
     "chime", "clear", "clear-max", "dwell", "greet",
-    "quiet", "mute", "unmute", "party",
+    "quiet", "mute", "unmute", "party", "help",
 }
 
 
@@ -538,8 +538,30 @@ def _is_self_chat_author(msg_author, channel_author=""):
     return norm_msg in self_norms
 
 
+def is_explicit_yt_target(raw: str) -> bool:
+    """True only for explicit @handles, YouTube URLs, or UC... channel IDs (never bare subcommand typos)."""
+    s = (raw or "").strip()
+    if not s or s.lower().lstrip("@") in _YTWATCH_RESERVED_ACTIONS:
+        return False
+    if s.startswith("@"):
+        return bool(re.match(r"^@[A-Za-z0-9_.-]{2,50}$", s))
+    if re.match(r"^UC[A-Za-z0-9_-]{22}$", s):
+        return True
+    return bool(re.match(r"^https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/\S+$", s, re.IGNORECASE))
+
+
+def _normalize_channel_setting(raw: str) -> str:
+    """Validate and normalize an explicit --channel target before saving PIPULATE_YT_CHANNEL."""
+    s = (raw or "").strip()
+    if not s or s.lower().lstrip("@") in _YTWATCH_RESERVED_ACTIONS:
+        return ""
+    if is_explicit_yt_target(s) or re.match(r"^[A-Za-z0-9_-]{11}$", s):
+        return s
+    return f"@{s}" if re.match(r"^[A-Za-z0-9_.-]{2,50}$", s) else ""
+
+
 def _normalize_yt_url(channel_or_url):
-    """Normalize @handle, video ID, or URL into a fetchable YouTube watch/live URL."""
+    """Normalize @handle, UC channel ID, video ID, or URL into a fetchable YouTube watch/live URL."""
     raw = (channel_or_url or "").strip()
     if not raw or raw.lower().lstrip("@") in _YTWATCH_RESERVED_ACTIONS:
         return DEFAULT_YT_LIVE_URL
@@ -547,6 +569,8 @@ def _normalize_yt_url(channel_or_url):
         return raw
     if raw.startswith("@"):
         return f"https://www.youtube.com/{raw}/live"
+    if re.match(r"^UC[A-Za-z0-9_-]{22}$", raw):
+        return f"https://www.youtube.com/channel/{raw}/live"
     if re.match(r"^[A-Za-z0-9_-]{11}$", raw):
         return f"https://www.youtube.com/watch?v={raw}"
     return f"https://www.youtube.com/@{raw}/live"
@@ -1389,10 +1413,13 @@ def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
     is_running = (has_res.returncode == 0)
     if action == "status":
         import time
+        st_cur = _load_ytwatch_state()
+        target_u = _normalize_yt_url(channel or _get_vault_var("PIPULATE_YT_CHANNEL"))
+        vid_s = str(st_cur.get("video_id") or "").strip() or "NONE"
         eff_cm = _resolve_yt_clear_max(clear_max)
         cm_lbl = "off" if eff_cm < 0 else str(eff_cm)
-        pres_s = _restore_presence_machine(_load_ytwatch_state(), time.monotonic(), clear_max=clear_max, max_age=3600.0).status_summary() if is_running else "IDLE"
-        print(f"📡 ytwatch daemon: {'RUNNING (tmux session: ytwatch)' if is_running else 'STOPPED'} | presence={pres_s} | clear_max={cm_lbl} | {_format_ytwatch_fx_summary()}")
+        pres_s = _restore_presence_machine(st_cur, time.monotonic(), clear_max=clear_max, max_age=3600.0).status_summary() if is_running else "IDLE"
+        print(f"📡 ytwatch daemon: {'RUNNING (tmux session: ytwatch)' if is_running else 'STOPPED'} | target={target_u} | video={vid_s} | presence={pres_s} | clear_max={cm_lbl} | {_format_ytwatch_fx_summary()}")
         if log_path.is_file():
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
             if lines:
@@ -1437,8 +1464,9 @@ def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
             )
 
     if action in ("daemon", "start", "restart"):
-        if channel:
-            _save_vault_var("PIPULATE_YT_CHANNEL", channel.strip())
+        norm_ch = _normalize_channel_setting(channel) if channel else ""
+        if norm_ch:
+            _save_vault_var("PIPULATE_YT_CHANNEL", norm_ch)
         if clear_max is not None:
             _save_vault_var("PIPULATE_YT_CLEAR_MAX", str(int(clear_max)))
         if is_running:
@@ -2253,6 +2281,7 @@ def run_youtube_watch(
     clear_max=None,
     dwell=None,
     chime_dir=None,
+    persist_channel=False,
 ):
     """Check or continuously monitor YouTube Live viewers + chat/comments on Prime."""
     import subprocess
@@ -2260,6 +2289,13 @@ def run_youtube_watch(
     saved_ch = _get_vault_var("PIPULATE_YT_CHANNEL").strip()
     if saved_ch.lower().lstrip("@") in _YTWATCH_RESERVED_ACTIONS:
         _save_vault_var("PIPULATE_YT_CHANNEL", "@MikeLevin")
+    if persist_channel and channel and not dry_run:
+        norm_ch = _normalize_channel_setting(channel)
+        if norm_ch:
+            _save_vault_var("PIPULATE_YT_CHANNEL", norm_ch)
+    if daemon_action == "help":
+        print("🔭 ytwatch [status|start|stop|restart|reset|log|clear|dwell|chime|greet|quiet|unmute|help] [--channel @Handle]")
+        return 0
     if daemon_action in ("reset", "reset-peak"):
         if dry_run:
             print("📡 [DRY RUN] Would reset ytwatch session peak_viewers to current concurrent viewers.")
@@ -2283,10 +2319,17 @@ def run_youtube_watch(
         st_p["peak_reset_at"] = now_int
         st_p["alerted_in_run"] = False
         st_p["updated_at"] = now_int
+        if cur_vid:
+            pm_r = ViewerPresenceMachine(ground_floor=max(0, _resolve_yt_clear_max(clear_max)), base_dwell_sec=float(_resolve_yt_dwell_secs(dwell) or 60))
+            pm_r.observe(cur_v, time.monotonic())
+            st_p["presence"], st_p["presence_saved_at"] = pm_r.to_dict(), round(time.time(), 3)
         _save_ytwatch_state(st_p)
-        _sync_honeybot_viewers(cur_v, running=True, video_id=cur_vid, peak=cur_v, push_remote=True)
+        if cur_vid:
+            sync_live_video_id(state={"video_id": cur_vid, "title": cur_t, "concurrent_viewers": cur_v, "is_live": True}, push_remote=True, reset_peak=True)
+        else:
+            _sync_honeybot_viewers(cur_v, running=True, video_id=cur_vid, peak=cur_v, push_remote=True)
         print(f"🔄 Reset ytwatch session peak -> {cur_v} (video={cur_vid or 'NONE'}).")
-        return _manage_ytwatch_daemon("restart", interval=interval, channel=channel)
+        return _manage_ytwatch_daemon("restart", interval=interval, channel=(channel if persist_channel else None))
     if daemon_action in ("quiet", "mute", "unmute", "party"):
         turn_on = (chime_dir not in ("0", "off", "false")) if daemon_action in ("unmute", "party") else (chime_dir in ("0", "off", "false", "unmute"))
         val = "1" if turn_on else "0"
@@ -2448,8 +2491,6 @@ def run_youtube_watch(
             )
             return 0
         return _manage_ytwatch_daemon(daemon_action, interval=interval, channel=channel, clear_max=clear_max)
-    if channel and channel.strip().lower().lstrip("@") not in _YTWATCH_RESERVED_ACTIONS:
-        _save_vault_var("PIPULATE_YT_CHANNEL", channel.strip())
     resolved_channel = _normalize_yt_url(channel or _get_vault_var("PIPULATE_YT_CHANNEL"))
     resolved_topic = (topic or _get_vault_var("PIPULATE_NTFY_TOPIC")).strip()
     if init_topic and not resolved_topic:
