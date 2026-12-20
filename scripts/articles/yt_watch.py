@@ -197,10 +197,11 @@ def _sync_honeybot_viewers(viewers, running=True, video_id="", peak=0, push_remo
 def _load_vault_env():
     """Read key=value pairs from ~/.config/pipulate/.env without exposing values."""
     pairs = {}
-    if not VAULT_ENV_FILE.is_file():
+    env_file = Path(os.environ["PIPULATE_DOTENV"]).expanduser() if os.environ.get("PIPULATE_DOTENV", "").strip() else VAULT_ENV_FILE
+    if not env_file.is_file():
         return pairs
     try:
-        for line in VAULT_ENV_FILE.read_text(encoding="utf-8").splitlines():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if not s or s.startswith("#") or "=" not in s:
                 continue
@@ -219,31 +220,39 @@ def _load_vault_env():
 
 
 def _get_vault_var(name, default=""):
-    """Return env var from os.environ first, then ~/.config/pipulate/.env."""
-    return os.environ.get(name) or _load_vault_env().get(name) or default
+    """Read live ~/.config/pipulate/.env first (beating stale shell/tmux exports), then os.environ."""
+    vault_val = _load_vault_env().get(name)
+    if vault_val is not None and str(vault_val).strip() != "":
+        return str(vault_val).strip()
+    env_val = os.environ.get(name)
+    return str(env_val).strip() if (env_val is not None and str(env_val).strip() != "") else default
 
 
 def _save_vault_var(name, value):
     """Upsert name=value into ~/.config/pipulate/.env (mode 0600)."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    if not VAULT_ENV_FILE.exists():
-        VAULT_ENV_FILE.touch(mode=0o600)
-    os.chmod(VAULT_ENV_FILE, 0o600)
-    lines = []
-    if VAULT_ENV_FILE.is_file():
-        lines = VAULT_ENV_FILE.read_text(encoding="utf-8").splitlines()
+    env_file = Path(os.environ["PIPULATE_DOTENV"]).expanduser() if os.environ.get("PIPULATE_DOTENV", "").strip() else VAULT_ENV_FILE
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    if not env_file.exists():
+        env_file.touch(mode=0o600)
+    os.chmod(env_file, 0o600)
+    raw_lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
     escaped = str(value).replace("'", "'\\''")
     rendered = f"{name}='{escaped}'"
-    replaced = False
-    for idx, line in enumerate(lines):
-        lhs = line.split("=", 1)[0].strip().replace("export ", "")
+    lines, replaced = [], False
+    for line in raw_lines:
+        lhs = line.split("=", 1)[0].strip()
+        if lhs.lower().startswith("export "):
+            lhs = lhs[7:].strip()
         if lhs == name:
-            lines[idx] = rendered
-            replaced = True
-            break
+            if not replaced:
+                lines.append(rendered)
+                replaced = True
+            continue
+        lines.append(line)
     if not replaced:
         lines.append(rendered)
-    VAULT_ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[name] = str(value)
 
 
 def send_ntfy_notification(
@@ -733,7 +742,7 @@ def compute_adaptive_poll_delay(
     server_timeout_ms: int = 0,
 ) -> tuple[float, str]:
     """Compute (delay_secs, gear_name) across HOT/STEADY/PATROL/BACKOFF/OFF_AIR with AIMD quota armor."""
-    pinned = (os.environ.get("PIPULATE_YT_FAST_POLL") or _load_vault_env().get("PIPULATE_YT_FAST_POLL") or "").strip()
+    pinned = _get_vault_var("PIPULATE_YT_FAST_POLL").strip()
     if pinned.replace(".", "", 1).isdigit() and error_streak <= 0 and is_live:
         return (max(0.8, float(pinned)), "PINNED")
     if not is_live:
@@ -1216,8 +1225,8 @@ def _resolve_yt_clear_max(override=None) -> int:
     if override is not None:
         return int(override)
     for raw in (
-        os.environ.get("PIPULATE_YT_CLEAR_MAX", ""),
         _load_vault_env().get("PIPULATE_YT_CLEAR_MAX", ""),
+        os.environ.get("PIPULATE_YT_CLEAR_MAX", ""),
     ):
         s = str(raw).strip()
         if s and s.lstrip("-").isdigit():
@@ -1230,8 +1239,8 @@ def _resolve_yt_dwell_secs(override=None) -> int:
     if override is not None:
         return max(0, int(override))
     for raw in (
-        os.environ.get("PIPULATE_YT_VIEWER_DWELL", ""),
         _load_vault_env().get("PIPULATE_YT_VIEWER_DWELL", ""),
+        os.environ.get("PIPULATE_YT_VIEWER_DWELL", ""),
     ):
         s = str(raw).strip()
         if s and s.lstrip("-").isdigit():
@@ -1242,8 +1251,8 @@ def _resolve_yt_dwell_secs(override=None) -> int:
 def _resolve_yt_alert_min(clear_max_val=None) -> int:
     """Resolve viewer count required for dwell speech (explicit PIPULATE_YT_VIEWER_MIN or clear_max + 1)."""
     for raw in (
-        os.environ.get("PIPULATE_YT_VIEWER_MIN", ""),
         _load_vault_env().get("PIPULATE_YT_VIEWER_MIN", ""),
+        os.environ.get("PIPULATE_YT_VIEWER_MIN", ""),
     ):
         s = str(raw).strip()
         if s and s.isdigit():
@@ -1467,6 +1476,9 @@ def _manage_ytwatch_daemon(action, interval=30, channel=None, clear_max=None):
         norm_ch = _normalize_channel_setting(channel) if channel else ""
         if norm_ch:
             _save_vault_var("PIPULATE_YT_CHANNEL", norm_ch)
+        eff_ch = _get_vault_var("PIPULATE_YT_CHANNEL")
+        if eff_ch:
+            subprocess.run(["tmux", "set-environment", "-g", "PIPULATE_YT_CHANNEL", eff_ch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if clear_max is not None:
             _save_vault_var("PIPULATE_YT_CLEAR_MAX", str(int(clear_max)))
         if is_running:
@@ -1906,8 +1918,7 @@ def _resolve_yt_ull_greet(override=None) -> bool:
     """Return True when automatic ULL arrival greeting is enabled (PIPULATE_YT_ULL_GREET=1)."""
     if override is not None:
         return bool(override)
-    raw = os.environ.get("PIPULATE_YT_ULL_GREET") or _load_vault_env().get("PIPULATE_YT_ULL_GREET") or ""
-    return _parse_yt_bool(raw, default=False)
+    return _parse_yt_bool(_get_vault_var("PIPULATE_YT_ULL_GREET"), default=False)
 
 
 def _format_ytwatch_fx_summary() -> str:
@@ -2807,6 +2818,8 @@ def run_youtube_watch(
                     state_file_mtime = YTWATCH_STATE_FILE.stat().st_mtime if YTWATCH_STATE_FILE.is_file() else 0.0
             poll_ts = time.time()
             try:
+                if not channel:
+                    resolved_channel = _normalize_yt_url(_get_vault_var("PIPULATE_YT_CHANNEL"))
                 state = fetch_youtube_live_state(resolved_channel)
             except Exception as exc:
                 print(f"[{_ytlog_ts()}] ⚠️ Poll error: {exc}", flush=True)
