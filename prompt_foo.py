@@ -2659,19 +2659,38 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
             ).stdout.strip()
             sections.append(f"# Working Tree Changes Since HEAD\n{wt_diff}")
             stat_headers.append(f"# Working Tree (--stat)\n{wt_stat}")
+    shallow_shas = set()
+    sh_path_res = subprocess.run(
+        ['git', 'rev-parse', '--git-path', 'shallow'],
+        capture_output=True, text=True, cwd=repo_root,
+    )
+    if sh_path_res.returncode == 0 and sh_path_res.stdout.strip():
+        sh_cand = sh_path_res.stdout.strip()
+        sh_full = sh_cand if os.path.isabs(sh_cand) else os.path.join(repo_root, sh_cand)
+        if os.path.isfile(sh_full):
+            try:
+                with open(sh_full, 'r', encoding='utf-8') as sf:
+                    shallow_shas = {ln.strip().lower() for ln in sf if ln.strip()}
+            except OSError:
+                shallow_shas = set()
     log_res = subprocess.run(
         ['git', 'log', '-n', '50', '--no-merges', '--name-only', '--format=COMMIT:%H'],
         capture_output=True, text=True, cwd=repo_root,
     )
     substantive_shas: List[str] = []
+    skipped_shallow_sha: Optional[str] = None
     cur_sha: Optional[str] = None
     cur_files: List[str] = []
     for raw_ln in (log_res.stdout or '').splitlines() + ['COMMIT:END']:
         if raw_ln.startswith('COMMIT:'):
             if cur_sha and any(f != 'foo_files.py' for f in cur_files):
-                substantive_shas.append(cur_sha)
-                if len(substantive_shas) >= 3:
-                    break
+                if cur_sha.lower() in shallow_shas:
+                    if not skipped_shallow_sha:
+                        skipped_shallow_sha = cur_sha
+                else:
+                    substantive_shas.append(cur_sha)
+                    if len(substantive_shas) >= 3:
+                        break
             cur_sha = raw_ln.split(':', 1)[1].strip()
             if cur_sha == 'END':
                 cur_sha = None
@@ -2679,7 +2698,23 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
         elif raw_ln.strip():
             cur_files.append(raw_ln.strip())
     if not substantive_shas and not sections:
-        substantive_shas = ['HEAD']
+        head_sha = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, cwd=repo_root
+        ).stdout.strip()
+        if skipped_shallow_sha or (head_sha and head_sha.lower() in shallow_shas):
+            b_sha = skipped_shallow_sha or head_sha
+            b_hdr = subprocess.run(
+                ['git', '--no-pager', 'log', '-1', '--format=commit %h (%cs) %s', b_sha],
+                capture_output=True, text=True, cwd=repo_root,
+            ).stdout.strip()
+            note = (
+                f"{b_hdr}\n"
+                "# [Shallow-clone graft boundary: patch diff omitted to avoid whole-repo root dump; "
+                "run 'git fetch --unshallow' for prior commit diffs]"
+            ).strip()
+            return "### Shallow-Clone Boundary Commit (Patch Diff Omitted)", note
+        if head_sha:
+            substantive_shas = [head_sha]
     for sha in substantive_shas:
         show_res = subprocess.run(
             ['git', '--no-pager', 'show', '--stat', '--patch', '--format=commit %h (%cs) %s', sha],

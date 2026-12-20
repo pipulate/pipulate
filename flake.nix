@@ -1681,6 +1681,8 @@ runScript = pkgs.writeShellScriptBin "run-script" ''
           fi
           # Add convenience scripts to PATH
           export PATH="$VIRTUAL_ENV/bin:$PATH"
+          # Purge wheel-installed ruff after uv pip install so native pkgs.ruff wins on Shell #1 too
+          rm -f .venv/bin/ruff 2>/dev/null || true
           # OUTSIDE THE THRESHOLD BY DESIGN -- these three run on BOTH paths:
           #   copy_notebook_if_needed -- notebooks on disk are a deliverable of
           #     the flake, not of the server. Idempotent, cheap, and a shell-only
@@ -1870,6 +1872,8 @@ runScript = pkgs.writeShellScriptBin "run-script" ''
           uv pip install -r requirements.txt --quiet
           # Install the local project in editable mode so it's importable
           uv pip install -e . --no-deps --quiet
+          # Purge wheel-installed ruff binary so native pkgs.ruff on PATH is used on NixOS
+          rm -f .venv/bin/ruff 2>/dev/null || true
         '';
         # --- REFACTORED SHELL LOGIC ---
         # Logic for setting up Python venv, PATH, etc.
@@ -1898,7 +1902,7 @@ runScript = pkgs.writeShellScriptBin "run-script" ''
             # verdict line at the end says what happened and where the
             # pre-transform files went. The failure branch is untouched.
             TEMP_DIR=$(mktemp -d)
-            if git clone --quiet --depth=1 https://github.com/pipulate/pipulate.git "$TEMP_DIR"; then
+            if git clone --quiet --depth=4 https://github.com/pipulate/pipulate.git "$TEMP_DIR"; then
               if [ -f whitelabel.txt ]; then cp whitelabel.txt "$TEMP_DIR/"; fi
               if [ -d .ssh ]; then
                 mkdir -p "$TEMP_DIR/.ssh"
