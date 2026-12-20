@@ -1312,6 +1312,81 @@
           fi
           exec "$python_bin" "$root/scripts/ferry.py" "$@"
         '';
+        # THE PRIVATE 1-FILE-4-LIFE JOURNAL (`journal`): creates ~/journal (0700)
+        # and seeds ~/journal/journal.txt (0600) outside git on first run, echoes
+        # the plain POSIX commands it ran, and opens Neovim with init.lua loaded.
+        journalCommand = pkgs.writeShellScriptBin "journal" ''
+          set -euo pipefail
+          root="''${PIPULATE_ROOT:-$PWD}"
+          jdir="''${PIPULATE_JOURNAL_DIR:-$HOME/journal}"
+          jfile="''${PIPULATE_JOURNAL_FILE:-$jdir/journal.txt}"
+          editor="''${PIPULATE_VIM_BIN:-${pkgs.neovim}/bin/nvim}"
+          mode="open"
+          if [ "''${1:-}" = "-h" ] || [ "''${1:-}" = "--help" ]; then
+            printf "%s\n" \
+              "journal -- open your private 1-file-4life journal in vim (Neovim)" \
+              "  journal            seed (if new) and open ~/journal/journal.txt" \
+              "  journal --status   show journal path, file status, and POSIX commands" \
+              "  journal --init     create ~/journal/journal.txt (0600) without opening vim"
+            exit 0
+          elif [ "''${1:-}" = "--status" ]; then
+            mode="status"; shift
+          elif [ "''${1:-}" = "--init" ]; then
+            mode="init"; shift
+          elif [ ! -t 0 ] || [ ! -t 1 ]; then
+            mode="status"
+          fi
+          if [ "$mode" = "status" ]; then
+            state="not yet created (run: journal)"
+            if [ -f "$jfile" ]; then state="present (private, outside git)"; fi
+            printf "%s\n" \
+              "# journal -- private 1-file-4life plain-text journal" \
+              "path   : $jfile [$state]" \
+              "posix  : mkdir -p ~/journal && vim ~/journal/journal.txt" \
+              "editor : $editor"
+            exit 0
+          fi
+          created=0
+          if [ ! -d "$jdir" ]; then
+            mkdir -p "$jdir"
+            chmod 700 "$jdir" 2>/dev/null || true
+          fi
+          if [ ! -f "$jfile" ]; then
+            printf "%s\n" \
+              "# Private 1-File-4-Life Journal (~/journal/journal.txt -- local only, outside git)" \
+              "# Vim survival keys:" \
+              "#   \\j          new dated entry below (puts you straight into typing mode)" \
+              "#   Esc         leave typing mode (return to Normal command mode)" \
+              "#   i           enter typing (Insert) mode at cursor" \
+              "#   \\h then \\p  select current entry (above !!!) and send it to prompt.md" \
+              "#   :wq         save and quit   |   :q!   quit without saving" \
+              "# Ask AI about an email without pasting 30k chars into your prompt:" \
+              "#   1. Write your short question below, press Esc, then \\h and \\p (prompt)" \
+              "#   2. In terminal: type x (context) and add:  ! gmail \"exact subject\"" \
+              "#   3. In terminal: type c (compile) -- clipboard holds email + question!" \
+              "" \
+              "# Beginning of Notes" > "$jfile"
+            chmod 600 "$jfile" 2>/dev/null || true
+            created=1
+          fi
+          if [ "$mode" = "init" ]; then
+            printf "%s\n" "journal: ready at $jfile (0600)"
+            exit 0
+          fi
+          if [ "$created" -eq 1 ]; then
+            printf "%s\n" \
+              "# POSIX equivalent: mkdir -p ~/journal && vim ~/journal/journal.txt" >&2
+            if [ -x "$root/.venv/bin/python" ] && [ -f "$root/imports/voice_synthesis.py" ]; then
+              "$root/.venv/bin/python" -c "import sys; sys.path.insert(0, sys.argv[1]); from imports.voice_synthesis import chip_voice_system as v; v and v.speak_text(sys.argv[2])" \
+                "$root" "Opening your private journal in vim. Press backslash J to start a new dated entry, Escape when done typing, and colon W Q Enter to save and exit." \
+                </dev/null >/dev/null 2>&1 &
+            fi
+          fi
+          if [ -f "$root/init.lua" ]; then
+            export VIMINIT="luafile $root/init.lua"
+          fi
+          exec "$editor" "$jfile" "$@"
+        '';
         # Common packages that we want available in our environment
         # regardless of the operating system
         commonPackages = with pkgs; [
@@ -1341,6 +1416,8 @@
           mirrorCommand                # Bare mirrors of the named repos, and read-only copies under ~/repos
           ferryCommand                 # Carry the Mac's shadow posts to Prime, overwriting nothing
           pocketCommand                # PocketRender: same word for humans and context.txt receipts
+          journalCommand               # Private ~/journal/journal.txt launcher + Shoshin Vim seed
+          neovim                       # Lua-configured modal editor (aliased as vim across Linux/macOS/WSL)
           uv                           # Fast Python package installer and resolver
           sqlite                       # Ensures correct SQLite library is linked on macOS
           ruff                         # Fast Python linter (native Nix binary)
