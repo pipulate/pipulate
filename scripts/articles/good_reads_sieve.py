@@ -13,6 +13,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
+import generate_post_nav
 
 _RAW_TAG_RE = re.compile(r"^\s*\{%\s*(?:raw|endraw)\s*%\}\s*$", re.MULTILINE)
 _WEEBO_LINE_RE = re.compile(r"^[ \t]*\[\[\[weebo:([^\]]+)\]\]\][ \t]*$", re.IGNORECASE | re.MULTILINE)
@@ -133,14 +134,7 @@ _SIEVE_KEY_JS = (
     "else if(k==='g')window.scrollTo({top:0,behavior:'smooth'});else if(k==='G')window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'});"
     "});})();</script>"
 )
-_SIEVE_MEDIA_JS = (
-    "var box=this.closest('.sieve-audio'),au=this,ms=navigator.mediaSession;"
-    "if(ms&&box){if(typeof MediaMetadata!=='undefined'){ms.metadata=new MediaMetadata({title:box.dataset.title||document.title,artist:'Norma · Mike · Shipmunk',album:'SunPug.io Good-Reads'});}"
-    "ms.setActionHandler('previoustrack',box.dataset.prev?function(){location.href=box.dataset.prev;}:null);"
-    "ms.setActionHandler('nexttrack',box.dataset.next?function(){location.href=box.dataset.next;}:null);"
-    "ms.setActionHandler('seekbackward',function(d){au.currentTime=Math.max(0,au.currentTime-((d&&d.seekOffset)||15));});"
-    "ms.setActionHandler('seekforward',function(d){au.currentTime=Math.min(au.duration||1e9,au.currentTime+((d&&d.seekOffset)||15));});}"
-)
+_SIEVE_MEDIA_JS = generate_post_nav.build_binge_onplay_js("SunPug.io Audio Stories")
 def _build_arcade_deck_html(status_lbl: str, home_url: str, prev_u: str = "", next_u: str = "", old10_u: str = "", new10_u: str = "", show_brain: bool = False) -> str:
     def _s(slot: str, u: str, lbl: str, tip: str, rel: str = "") -> str:
         r_attr = f' rel="{rel}"' if rel else ""
@@ -352,19 +346,29 @@ def project_downstream_doors(posts_dir: Path, stage_root: Path = SIEVE_STAGE_DIR
                     rfc_rows[dom].append(f"- **{date_s}** — [{bt_d}](/briefs/{slug}/)" + (f" — {bd_d}" if bd_d else ""))
                     rfc_items[dom].append((slug, date_s, rc_url, lbl, bt_d, bd_d, _scrub_upstream(b_raw, rc_url, lbl)))
     sp_crumb = '<a href="/">← Sun Pug</a> &middot; <a href="/stories/">Good-Reads</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
+    mf_p = AUDIO_CACHE_DIR / ".manifest.json"
+    audio_mf = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
+    sp_tracks = [{"slug": x[0], "date": x[1], "title": x[7] or x[10], "description": x[8] or x[11] or x[7] or x[10], "src": f"/audio/norma/{x[0]}.mp3", "sp_url": f"/stories/{x[0]}/", "bytes": int((audio_mf.get(f"norma/{x[0]}") or {}).get("bytes") or (AUDIO_CACHE_DIR / "norma" / f"{x[0]}.mp3").stat().st_size), "duration_s": float((audio_mf.get(f"norma/{x[0]}") or {}).get("duration_s") or 360)} for x in sp_items if x[5]]
+    sp_ring = {t["slug"]: k for k, t in enumerate(sp_tracks)}
     sp_u_n, sp_u_b, sp_t = [f"/stories/{x[0]}/" for x in sp_items], [f"/stories/{x[0]}/brief/" if (x[3] and x[4]) else f"/stories/{x[0]}/" for x in sp_items], [x[6] for x in sp_items]
+    step_q, end_q, play_q = html.escape(generate_post_nav._STEP_BTN_JS, quote=True), html.escape(generate_post_nav._BINGE_ENDED_JS, quote=True), html.escape(_SIEVE_MEDIA_JS, quote=True)
     for i, (slug, date_s, sp_base, has_n, has_b, has_na, _, nt, nd, n_body, bt, bd, b_body) in enumerate(sp_items):
         for ed, ok_ed, urls_ed, t_c, d_c, b_c in (("norma", has_n, sp_u_n, nt, nd, n_body), ("brief", has_b, sp_u_b, bt, bd, b_body)):
             if not ok_ed:
                 continue
             prev_u, newer_u, deck_h, pnav_h, pnav_md = _item_surf(urls_ed, sp_t, i, "/stories/", "All Good-Reads", True)
-            au_h = f'<div class="sieve-audio" data-title="{html.escape(t_c, quote=True)}" data-prev="{html.escape(prev_u, quote=True)}" data-next="{html.escape(newer_u, quote=True)}"><span>🎧 <strong>Listen (3-Voice Socratic Story):</strong> Norma · Mike · Shipmunk</span><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3" onplay="{html.escape(_SIEVE_MEDIA_JS, quote=True)}"></audio></div>' if has_na else ""
+            au_h = ""
+            if has_na and sp_tracks:
+                rk = sp_ring[slug]
+                pt, nt_r = sp_tracks[(rk - 1) % len(sp_tracks)], sp_tracks[(rk + 1) % len(sp_tracks)]
+                au_h = f'<div class="sieve-audio" data-title="{html.escape(t_c, quote=True)}" data-album="SunPug.io Audio Stories" data-playlist="/audio/norma/playlist.json" data-prev-src="{html.escape(pt["src"], quote=True)}" data-prev-title="{html.escape(pt["title"], quote=True)}" data-prev-url="{html.escape(pt["sp_url"], quote=True)}" data-next-src="{html.escape(nt_r["src"], quote=True)}" data-next-title="{html.escape(nt_r["title"], quote=True)}" data-next-url="{html.escape(nt_r["sp_url"], quote=True)}"><div style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;"><span>🎧 <strong>Read Aloud (3-Voice Story):</strong></span><button type="button" data-step="-1" onclick="{step_q}">⏮ Prev</button><button type="button" data-step="1" onclick="{step_q}">Next ⏭</button><a href="/stories/podcast.xml" type="application/rss+xml">📡 Podcast RSS</a></div><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3" onplay="{play_q}" onended="{end_q}"></audio><div style="margin-top:0.35rem;font-size:0.82em;color:#475569;">🔁 Continuous Binge Ring: <a class="gra-now" href="/stories/{html.escape(slug, quote=True)}/">{html.escape(t_c)}</a></div></div>'
             sw_bar = (f'<div class="sieve-bar"><span>Choose Depth:</span><span class="pill-on">🎭 Socratic Good-Read</span><a class="pill-off" href="/stories/{slug}/brief/">💼 Executive Brief</a></div>' if ed == "norma" else f'<div class="sieve-bar"><span>Choose Depth:</span><a class="pill-off" href="/stories/{slug}/">🎭 Socratic Good-Read</a><span class="pill-on">💼 Executive Brief</a></div>') if (has_n and has_b) else ""
             sw_md = " · ".join(x for x in ((f"[Executive Brief](/stories/{slug}/brief/)" if has_b else "") if ed == "norma" else (f"[Socratic Good-Read](/stories/{slug}/)" if has_n else ""), f"[Listen MP3](/audio/norma/{slug}.mp3)" if has_na else "") if x)
             dest = (sroot / "sunpug.io" / "stories" / slug / "brief") if (ed == "brief" and has_n) else (sroot / "sunpug.io" / "stories" / slug)
             _write_bimodal(dest, t_c, d_c, date_s, f"{sp_base}brief/" if (ed == "brief" and has_n) else sp_base, sp_crumb, sw_bar + au_h, sw_md, b_c, f"{_SUNPUG_BRAIN_HTML}\n{pnav_h}", f"{_SUNPUG_BRAIN_MD}\n\n{pnav_md}", deck_h)
     sp_idx = "\n".join(sp_rows) or "- *Good-Read episodes populate automatically from `_posts/_abstracts/`.*"
     _write_bimodal(sroot / "sunpug.io" / "stories", "Sun Pug Good-Reads: Socratic & Executive Editions", "Plain-English Socratic parables and architectural briefs on reproducible AI workflows.", "Updated Live", f"{sp_origin}/stories/", '<a href="/">← Sun Pug Home</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>', "", "", sp_idx, _SUNPUG_BRAIN_HTML, _SUNPUG_BRAIN_MD, _idx_surf(sp_u_n, "Good-Reads", True))
+    (sroot / "sunpug.io" / "stories" / "podcast.xml").write_text(generate_post_nav.build_podcast_rss_xml(sp_tracks, sp_origin, "Sun Pug — Norma Centroid Audio Stories", "/stories/", "/stories/podcast.xml", "Plain-English 3-voice Socratic audio stories on reproducible local-first AI workflows.", url_key="sp_url"), encoding="utf-8")
     for dom, lbl in (("rfc9110.org", "RFC 9110 Executive Briefs"), ("rfc9111.io", "RFC 9111 Executive Briefs")):
         d_items = rfc_items[dom]
         d_urls, d_titles = [f"/briefs/{x[0]}/" for x in d_items], [x[4] for x in d_items]
