@@ -2751,8 +2751,11 @@ def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
         logger.print(f"\n✅ Topological Integrity Verified: {len(potential_refs)} candidate reference(s) scanned, all exist.")
 
 
-def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tuple[str, str]:
+def _collect_git_diff_telemetry(
+    repo_root: str, max_bytes: int = 24_000, mounted_rel_paths: Optional[set] = None
+) -> Tuple[str, str]:
     """Return (heading, diff_body) for non-stats working-tree changes plus last 3 non-foo_files.py commits."""
+    mounted = {str(p).replace('\\', '/').removeprefix('./') for p in (mounted_rel_paths or ()) if p}
     sections: List[str] = []
     stat_headers: List[str] = []
     wt_names_res = subprocess.run(
@@ -2791,6 +2794,7 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
         capture_output=True, text=True, cwd=repo_root,
     )
     substantive_shas: List[str] = []
+    sha_files: Dict[str, List[str]] = {}
     skipped_shallow_sha: Optional[str] = None
     cur_sha: Optional[str] = None
     cur_files: List[str] = []
@@ -2802,6 +2806,7 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
                         skipped_shallow_sha = cur_sha
                 else:
                     substantive_shas.append(cur_sha)
+                    sha_files[cur_sha] = list(dict.fromkeys(cur_files))
                     if len(substantive_shas) >= 3:
                         break
             cur_sha = raw_ln.split(':', 1)[1].strip()
@@ -2829,18 +2834,41 @@ def _collect_git_diff_telemetry(repo_root: str, max_bytes: int = 24_000) -> Tupl
         if head_sha:
             substantive_shas = [head_sha]
     for sha in substantive_shas:
-        show_res = subprocess.run(
-            ['git', '--no-pager', 'show', '--stat', '--patch', '--format=commit %h (%cs) %s', sha],
-            capture_output=True, text=True, cwd=repo_root,
-        )
         stat_only = subprocess.run(
             ['git', '--no-pager', 'show', '--stat', '--format=commit %h (%cs) %s', sha],
             capture_output=True, text=True, cwd=repo_root,
         )
-        if show_res.stdout.strip():
-            sections.append(show_res.stdout.strip())
-        if stat_only.stdout.strip():
-            stat_headers.append(stat_only.stdout.strip())
+        stat_txt = stat_only.stdout.strip()
+        if stat_txt:
+            stat_headers.append(stat_txt)
+        c_files = sha_files.get(sha)
+        if c_files is None:
+            nf_res = subprocess.run(
+                ['git', '--no-pager', 'show', '--pretty=format:', '--name-only', sha],
+                capture_output=True, text=True, cwd=repo_root,
+            )
+            c_files = [ln.strip() for ln in nf_res.stdout.splitlines() if ln.strip()]
+        elided = [f for f in c_files if f in mounted]
+        kept = [f for f in c_files if f not in mounted]
+        if not elided:
+            show_res = subprocess.run(
+                ['git', '--no-pager', 'show', '--stat', '--patch', '--format=commit %h (%cs) %s', sha],
+                capture_output=True, text=True, cwd=repo_root,
+            )
+            if show_res.stdout.strip():
+                sections.append(show_res.stdout.strip())
+        elif not kept:
+            if stat_txt:
+                sections.append(f"{stat_txt}\n# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]")
+        else:
+            patch_res = subprocess.run(
+                ['git', '--no-pager', 'show', '--patch', '--format=', sha, '--', *kept],
+                capture_output=True, text=True, cwd=repo_root,
+            )
+            note_ln = f"# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]"
+            blk = "\n\n".join(x for x in (stat_txt, note_ln, patch_res.stdout.strip()) if x)
+            if blk:
+                sections.append(blk)
     raw_diff = "\n\n".join(sections).strip()
     if not raw_diff:
         return "", ""
@@ -3876,7 +3904,15 @@ def main():
     # Git Diff Telemetry Validation (Backpropagation Channel: Working Tree + Last 3 Substantive Code Commits)
     MAX_DIFF_TELEMETRY_BYTES = 24_000
     try:
-        diff_label, raw_diff = _collect_git_diff_telemetry(REPO_ROOT, MAX_DIFF_TELEMETRY_BYTES)
+        mounted_rel = {
+            os.path.relpath(fp, REPO_ROOT).replace('\\', '/')
+            for f in ([] if args.context_only else processed_files_data)
+            for rp in (f.get('path', ''),)
+            if rp and not rp.startswith(('! ', 'OPTICS ', 'BUMPER:')) and '://' not in rp
+            for fp in (rp if os.path.isabs(rp) else os.path.join(REPO_ROOT, rp),)
+            if os.path.isfile(fp) and not os.path.relpath(fp, REPO_ROOT).startswith('..')
+        }
+        diff_label, raw_diff = _collect_git_diff_telemetry(REPO_ROOT, MAX_DIFF_TELEMETRY_BYTES, mounted_rel)
         if raw_diff:
             fence = "``" + "`"
             builder.add_auto_context("Recent Git Diff Telemetry", f"{diff_label}\n{fence}diff\n{raw_diff}\n{fence}")
