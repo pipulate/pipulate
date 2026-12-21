@@ -3,14 +3,17 @@
 
 import argparse
 from collections import Counter
+import difflib
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import articleizer
 import common
+import lsa
 import norma_extract
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -177,6 +180,121 @@ def _extract_draft_seeds(prompt_path: Path, max_chars: int = 20000) -> list[dict
 
 
 RETRO_CURSOR_FILE = common.CONFIG_DIR / "dots_retro_cursor.json"
+SECTION_CACHE_FILE = common.CONFIG_DIR / "dots_sections_v1.json"
+SECTION_CHOICES = ("30and3", "nextsteps", "polish", "all")
+_SECTION_CACHE_VER = 1
+_RAW_LIQUID_RE = re.compile(r"(?m)^\s*\{%-?\s*(?:raw|endraw)\s*-?%\}\s*$")
+_POLISH_RE = re.compile(
+    r"(?im)(?:^[ \t]*[-*]?[ \t]*\*\*Suggestions For Polish:?\*\*[ \t]*\n([\s\S]{1,3500}?)(?=\n#{1,4}[ \t]+|\n-[ \t]*\*\*[A-Z]|\Z)"
+    r"|^#{2,4}[ \t]+(?:Suggestions|Recommendations|Content Potential)[ \t]+(?:For|And)[ \t]+Polish\b[^\n]*\n([\s\S]{1,4000}?)(?=\n#{1,4}[ \t]+|\Z))"
+)
+_H30_RE = re.compile(r"(?i)\b(?:30[- ]and[- ]3|thirty[- ]and[- ]three|forcing pair)\b")
+_TOP3_CUE_RE = re.compile(
+    r"(?i)\b(?:top[- ]?3|3[- ]favorites?|three[- ]favorites?|3[- ]winners?|three[- ]winners?|3[- ]picks?|three[- ]picks?|favorite[- ]three|standouts?|choose your 3)\b"
+)
+_STOP_30_RE = re.compile(
+    r"^(?:#{2,4}[ \t]*\(?1[.)][ \t]*PROBES\b|>[ \t]*\*\[Prior AI train|\*\*(?:Me|MikeLev\.in)\*\*:|##[ \t]+THE AI-EDIT METHOD\b|##[ \t]+Book Analysis\b)",
+    re.IGNORECASE,
+)
+_NUM_ITEM_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(\d{1,2})[.)](?:\*\*)?[ \t]+(.+)$")
+_MD_HEAD_RE = re.compile(r"^#{2,4}[ \t]+(.+?)[ \t]*$")
+
+
+def _extract_30and3_blocks(unfenced: str) -> list[dict]:
+    lines = [ln for ln in _RAW_LIQUID_RE.sub("", unfenced).splitlines() if not ln.lstrip("+- ").startswith("# 202")]
+    pts = [(i, int(m.group(1)), m.group(2).strip()) for i, ln in enumerate(lines) if (m := _NUM_ITEM_RE.match(ln)) and 1 <= int(m.group(1)) <= 30]
+    runs, cur = [], []
+    for idx, num, txt in pts:
+        if cur and idx - cur[-1][0] > 65:
+            if len({x[1] for x in cur}) >= 20 and cur[-1][1] >= 28:
+                runs.append(cur)
+            cur = []
+        if not cur:
+            if num <= 3:
+                cur = [(idx, num, txt)]
+        elif num > cur[-1][1]:
+            cur.append((idx, num, txt))
+        elif num == 1 and cur[-1][1] >= 25:
+            if len({x[1] for x in cur}) >= 20 and cur[-1][1] >= 28:
+                runs.append(cur)
+            cur = [(idx, 1, txt)]
+        elif num == 1 and cur[-1][1] < 15:
+            cur = [(idx, 1, txt)]
+    if len({x[1] for x in cur}) >= 20 and cur[-1][1] >= 28:
+        runs.append(cur)
+    blocks = []
+    for r_i, run in enumerate(runs):
+        s_ln, e_ln = run[0][0], run[-1][0]
+        next_s = runs[r_i + 1][0][0] if r_i + 1 < len(runs) else len(lines)
+        pre_win = lines[max(0, s_ln - 35) : s_ln + 1]
+        heads = [m.group(1).strip() for ln in pre_win if (m := _MD_HEAD_RE.match(ln))]
+        h30 = [h for h in heads if _H30_RE.search(h)]
+        heading = (h30[-1] if h30 else (heads[-1] if heads else "30-and-3 Exercise"))[:120]
+        has_h30 = bool(h30 or _H30_RE.search("\n".join(pre_win[-12:])))
+        after_lns = []
+        for k in range(e_ln + 1, min(len(lines), e_ln + 95, max(e_ln + 1, next_s - 4))):
+            if _STOP_30_RE.match(lines[k]):
+                break
+            after_lns.append(lines[k])
+        after_blob = "\n".join(after_lns).strip()
+        if not (has_h30 or _TOP3_CUE_RE.search(after_blob)):
+            continue
+        items = []
+        for k, (l0, num, first_txt) in enumerate(run):
+            l1 = run[k + 1][0] if k + 1 < len(run) else min(len(lines), e_ln + 4)
+            extra = [lines[j].strip() for j in range(l0 + 1, min(l1, l0 + 4)) if lines[j].strip() and not _MD_HEAD_RE.match(lines[j]) and not lines[j].strip().startswith("---")]
+            merged = " ".join([first_txt, *extra]).strip()
+            items.append(f"{num}. {merged[:420].rstrip()}")
+        t3_i = next((j for j, ln in enumerate(after_lns) if _TOP3_CUE_RE.search(ln)), 0)
+        if t3_i > 0 and _MD_HEAD_RE.match(after_lns[t3_i - 1]):
+            t3_i -= 1
+        blocks.append({"heading": heading, "tier": "A:HEAD+30" if has_h30 else "B:LIST30+TOP3", "items": items, "top3": "\n".join(after_lns[t3_i:]).strip()[:1800]})
+    return blocks
+
+
+def _scan_post_sections(md_path: Path, ctx_dir: Path, memo: lsa.MtimeMemo) -> dict:
+    mtime = md_path.stat().st_mtime
+    cached = memo.lookup(str(md_path), mtime)
+    if cached and len(cached) >= 2 and cached[0] == _SECTION_CACHE_VER and isinstance(cached[1], dict):
+        return cached[1]
+    raw = md_path.read_text(encoding="utf-8", errors="replace")
+    body = raw.split("---", 2)[2] if (raw.startswith("---") and len(raw.split("---", 2)) >= 3) else raw
+    unfenced = _strip_fences_commonmark(body)
+    info = norma_extract._read_header_and_preview(md_path)
+    shard_p, kws = ctx_dir / f"{md_path.stem}.json", []
+    if shard_p.is_file():
+        try:
+            kws = [str(k).strip() for k in (json.loads(shard_p.read_text(encoding="utf-8")).get("kw") or []) if str(k).strip()][:5]
+        except Exception:
+            kws = []
+    m_nx, m_pol = _NEXT_STEPS_RE.search(unfenced), _POLISH_RE.search(unfenced)
+    rec = {
+        "aid": common.read_article_id(md_path) or 0, "date": md_path.name[:10], "slug": md_path.stem[11:],
+        "title": str(info["meta"].get("title") or md_path.stem), "kws": kws,
+        "s30": _extract_30and3_blocks(unfenced),
+        "nextsteps": m_nx.group(1).strip()[:1400] if m_nx else "",
+        "polish": ((m_pol.group(1) or m_pol.group(2) or "").strip()[:1400]) if m_pol else "",
+    }
+    memo.store(str(md_path), mtime, [_SECTION_CACHE_VER, rec])
+    return rec
+
+
+def _fuzzy_query_score(query: str, blob: str, sec_toks: set[str]) -> float:
+    q_words = [w for w in re.findall(r"[a-z0-9]{3,}", query.lower()) if w not in _STOPWORDS] or re.findall(r"[a-z0-9]{3,}", query.lower())
+    if not q_words:
+        return 1.0
+    low, hits, score = blob.lower(), 0, 0.0
+    if query.strip().lower() in low:
+        score += 3.0
+    for qw in q_words:
+        if qw in sec_toks or qw in low:
+            hits, score = hits + 1, score + 2.0
+        elif len(qw) >= 5 and any(st.startswith(qw[:5]) or qw.startswith(st[:5]) for st in sec_toks if len(st) >= 5):
+            hits, score = hits + 1, score + 1.3
+        elif len(qw) >= 5 and any(abs(len(st) - len(qw)) <= 2 and difflib.SequenceMatcher(None, qw, st).ratio() >= 0.82 for st in sec_toks):
+            hits, score = hits + 1, score + 1.0
+    min_hits = max(1, (len(q_words) + 1) // 2) if len(q_words) >= 3 else 1
+    return round(score, 2) if hits >= min_hits else 0.0
 
 
 def _resolve_retro_window(args: argparse.Namespace) -> tuple[int, int, str]:
