@@ -433,6 +433,71 @@ def _build_outline_dots_prompt(tkey: str, tcfg: dict, ledger_path: Path) -> str:
     )
 
 
+def _build_section_kata_prompt(section: str, query: str, ledger_path: Path) -> str:
+    q_note = f" (fuzzy sub-topic filter: {query!r})" if query else ""
+    return (
+        f"You are running THE DOTS CP-1 CRITICALITY & SECTION-LENS KATA (--section {section}{q_note}) against {ledger_path}.\n"
+        "Read ! markov, the consolidated Two-Pass Corpus Section Harvest, scripts/boot_menu.py, and foo_files.py.\n"
+        "1. ORTHOGONAL FISSION SYNTHESIS: Connect 3-5 non-obvious dots across the harvested exercises/sections (#ID-cited)\n"
+        "   that compound into Pipulate's Chicago Pile-1 chain reaction (1st-install doorway UX, the 1-2-3 of AI-Readiness,\n"
+        "   the 1-hop GSC + RFC 9110 link-graph Screaming Frog replacement wedge, and the $250 optics_deed.zip funnel).\n"
+        "2. SHUFFLE EXISTING BRICKS FIRST: Favor high-mechanical-advantage re-wiring of tools already in the repo over\n"
+        "   net-new complexity, and emit a <=120-line SEARCH/REPLACE car against foo_files.py (or the single highest-leverage\n"
+        "   mounted target) to bank or actuate the top win.\n"
+    )
+
+
+def harvest_section_kata(pdir: Path, foo_path: Path, section: str, query: str = "", mode: str = "spine", limit: int = 0, budget_tokens: int = 36000, t_label: str = "1=article") -> int:
+    ctx_dir, memo = pdir / "_context", lsa.MtimeMemo(SECTION_CACHE_FILE)
+    dated = list(reversed(sorted([p for p in pdir.glob("*.md") if common._DATED_POST_RE.match(p.name)], key=common._post_sort_key))) if pdir.is_dir() else []
+    recs = [_scan_post_sections(p, ctx_dir, memo) for p in dated]
+    memo.save()
+    entries = []
+    for r in recs:
+        if section in ("30and3", "all"):
+            for b in r["s30"]:
+                entries.append({**r, "kind": "30and3", "tier": b["tier"], "heading": b["heading"], "items": b["items"], "top3": b["top3"], "blob": "\n".join([r["title"], b["heading"], *b["items"], b["top3"]])})
+        for k_sec, fld in (("nextsteps", "nextsteps"), ("polish", "polish")):
+            if section in (k_sec, "all") and r[fld]:
+                entries.append({**r, "kind": k_sec, "tier": k_sec.upper(), "heading": r["title"], "items": [], "top3": r[fld], "blob": f"{r['title']}\n{r[fld]}"})
+    for e in entries:
+        e["toks"] = _tokenize_topics([e["blob"], *e["kws"]])
+    if query.strip():
+        for e in entries:
+            e["score"] = _fuzzy_query_score(query, e["blob"], e["toks"])
+        entries = sorted([e for e in entries if e["score"] > 0], key=lambda x: (-x["score"], x["date"], x["aid"]))
+    fl = foo_path.read_text(encoding="utf-8", errors="replace").splitlines() if foo_path.is_file() else []
+    todos = [ln for ln in fl if ln.startswith("# - TODO")]
+    rs = next((i for i, ln in enumerate(fl) if ln.startswith("# --- START RECEIPTS")), 0)
+    re_i = next((i for i, ln in enumerate(fl) if ln.startswith("# --- END RECEIPTS")), rs)
+    rec_toks = _tokenize_topics(fl[rs : re_i + 1])
+    todo_df = Counter(t for ln in todos for t in _tokenize_topics([ln]))
+    rare_todo = {t for t, c in todo_df.items() if 1 <= c <= 4}
+    corp_df = Counter(t for e in entries for t in e["toks"])
+    untapped = [f"{t}({c})" for t, c in corp_df.most_common(40) if c >= 3 and t not in rec_toks and todo_df[t] <= 1 and len(t) >= 5][:12]
+    print(f"# ⚛️  DOTS SECTION-LENS KATA — Target: {t_label} | Lens: {section} | Mode: {mode} | Query: {query or '(all)'} | Matched: {len(entries)} across {len(dated)} posts")
+    print(f"# 🧭 Untapped Cross-Corpus Signals (>=3 hits, unbanked in recent receipts): {', '.join(untapped) or 'none'}")
+    shown, used_tok, cap = 0, 120, (limit if limit > 0 else len(entries))
+    for e in entries[:cap]:
+        ov = ", ".join(sorted(e["toks"] & rare_todo)[:5]) or "none"
+        sc_s = f" | score={e['score']}" if query.strip() else ""
+        head_ln = f"\n### #{e['aid']} [{e['date']} | {e['tier']}{sc_s}] {e['heading']} ({e['slug']})\n- post: {e['title']} | kw=({', '.join(e['kws'])}) | todo_overlap=({ov})"
+        if mode == "radar":
+            chunk = f"- #{e['aid']:>4} [{e['date']} | {e['tier']:<13}{sc_s}] {e['heading'][:68]} | items={len(e['items'])} | todo=({ov})"
+        elif mode == "top3" or e["kind"] != "30and3":
+            chunk = f"{head_ln}\n{e['top3']}"
+        else:
+            it_blk = "\n".join(e["items"] if mode == "full" else [ln[:160] + ("…" if len(ln) > 160 else "") for ln in e["items"]])
+            chunk = f"{head_ln}\n{it_blk}" + (f"\n\n[TOP_3_PICKS]:\n{e['top3']}" if e["top3"] else "")
+        c_tok = lsa.count_tokens(chunk)
+        if budget_tokens > 0 and shown > 0 and (used_tok + c_tok) > budget_tokens:
+            break
+        print(chunk)
+        used_tok, shown = used_tok + c_tok, shown + 1
+    print(f"\n# ── selection: {shown}/{len(entries)} section(s) | ~{used_tok:,} tokens | cache_hits={memo.hits} misses={memo.misses}")
+    return 0
+
+
 def _run_dots_compile(args: argparse.Namespace, passthrough: list[str], repo_root: Path, targets: dict) -> int:
     import os
     import shutil
@@ -444,6 +509,30 @@ def _run_dots_compile(args: argparse.Namespace, passthrough: list[str], repo_roo
     tcfg = targets[tkey]
     alias = str(tcfg.get("alias") or tkey)
     pdir = Path(tcfg["path"]).expanduser().resolve()
+    if getattr(args, "section", None):
+        ledger_path = (repo_root / "foo_files.py") if tkey == "1" else (pdir.parent / "OUTLINE.md")
+        eff_m = "radar" if args.radar else args.mode
+        flags = [f"--section {args.section}", f"--mode {eff_m}", f"--budget-tokens {args.budget_tokens}"]
+        if tkey != "1":
+            flags.append(f"-t {alias}")
+        if args.limit > 0:
+            flags.append(f"-n {args.limit}")
+        if args.query:
+            flags.append(f"--query {shlex.quote(args.query)}")
+        chop_lines = ["! markov" + (f" -t {alias}" if tkey != "1" else ""), f"! .venv/bin/python scripts/articles/dots_extract.py {' '.join(flags)}", *(["scripts/boot_menu.py"] if tkey == "1" else []), str(ledger_path)]
+        prompt_txt = _build_section_kata_prompt(args.section, args.query, ledger_path)
+        if args.dry_compile:
+            print(f"TARGET={tkey}:{alias} MODE=section:{args.section} LEDGER={ledger_path}\nCHOP={' ; '.join(chop_lines)}\nPROMPT_LINE1={prompt_txt.splitlines()[0]}")
+            return 0
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f"dots_{args.section}_"))
+        try:
+            chop_f, prompt_f = tmp_dir / "dots_sec.chop.txt", tmp_dir / "dots_sec.prompt.md"
+            chop_f.write_text("\n".join(chop_lines) + "\n", encoding="utf-8")
+            prompt_f.write_text(prompt_txt, encoding="utf-8")
+            cmd = [sys.executable, str(repo_root / "prompt_foo.py"), str(prompt_f), "--chop", "ADHOC_CHOP", "--no-tree", *passthrough]
+            return subprocess.run(cmd, cwd=str(repo_root), env={**os.environ, "PIPULATE_ADHOC_FILE": str(chop_f)}).returncode
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     if tkey == "1":
         ledger_path = repo_root / "foo_files.py"
         chop_lines = ["! markov", "! postsc 3", "! .venv/bin/python scripts/articles/dots_extract.py", "foo_files.py", "apply.py"]
@@ -491,9 +580,16 @@ def _run_dots_compile(args: argparse.Namespace, passthrough: list[str], repo_roo
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+_SEC_ALIASES = {"30and3": "30and3", "30-and-3": "30and3", "nextsteps": "nextsteps", "next-steps": "nextsteps", "polish": "polish", "all": "all"}
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    parser = argparse.ArgumentParser(description="Tri-Head Idea-Refinery Harvester (`dots`).")
+    if raw_argv and raw_argv[0].lower() in _SEC_ALIASES:
+        raw_argv = ["--section", _SEC_ALIASES[raw_argv[0].lower()], *raw_argv[1:]]
+    elif raw_argv and raw_argv[0].lower() == "radar":
+        raw_argv = ["--radar", *raw_argv[1:]]
+    parser = argparse.ArgumentParser(description="Tri-Head Idea-Refinery & Section-Lens Kata Harvester (`dots`).")
     common.add_standard_arguments(parser)
     parser.add_argument("-f", "--forward", type=int, default=2, help="Newest _posts/*.md count for Head A (default: 2).")
     parser.add_argument("-b", "--backfill", type=int, default=2, help="Head B serotinous-cone count (default: 2).")
@@ -504,6 +600,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--radar", action="store_true", help="Compact terminal summary without full seed bodies.")
     parser.add_argument("--compile", action="store_true", help="Compile refinery payload onto clipboard via prompt_foo.py.")
     parser.add_argument("--dry-compile", action="store_true", help="Preview target ledger, chop lines, and prompt header without compiling.")
+    parser.add_argument("-s", "--section", choices=SECTION_CHOICES, default=None, help="Corpus section lens: 30and3, nextsteps, polish, or all.")
+    parser.add_argument("-q", "--query", type=str, default="", help="Fuzzy sub-topic query filter across harvested sections.")
+    parser.add_argument("--mode", choices=("radar", "top3", "spine", "full"), default="spine", help="Section rendering density (default: spine).")
+    parser.add_argument("-n", "--limit", type=int, default=0, help="Cap harvested sections emitted (0 = budget-governed).")
+    parser.add_argument("--budget-tokens", type=int, default=36000, help="Token ceiling for consolidated section output (default: 36000).")
     parser.add_argument("--repo-root", type=str, default=str(DEFAULT_REPO_ROOT), help="Repo root containing foo_files.py and prompt.md.")
     args, passthrough = parser.parse_known_args(raw_argv) if ("--compile" in raw_argv or "--dry-compile" in raw_argv) else (parser.parse_args(raw_argv), [])
     repo_root = Path(args.repo_root).expanduser().resolve()
@@ -518,6 +619,9 @@ def main(argv: list[str] | None = None) -> int:
     tcfg = targets[tkey]
     pdir, is_outline = Path(tcfg["path"]).expanduser().resolve(), (tkey != "1")
     ledger_path = (pdir.parent / "OUTLINE.md") if is_outline else (repo_root / "foo_files.py")
+    if args.section:
+        eff_mode = "radar" if args.radar else args.mode
+        return harvest_section_kata(pdir, ledger_path, args.section, query=args.query, mode=eff_mode, limit=args.limit, budget_tokens=args.budget_tokens, t_label=f"{tkey}={tcfg.get('alias') or tkey}")
     chk_lbl, t_alias = ("OUTLINE_CHECK" if is_outline else "FOO_CHECK"), str(tcfg.get("alias") or tkey)
     retro_off, eff_backfill, mode_lbl = _resolve_retro_window(args)
     head_0 = [] if args.no_draft else _extract_draft_seeds(repo_root / "prompt.md")
