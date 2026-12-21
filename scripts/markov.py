@@ -19,6 +19,7 @@ Modes:
 
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime
 import json
 import math
 import os
@@ -1181,7 +1182,8 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
         return {"status": "missing", "path": str(p)}
     first_ts = last_ts = hb = ground_tick = cur_art = last_drop_ph = ""
     ba_bing = bing_ba = max_saw = wire_n = chat_n = arcade_n = rot_n = 0
-    waves, drops, events = [], [], []
+    last_ground_dt: datetime | None = None
+    waves, drops, events, reentry_gaps = [], [], [], []
     for ln in raw_lines:
         m = _YTLOG_LINE_RE.match(ln.strip())
         if not m:
@@ -1208,12 +1210,24 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
         else:
             if "🔵 [VIEWER ARRIVE]" in body:
                 ba_bing += 1
+                if last_ground_dt is not None:
+                    try:
+                        gap_s = int((datetime.fromisoformat(ts) - last_ground_dt).total_seconds())
+                        if 0 <= gap_s <= 180:
+                            reentry_gaps.append(gap_s)
+                    except ValueError:
+                        pass
+                    last_ground_dt = None
             elif any(k in body for k in ("📉 [FAST VIEWER -", "📉 [VIEWER -", "🔄 [YTREBOOT]")):
                 if m_dp := re.search(r"\bphase=([^\s()\[\]]+(?:\([^\s()\[\]]*\))?)", body):
                     last_drop_ph = m_dp.group(1)
                     drops.append(f"{hm[:5]}->{last_drop_ph}")
             elif "🟢 [GROUND STATE]" in body:
                 bing_ba += 1
+                try:
+                    last_ground_dt = datetime.fromisoformat(ts)
+                except ValueError:
+                    last_ground_dt = None
                 m_gp = re.search(r"\[phase=([^\]]+)\]", body)
                 g_ph = m_gp.group(1).strip() if m_gp else last_drop_ph
                 if m_w := re.search(r"Solo after ([^.(\[]+?)\.", body):
@@ -1229,14 +1243,15 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
             elif any(k in body for k in ("[REFERRAL]", "[LIVE-DOOR]", "[PAID-LIVE]", "[ARCHIVE]", "[AIRLOCK]", "[INSTALL]", "[RAG]")):
                 wire_n += 1
             clean_b = re.sub(r"\s*\((?:WAVE|GROUND|ACTIVE)\s*\(.*\);\s*prime_audio=[^)]+\)\s*$", "", body)
-            events.append(f"[{hm}] {clean_b[:112]}")
+            events.append(f"[{hm}] {clean_b[:132]}")
     if not last_ts:
         return {"status": "empty", "path": str(p)}
     span_s = f"{first_ts}..{last_ts[11:]}" if first_ts[:10] == last_ts[:10] else f"{first_ts}..{last_ts}"
     tail_ev = events[-max(1, int(max_events)):] or ([ground_tick] if ground_tick else [])
     return {
         "status": "ok", "path": str(p), "span": span_s, "heartbeat": hb, "article": cur_art,
-        "ba_bing": ba_bing, "bing_ba": bing_ba, "max_sawtooth": max_saw, "waves": waves[-5:], "drops": drops[-5:],
+        "ba_bing": ba_bing, "bing_ba": bing_ba, "double_takes": len(reentry_gaps), "reentry_gaps": reentry_gaps[-5:],
+        "max_sawtooth": max_saw, "waves": waves[-6:], "drops": drops[-6:],
         "wire_clicks": wire_n, "chat_cmds": chat_n, "arcade_hits": arcade_n, "rotations": rot_n, "events": tail_ev,
     }
 
@@ -1262,7 +1277,8 @@ def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
         print(f"  • {yt['heartbeat']}{art_s}")
     wv_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
     arc_s = f", arcade={yt['arcade_hits']}" if yt.get("arcade_hits") else ""
-    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
+    dt_s = f", double_takes={yt['double_takes']}" if yt.get("double_takes") else ""
+    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}{dt_s}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
     if arc_ln := format_arcade_leaderboard_line():
         print(f"  • {arc_ln}")
     for ev in yt.get("events") or []:
@@ -1279,7 +1295,8 @@ def run_ytlog_compass(log_path: str | None = None, top_k: int = 15) -> int:
     if yt.get("heartbeat"):
         print(f"# {yt['heartbeat']}")
     wv_s = (f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
-    print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
+    dt_s = f" | double_takes={yt['double_takes']}(gaps_s={yt.get('reentry_gaps', [])})" if yt.get("double_takes") else ""
+    print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']}{dt_s} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
     for ev in yt.get("events") or []:
         print(f"  • {ev}")
     return 0
@@ -1406,7 +1423,44 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
     return "\n".join(out) if out else "(No active external demand signals in window; optimize strictly for reader stake and technical clarity.)"
 
 
-def main() -> int:
+_MARKOV_KATA_ROWS = (
+    ("markov help", "Print this numbered Markov compass cheat sheet."),
+    ("markov [-t BLOG]", "Topic transitions, HitTail bridges & ytlog."),
+    ("markov brief", "72h directional cracks + GSC editorial brief."),
+    ("markov funnel", "14d N/P sparklines, door airlocks & bundles."),
+    ("markov gsc", "28d GSC zero-click tax vs. Honeybot wire hits."),
+    ("markov radar [--ai]", "Compound-key referral radar (--links/--social)."),
+    ("markov social", "Per-(platform, post) sparklines (--platform x)."),
+    ("markov quests", "Zero-PII (day, actor_tag) L1->L3 party trails."),
+    ("markov ytlog", "Live ba-BING waves, drops & double-take bursts."),
+    ("markov outlines", "80/20 OUTLINE.md & shard matrix across blogs."),
+    ("markov doc", "Emit standalone /katas/markov/ Markdown manual."),
+)
+
+
+def print_markov_guide() -> int:
+    print("🎲 MARKOV & RIVER COMPASS (Operation Commitment & Consistency)")
+    print("=" * 72)
+    for idx, (cmd, desc) in enumerate(_MARKOV_KATA_ROWS, 1):
+        print(f" {idx:2d}. {cmd:<20} {desc}")
+    print("-" * 72)
+    print("Series: markov <file.txt> | cat data | markov --stdin | --days N -k K")
+    return 0
+
+
+def build_markov_doc_md() -> str:
+    rows_md = "\n".join(f"| `{cmd}` | {desc} |" for cmd, desc in _MARKOV_KATA_ROWS)
+    return (
+        "---\nlayout: page\ntitle: \"Prompt Fu Katas: The MARKOV & River Telemetry Compass\"\n"
+        "permalink: /katas/markov/\ndescription: \"Self-generated CLI & web manual for the Markov transition, GSC portal-tax, and live broadcast compass (Operation Commitment & Consistency).\"\n---\n\n"
+        "# The `markov` Kata: Corpus Transitions, Wire Velocity, & Broadcast Cybernetics\n\n"
+        "Generated directly from `scripts/markov.py` (`markov doc`) under **Operation Commitment & Consistency**.\n\n"
+        "## Quick-Reference Commands\n\n| Command | What It Does |\n| --- | --- |\n"
+        f"{rows_md}\n"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Markov Transition Matrix & River Online Streaming ML CLI for context.txt."
     )
@@ -1432,10 +1486,17 @@ def main() -> int:
     parser.add_argument("--gsc", action="store_true", help="Sync (when warm) & cross-join 28d GSC unclicked impressions vs. Honeybot wire demand.")
     parser.add_argument("--gsc-offline", action="store_true", help="Read cached GSC portal data without attempting headless OAuth refresh.")
     parser.add_argument("--brief", action="store_true", help="Print compact HitTail + 1->2 Sparkline Crack + GSC + Markov editorial demand brief.")
+    parser.add_argument("--guide", action="store_true", help="Print numbered yt-style Markov compass cheat sheet.")
+    parser.add_argument("--doc-md", action="store_true", help="Emit standalone /katas/markov/ Markdown manual.")
     parser.add_argument("--demo-series", action="store_true", help="Run built-in numeric time-series verification.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     target_spec = ",".join(args.target) if args.target else "1"
     src_cmd = (args.source or "").strip().lower()
+    if args.guide or (src_cmd in ("help", "guide") and not Path(args.source).is_file()):
+        return print_markov_guide()
+    if args.doc_md or (src_cmd in ("doc", "docs", "doc-md") and not Path(args.source).is_file()):
+        print(build_markov_doc_md(), end="")
+        return 0
     if args.brief or (src_cmd == "brief" and not Path(args.source).is_file()):
         print(build_editorial_demand_brief(target_spec=target_spec, top_k=args.top))
         return 0
