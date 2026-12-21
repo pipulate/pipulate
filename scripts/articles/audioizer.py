@@ -194,8 +194,106 @@ def sync_audio_studio(posts_dir: Path, mode: str = "norma", limit: int | None = 
     print(f"✅ Audio Studio ({mode}): {stats['rendered']} rendered, {stats['skipped']} cached-skip" + (f", {stats['dry']} dry-run" if stats["dry"] else ""))
     return stats
 
+_REMOTE_AUDIO_ORIGINS = ("https://sunpug" + ".io", "https://mikelev" + ".in")
+def _fetch_remote_audio(path_s: str, timeout: int = 20) -> bytes | None:
+    for origin in _REMOTE_AUDIO_ORIGINS:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{origin}{path_s}", headers={"User-Agent": "Pipulate-Stories/1.0"}), timeout=timeout) as r:
+                if data := r.read():
+                    return data
+        except Exception:
+            continue
+    return None
+def _detect_cli_player() -> list[str]:
+    if custom := __import__("os").environ.get("PIPULATE_AUDIO_PLAYER", "").strip():
+        return custom.split()
+    for cmd in (["mpv", "--no-video", "--really-quiet"], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error"], ["afplay"], ["mpg123", "-q"], ["play", "-q"]):
+        if shutil.which(cmd[0]):
+            return cmd
+    return ["ffmpeg-pipe", sink] if (shutil.which("ffmpeg") and (sink := shutil.which("paplay") or shutil.which("aplay"))) else []
+def load_story_ring(out_root: Path = AUDIO_CACHE_DIR, refresh: bool = False) -> list[dict]:
+    norma_dir = Path(out_root).expanduser().resolve() / "norma"
+    pl_p = norma_dir / "playlist.json"
+    if (refresh or not pl_p.is_file()) and (raw := _fetch_remote_audio("/audio/norma/playlist.json", timeout=10)):
+        try:
+            if isinstance((doc := json.loads(raw.decode("utf-8"))).get("tracks"), list) and doc["tracks"]:
+                norma_dir.mkdir(parents=True, exist_ok=True)
+                pl_p.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+    if pl_p.is_file():
+        try:
+            if tracks := (json.loads(pl_p.read_text(encoding="utf-8")).get("tracks") or []):
+                return tracks
+        except Exception:
+            pass
+    mf_p = Path(out_root).expanduser().resolve() / ".manifest.json"
+    mf = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
+    return [{"slug": p.stem, "title": p.stem.replace("-", " "), "src": f"/audio/norma/{p.stem}.mp3", "duration_s": (mf.get(f"norma/{p.stem}") or {}).get("duration_s", 360)} for p in sorted(norma_dir.glob("*.mp3")) if p.stat().st_size > 0] if norma_dir.is_dir() else []
+def _ensure_episode_mp3(tr: dict, out_root: Path = AUDIO_CACHE_DIR) -> Path | None:
+    slug = str(tr.get("slug") or "").strip()
+    mp3_p = Path(out_root).expanduser().resolve() / "norma" / f"{slug}.mp3"
+    if slug and mp3_p.is_file() and mp3_p.stat().st_size > 0:
+        return mp3_p
+    if slug and (data := _fetch_remote_audio(str(tr.get("src") or f"/audio/norma/{slug}.mp3"), timeout=30)):
+        mp3_p.parent.mkdir(parents=True, exist_ok=True)
+        (tmp := mp3_p.with_suffix(".mp3.part")).write_bytes(data)
+        tmp.replace(mp3_p)
+        return mp3_p
+    return None
+def listen_story_ring(out_root: Path = AUDIO_CACHE_DIR, query: str = "", limit: int | None = None, oldest: bool = False, shuffle: bool = False, list_only: bool = False, refresh: bool = False, dry_run: bool = False) -> int:
+    raw_t = load_story_ring(out_root=out_root, refresh=refresh)
+    tracks = list(reversed(raw_t)) if oldest else list(raw_t)
+    if not tracks:
+        print("⚠️ No Norma audio stories found locally or on remote audio origin.", file=sys.stderr)
+        return 1
+    if shuffle:
+        __import__("random").shuffle(tracks)
+    q = (query or "").strip()
+    if list_only or q.lower() in ("list", "ls"):
+        print(f"🎧 Norma Centroid Circular Binge Ring ({len(tracks)} 3-voice stories — type: stories [1..{len(tracks)} | #ID | word]):")
+        for i, tr in enumerate(tracks, 1):
+            dur, aid = f"{max(1, int(round(float(tr.get('duration_s') or 360))) // 60)}m", (f"#{tr['id']} " if tr.get("id") else "")
+            mark = "●" if (Path(out_root).expanduser() / "norma" / f"{tr['slug']}.mp3").is_file() else "○"
+            print(f"  {i:2d}. {mark} {aid}({tr.get('date', '----')} · {dur}) {tr.get('title') or tr['slug']}")
+        return 0
+    start_idx = 0
+    if q:
+        qc, ql = q.lstrip("#"), q.lower()
+        hit = next((i for i, t in enumerate(tracks) if (q.startswith("#") or len(qc) >= 3) and qc.isdigit() and int(qc) == t.get("id")), None)
+        hit = (int(q) - 1) if (hit is None and q.isdigit() and 1 <= int(q) <= len(tracks)) else hit
+        hit = next((i for i, t in enumerate(tracks) if ql in f"{t.get('slug', '')} {t.get('title', '')}".lower()), None) if hit is None else hit
+        if hit is None:
+            print(f"❌ No audio story matched {q!r} (try: stories list).", file=sys.stderr)
+            return 2
+        start_idx = hit
+    player = _detect_cli_player()
+    if not player and not dry_run:
+        print("❌ No CLI audio player found (install ffmpeg/ffplay, mpv, sox, or afplay).", file=sys.stderr)
+        return 1
+    print(f"🔁 Circular Norma Binge Ring ({len(tracks)} stories · player={' '.join(player) or 'dry-run'} · Ctrl+C to stop)")
+    played, idx = 0, start_idx
+    try:
+        while limit is None or played < limit:
+            tr, s_tot = tracks[idx], int(round(float(tracks[idx].get("duration_s") or 360)))
+            aid_s = f"#{tr['id']} " if tr.get("id") else ""
+            print(f"🎧 [{idx + 1}/{len(tracks)}] {aid_s}({tr.get('date', '')} · {s_tot // 60}m {s_tot % 60:02d}s) — {tr.get('title') or tr['slug']}")
+            if not dry_run:
+                if not (mp3_p := _ensure_episode_mp3(tr, out_root=out_root)):
+                    print(f"   ⚠️ Could not fetch {tr.get('slug')}.mp3; advancing...", file=sys.stderr)
+                elif player[0] == "ffmpeg-pipe":
+                    p1 = subprocess.Popen(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(mp3_p), "-f", "wav", "pipe:1"], stdout=subprocess.PIPE)
+                    subprocess.run([player[1]] if "paplay" in player[1] else [player[1], "-q"], stdin=p1.stdout, check=False)
+                    p1.stdout and p1.stdout.close()
+                    p1.wait()
+                else:
+                    subprocess.run([*player, str(mp3_p)], check=False)
+            played, idx = played + 1, (idx + 1) % len(tracks)
+    except KeyboardInterrupt:
+        print("\n⏹️  Stopped stories binge player.")
+    return 0
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Render headless 3-voice Norma & unabridged Ryan MP3 + cues.")
+    parser = argparse.ArgumentParser(description="Render or binge-play 3-voice Norma & unabridged Ryan MP3 stories.")
     common.add_standard_arguments(parser)
     parser.add_argument("--mode", choices=("norma", "raw", "both"), default="norma")
     parser.add_argument("-n", "--limit", type=int, default=None)
@@ -204,7 +302,15 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=AUDIO_CACHE_DIR)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--listen", action="store_true", help="Binge-play Norma 3-voice stories in a circular ring.")
+    parser.add_argument("--list", dest="list_stories", action="store_true", help="List Norma stories in the circular ring.")
+    parser.add_argument("--oldest", action="store_true", help="Order circular binge ring oldest-first.")
+    parser.add_argument("--shuffle", action="store_true", help="Shuffle circular binge ring.")
+    parser.add_argument("--refresh", action="store_true", help="Refresh playlist.json from remote audio origin.")
+    parser.add_argument("query", nargs="*", help="Optional 'list', ring index, #ID, or keyword for --listen.")
     args = parser.parse_args()
+    if args.listen or args.list_stories:
+        return listen_story_ring(out_root=args.out_dir, query=(args.slug or " ".join(args.query).strip()), limit=args.limit, oldest=args.oldest, shuffle=args.shuffle, list_only=args.list_stories, refresh=args.refresh, dry_run=args.dry_run)
     sync_audio_studio(common.get_target_path(args), mode=args.mode, limit=args.limit, slug_q=args.slug, all_posts=args.all, out_root=args.out_dir, force=args.force, dry_run=args.dry_run)
     return 0
 
