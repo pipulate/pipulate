@@ -922,7 +922,7 @@ def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
 
 
 _DIFF_META_RE = re.compile(r"^(?:index [0-9a-f]{6,}\.\.[0-9a-f]{6,}|(?:old|new|deleted) (?:file )?mode \d+|similarity index \d+%|rename (?:from|to) |copy (?:from|to) |Binary files |--- (?:/dev/null|a/)|\+\+\+ (?:/dev/null|b/))")
-_AI_PATCHES_HEAD_RE = re.compile(r"^#{2,4}[ \t]*\(3\)[ \t]*PATCHES\b", re.IGNORECASE)
+_AI_PATCHES_HEAD_RE = re.compile(r"^#{2,4}[ \t]*(?:\(?3[.)][ \t]*PATCHES|\(?2[.)][ \t]*BANK)\b", re.IGNORECASE)
 _PATCH_TARGET_RE = re.compile(r"^[ \t]*(?:File|Target):[ \t]*`?([^`\s*]+)`?[ \t]*$", re.IGNORECASE)
 _PATCH_BLOCK_OPEN_RE = re.compile(r"^[ \t]*[\[{]{3,5}(?:SEARCH|WRITE_FILE)[\]}]{3,5}[ \t]*$", re.IGNORECASE)
 
@@ -1028,12 +1028,74 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
     return "".join(out), nd, nl, np_c
 
 
+_BEFORE_PROBE_HEAD_RE = re.compile(r"^(?:\*\*1:[ \t]*BEFORE\*\*|#{2,4}[ \t]*1:[ \t]*BEFORE\b)", re.IGNORECASE)
+_AI_TURN_HEAD_RE = re.compile(r"^\*\*(?:Gemini|Claude|ChatGPT|Opus|Sonnet|Assistant)\b[^*]*\*\*\s*:")
+
+
+def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_bytes: int = 4_000) -> Tuple[str, int]:
+    """Elide middle lines of oversized answered '**1: BEFORE**' probe fences (leaving active/short receipts & disk untouched)."""
+    lines = prompt_text.splitlines(keepends=True)
+    unfenced = _iter_unfenced_prompt_lines(lines)
+    ai_idxs = [idx for idx, (raw, ok) in enumerate(zip(lines, unfenced)) if ok and _AI_TURN_HEAD_RE.match(raw)]
+    if not ai_idxs:
+        return prompt_text, 0
+    last_ai, edits, i, n = ai_idxs[-1], [], 0, len(lines)
+    while i < n:
+        if unfenced[i] and _BEFORE_PROBE_HEAD_RE.match(lines[i]):
+            sec_end = i + 1
+            while sec_end < n and not (unfenced[sec_end] and _PROMPT_SECTION_STOP_RE.match(lines[sec_end])):
+                sec_end += 1
+            if sec_end <= last_ai:
+                in_f, f_ch, f_len, f_open = False, "", 0, 0
+                for k in range(i + 1, sec_end):
+                    s = lines[k].rstrip("\r\n")
+                    if not in_f:
+                        if (m := _FENCE_OPEN_RE.match(s)) and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                            in_f, f_ch, f_len, f_open = True, m.group(1)[0], len(m.group(1)), k
+                    elif re.match(rf"^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$", s):
+                        inner = lines[f_open + 1 : k]
+                        tot_b = sum(len(x.encode("utf-8")) for x in inner)
+                        if len(inner) > max_lines or tot_b > max_bytes:
+                            h_n, h_b = 0, 0
+                            while h_n < min(10, len(inner)):
+                                lb = len(inner[h_n].encode("utf-8"))
+                                is_cmd = inner[h_n].lstrip().startswith(("(", "$", "pyprobe", "python", ".venv"))
+                                if lb > (1400 if is_cmd else 600) or (h_n > 0 and h_b + lb > 2200):
+                                    break
+                                h_b, h_n = h_b + lb, h_n + 1
+                            t_n, t_b = 0, 0
+                            while t_n < min(5, len(inner) - h_n):
+                                lb = len(inner[len(inner) - 1 - t_n].encode("utf-8"))
+                                if lb > 600 or (t_n > 0 and t_b + lb > 900):
+                                    break
+                                t_b, t_n = t_b + lb, t_n + 1
+                            el_lns = len(inner) - h_n - t_n
+                            el_b = sum(len(x.encode("utf-8")) for x in inner[h_n : len(inner) - t_n])
+                            if el_lns >= 1 and el_b >= 1000:
+                                marker = f"# [🪶 Folded superseded 1: BEFORE probe spill ({el_lns} lines, {el_b:,} B); full stdout in disk prompt.md]\n"
+                                edits.append((f_open + 1 + h_n, k - t_n, marker))
+                        in_f, f_ch, f_len = False, "", 0
+            i = sec_end
+            continue
+        i += 1
+    if not edits:
+        return prompt_text, 0
+    out, pos = [], 0
+    for s_idx, e_idx, repl in edits:
+        out.extend(lines[pos:s_idx])
+        out.append(repl)
+        pos = e_idx
+    out.extend(lines[pos:])
+    return "".join(out), len(edits)
+
+
 def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
-    """Elide superseded prior-turn AI trains, context pyramids, scrollback diffs, and payload ledgers."""
+    """Elide superseded prior-turn AI trains, context pyramids, probe spills, scrollback diffs, and payload ledgers."""
     folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
     folded_txt, pyr_n = fold_context_pyramids(folded_txt)
+    folded_txt, spill_n = fold_superseded_probe_spills(folded_txt)
     folded_txt, diff_n, led_n, patch_n = fold_superseded_scrollback(folded_txt)
-    return folded_txt, ai_n + pyr_n + diff_n + led_n + patch_n
+    return folded_txt, ai_n + pyr_n + spill_n + diff_n + led_n + patch_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -3578,10 +3640,11 @@ def main():
     if args.frame == "full" and not args.no_fold_trains:
         compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
+        compiled_prompt_content, folded_spill_n = fold_superseded_probe_spills(compiled_prompt_content)
         compiled_prompt_content, folded_diff_n, folded_led_n, folded_patch_n = fold_superseded_scrollback(compiled_prompt_content)
-        folded_train_sections = folded_ai_n + folded_pyr_n + folded_diff_n + folded_led_n + folded_patch_n
+        folded_train_sections = folded_ai_n + folded_pyr_n + folded_spill_n + folded_diff_n + folded_led_n + folded_patch_n
     else:
-        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0
+        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_spill_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0, 0
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -3827,7 +3890,7 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
+        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_spill_n, "probe spill(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
         logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){extras} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
     if user_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
         logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} compiles to {user_prompt_tokens:,} tokens ({raw_prompt_tokens:,} raw, {len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
