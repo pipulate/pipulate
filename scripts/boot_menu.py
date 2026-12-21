@@ -38,6 +38,7 @@ EXIT_SHELL = 10
 SHORT_WORDS = (
     ("menu", "print this list again (useful once it scrolls away)."),
     ("walk", "take guided tour of context compiler (recommended)."),
+    ("stories", "binge-listen to 3-voice Norma audio stories in a circle."),
     ("journal", "open your private 1-file-4life journal in vim."),
     ("brain", "download or update the 2nd Brain article corpus."),
     ("talk", "turn text-to-speech narration on or off."),
@@ -52,6 +53,7 @@ SHORT_WORDS = (
 ALL_WORDS = (
     ("menu", "print the shorter list."),
     ("walk", "take guided tour of context compiler (recommended)."),
+    ("stories", "binge-listen to 3-voice Norma audio stories in a circle."),
     ("journal", "open your private 1-file-4life journal in vim."),
     ("brain", "download or update the 2nd Brain article corpus."),
     ("book", "list or update the 2nd Brain book spine (newest first)."),
@@ -214,6 +216,7 @@ def render_threshold(door: str) -> str:
     print("type this:")
     print(f"{spec['command']}  {spec['description']}")
     print(f"try:   {spec['example']}")
+    print("audio: stories (binge 3-voice Norma audio stories in a circle)")
     print("more:  menu (short list)  |  all (every tool)  |  talk (voice on/off)")
     return spec["speech"]
 

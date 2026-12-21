@@ -389,6 +389,16 @@
               ;;
           esac
         '';
+        storiesCommand = pkgs.writeShellScriptBin "stories" ''
+          set -euo pipefail
+          root="''${PIPULATE_ROOT:-$PWD}"
+          python_bin="$root/.venv/bin/python"
+          if [ ! -x "$python_bin" ]; then
+            echo "stories: missing $python_bin; enter the Pipulate Nix shell first." >&2
+            exit 1
+          fi
+          exec "$python_bin" "$root/scripts/articles/audioizer.py" --listen "$@"
+        '';
 
         # THE `pyprobe` COMMAND: Tempered probe harness usable as bare `pyprobe '...'`
         # in interactive shells and `! pyprobe '...'` in context.txt receipts.
@@ -1400,6 +1410,7 @@
           swatCommand                  # 7-at-one-swat JSON dry-run lens for ! swat
           heal404Command               # 1-word iterative 404 healer + Honeybot Nginx RAM reload
           normaCommand                 # 1-word Norma Centroid Storytime backfill & plunger
+          storiesCommand               # 1-word circular Norma Centroid 3-voice audio binge player
           pyprobeCommand               # Tempered probe harness for bare `pyprobe '...'`
           radarCommand                 # 1-word Post-GSC Compound-Key referral discovery radar
           dotsCommand                  # 1-word Dual-Head Idea-Refinery Kata & clipboard compiler
