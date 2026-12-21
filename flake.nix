@@ -472,17 +472,20 @@
           mode="compile"; fwd=()
           while [ "$#" -gt 0 ]; do
             case "$1" in
-              radar|--radar) mode="radar"; shift ;;
+              -h|--help|help|guide|--guide) mode="direct"; fwd+=("--guide"); shift ;;
+              doc|docs|doc-md|--doc-md) mode="direct"; fwd+=("--doc-md"); shift ;;
+              30and3|30-and-3) mode="direct"; fwd+=("--section" "30and3"); shift ;;
+              nextsteps|next-steps) mode="direct"; fwd+=("--section" "nextsteps"); shift ;;
+              polish|all) mode="direct"; fwd+=("--section" "$1"); shift ;;
+              -s|--section)
+                mode="direct"
+                if [ "$#" -lt 2 ]; then fwd+=("$1"); shift; else fwd+=("$1" "$2"); shift 2; fi ;;
+              radar|--radar)
+                if [ "$mode" = "direct" ]; then fwd+=("--radar"); else mode="radar"; fi; shift ;;
               raw|--raw) mode="raw"; shift ;;
-              --dry-compile) mode="dry-compile"; shift ;;
-              -h|--help|help)
-                printf "%s\n" \
-                  "dots — Tri-Head Idea & Outline Refinery Kata" \
-                  "  dots [-t BLOG]              compile refinery payload to clipboard (1=foo_files.py; others=OUTLINE.md)" \
-                  "  dots [-t BLOG] radar        print compact scoreboard + In-Flight/Forward/Retrograde heads" \
-                  "  dots [-t BLOG] raw          print full harvested idea blocks & Next-Step Prompts" \
-                  "  dots [-t BLOG] --dry-compile preview target ledger, chop lines, & prompt without compiling"
-                exit 0 ;;
+              --compile) mode="compile"; shift ;;
+              --dry-compile)
+                if [ "$mode" = "direct" ]; then fwd+=("--dry-compile"); else mode="dry-compile"; fi; shift ;;
               -t|--target|-o|--output|-p|--profile|--reason|--extra-prompt|--extra-prompt-file|--bumper|--arg)
                 if [ "$#" -lt 2 ]; then fwd+=("$1"); shift; else fwd+=("$1" "$2"); shift 2; fi ;;
               --) shift; fwd+=("$@"); break ;;
@@ -490,6 +493,7 @@
             esac
           done
           case "$mode" in
+            direct) exec "$python_bin" "$root/scripts/articles/dots_extract.py" "''${fwd[@]}" ;;
             radar) exec "$python_bin" "$root/scripts/articles/dots_extract.py" --radar "''${fwd[@]}" ;;
             raw) exec "$python_bin" "$root/scripts/articles/dots_extract.py" "''${fwd[@]}" ;;
             dry-compile) exec "$python_bin" "$root/scripts/articles/dots_extract.py" --compile --dry-compile "''${fwd[@]}" ;;

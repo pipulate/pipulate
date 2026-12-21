@@ -605,16 +605,16 @@ def _run_dots_compile(args: argparse.Namespace, passthrough: list[str], repo_roo
 
 
 _DOTS_KATA_ROWS = (
-    ("dots help", "Print this numbered DOTS & Section-Lens Kata cheat sheet."),
-    ("dots", "Compile Tri-Head Idea Refinery (Draft + Latest + Backfill) to clipboard."),
-    ("dots radar", "Compact terminal Goodhart Scoreboard & Tri-Head collision check."),
-    ("dots 30and3", "Mine all 30-and-3 brainstorms + Top-3 picks across the corpus."),
-    ("dots 30and3 --mode top3", "Consolidate Top-3 winners across all posts in 1 window."),
-    ("dots 30and3 -q \"<topic>\"", "Fuzzy-match a sub-topic across every 30-and-3 exercise."),
-    ("dots 30and3 --compile", "Compile CP-1 Criticality & 30-and-3 synthesis to clipboard."),
-    ("dots nextsteps [--radar]", "Harvest Next-Step Prompts across 1,300+ published posts."),
-    ("dots polish [-q \"<topic>\"]", "Harvest Suggestions For Polish across the article archive."),
-    ("dots doc", "Emit standalone /katas/dots/ Markdown page from this live CLI spec."),
+    ("dots help", "Print this numbered DOTS Kata cheat sheet."),
+    ("dots", "Compile Tri-Head Idea Refinery to clipboard."),
+    ("dots radar", "Compact Goodhart Scoreboard & head collisions."),
+    ("dots 30and3", "Mine 30-and-3 brainstorms + Top-3 picks."),
+    ("dots 30and3 --mode top3", "Consolidate Top-3 winners in 1 window."),
+    ("dots 30and3 -q \"<kw>\"", "Fuzzy-match a sub-topic across 30-and-3s."),
+    ("dots 30and3 --compile", "Compile CP-1 30-and-3 synthesis to clipboard."),
+    ("dots nextsteps", "Harvest Next-Step Prompts across 1,300+ posts."),
+    ("dots polish", "Harvest Suggestions For Polish across posts."),
+    ("dots doc", "Emit standalone /katas/dots/ Markdown manual."),
 )
 
 
@@ -622,9 +622,9 @@ def print_dots_guide() -> int:
     print("⚛️  DOTS KATA CHEAT SHEET (Operation Commitment & Consistency)")
     print("=" * 72)
     for idx, (cmd, desc) in enumerate(_DOTS_KATA_ROWS, 1):
-        print(f" {idx:2d}. {cmd:<25} {desc}")
+        print(f" {idx:2d}. {cmd:<23} {desc}")
     print("-" * 72)
-    print("Flags: --mode {radar,top3,spine,full} | -n LIMIT | --budget-tokens TOK")
+    print("Flags: --mode {radar,top3,spine,full} | -n N | --budget-tokens TOK")
     return 0
 
 
