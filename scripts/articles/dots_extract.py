@@ -57,6 +57,19 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
 _NOISE_TOKEN_RE = re.compile(r"^(?:\d[\d._/-]*|p0\.\d+[a-z]?|[0-9a-f]{7,40})$")
 _ALLOW_SHORT = frozenset({"o2o", "gsc", "ast", "tts", "wal", "idf"})
 _PILLAR_PHRASES = frozenset({"rfc 9110", "rfc 9111", "rfc 9421", "nix flakes", "content negotiation", "edge caching", "911 llm optics"})
+_GENERIC_SIGNAL_WORDS = frozenset({
+    "across", "actually", "almost", "already", "another", "around", "based", "became", "because",
+    "behind", "better", "building", "cannot", "change", "changes", "cleanest", "clearly", "comes",
+    "common", "complete", "content", "design", "detailed", "different", "directly", "during",
+    "either", "enough", "entire", "example", "existing", "explain", "explains", "favorite",
+    "favorites", "follow-up", "forward", "further", "general", "generate", "generated", "getting",
+    "guide", "having", "however", "implement", "important", "include", "including", "instead",
+    "itself", "keeping", "making", "makes", "means", "moment", "multiple", "number", "potential",
+    "provide", "public", "rather", "really", "reason", "reasons", "recent", "related", "result",
+    "results", "right", "running", "second", "section", "sections", "several", "simple", "simply",
+    "specific", "started", "strong", "support", "surface", "surfaces", "things", "together",
+    "turning", "turns", "update", "updates", "whether", "winner", "winners",
+})
 
 
 def _tokenize_topics(texts: list[str]) -> set[str]:
@@ -182,7 +195,7 @@ def _extract_draft_seeds(prompt_path: Path, max_chars: int = 20000) -> list[dict
 RETRO_CURSOR_FILE = common.CONFIG_DIR / "dots_retro_cursor.json"
 SECTION_CACHE_FILE = common.CONFIG_DIR / "dots_sections_v1.json"
 SECTION_CHOICES = ("30and3", "nextsteps", "polish", "all")
-_SECTION_CACHE_VER = 1
+_SECTION_CACHE_VER = 2
 _RAW_LIQUID_RE = re.compile(r"(?m)^\s*\{%-?\s*(?:raw|endraw)\s*-?%\}\s*$")
 _POLISH_RE = re.compile(
     r"(?im)(?:^[ \t]*[-*]?[ \t]*\*\*Suggestions For Polish:?\*\*[ \t]*\n([\s\S]{1,3500}?)(?=\n#{1,4}[ \t]+|\n-[ \t]*\*\*[A-Z]|\Z)"
@@ -190,7 +203,11 @@ _POLISH_RE = re.compile(
 )
 _H30_RE = re.compile(r"(?i)\b(?:30[- ]and[- ]3|thirty[- ]and[- ]three|forcing pair)\b")
 _TOP3_CUE_RE = re.compile(
-    r"(?i)\b(?:top[- ]?3|3[- ]favorites?|three[- ]favorites?|3[- ]winners?|three[- ]winners?|3[- ]picks?|three[- ]picks?|favorite[- ]three|standouts?|choose your 3)\b"
+    r"(?i)\b(?:top[- ]?3|3[- ]favorites?|three[- ]favorites?|3[- ]winners?|three[- ]winners?|3[- ]picks?|three[- ]picks?|favorite[- ]three|standouts?|choose your 3|the 3 (?:best|moves|irreducible|precedents|load-bearing|axioms|principles))\b"
+)
+_POST_TOP3_STOP_RE = re.compile(
+    r"^(?:---+\s*$|#{2,3}[ \t]+(?:[4-9]\.|Pass[ \t]+[0-9A-Z]|Next[- ]Actions|Actionable|Editorial Alley-Oop)\b)",
+    re.IGNORECASE,
 )
 _STOP_30_RE = re.compile(
     r"^(?:#{2,4}[ \t]*\(?1[.)][ \t]*PROBES\b|>[ \t]*\*\[Prior AI train|\*\*(?:Me|MikeLev\.in)\*\*:|##[ \t]+THE AI-EDIT METHOD\b|##[ \t]+Book Analysis\b)",
@@ -231,10 +248,17 @@ def _extract_30and3_blocks(unfenced: str) -> list[dict]:
         h30 = [h for h in heads if _H30_RE.search(h)]
         heading = (h30[-1] if h30 else (heads[-1] if heads else "30-and-3 Exercise"))[:120]
         has_h30 = bool(h30 or _H30_RE.search("\n".join(pre_win[-12:])))
-        after_lns = []
+        after_lns, seen_t3, t3_body_n = [], False, 0
         for k in range(e_ln + 1, min(len(lines), e_ln + 95, max(e_ln + 1, next_s - 4))):
             if _STOP_30_RE.match(lines[k]):
                 break
+            s_k = lines[k].strip()
+            if _TOP3_CUE_RE.search(s_k):
+                seen_t3 = True
+            elif seen_t3 and t3_body_n >= 3 and _POST_TOP3_STOP_RE.match(s_k):
+                break
+            elif seen_t3 and s_k:
+                t3_body_n += 1
             after_lns.append(lines[k])
         after_blob = "\n".join(after_lns).strip()
         if not (has_h30 or _TOP3_CUE_RE.search(after_blob)):
@@ -473,8 +497,8 @@ def harvest_section_kata(pdir: Path, foo_path: Path, section: str, query: str = 
     rec_toks = _tokenize_topics(fl[rs : re_i + 1])
     todo_df = Counter(t for ln in todos for t in _tokenize_topics([ln]))
     rare_todo = {t for t, c in todo_df.items() if 1 <= c <= 4}
-    corp_df = Counter(t for e in entries for t in e["toks"])
-    untapped = [f"{t}({c})" for t, c in corp_df.most_common(40) if c >= 3 and t not in rec_toks and todo_df[t] <= 1 and len(t) >= 5][:12]
+    corp_df = Counter(t for e in entries for t in e["toks"] if t not in _GENERIC_SIGNAL_WORDS)
+    untapped = [f"{t}({c})" for t, c in corp_df.most_common(80) if c >= 3 and t not in rec_toks and todo_df[t] <= 1 and len(t) >= 5][:12]
     print(f"# ⚛️  DOTS SECTION-LENS KATA — Target: {t_label} | Lens: {section} | Mode: {mode} | Query: {query or '(all)'} | Matched: {len(entries)} across {len(dated)} posts")
     print(f"# 🧭 Untapped Cross-Corpus Signals (>=3 hits, unbanked in recent receipts): {', '.join(untapped) or 'none'}")
     shown, used_tok, cap = 0, 120, (limit if limit > 0 else len(entries))
@@ -580,12 +604,57 @@ def _run_dots_compile(args: argparse.Namespace, passthrough: list[str], repo_roo
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+_DOTS_KATA_ROWS = (
+    ("dots help", "Print this numbered DOTS & Section-Lens Kata cheat sheet."),
+    ("dots", "Compile Tri-Head Idea Refinery (Draft + Latest + Backfill) to clipboard."),
+    ("dots radar", "Compact terminal Goodhart Scoreboard & Tri-Head collision check."),
+    ("dots 30and3", "Mine all 30-and-3 brainstorms + Top-3 picks across the corpus."),
+    ("dots 30and3 --mode top3", "Consolidate Top-3 winners across all posts in 1 window."),
+    ("dots 30and3 -q \"<topic>\"", "Fuzzy-match a sub-topic across every 30-and-3 exercise."),
+    ("dots 30and3 --compile", "Compile CP-1 Criticality & 30-and-3 synthesis to clipboard."),
+    ("dots nextsteps [--radar]", "Harvest Next-Step Prompts across 1,300+ published posts."),
+    ("dots polish [-q \"<topic>\"]", "Harvest Suggestions For Polish across the article archive."),
+    ("dots doc", "Emit standalone /katas/dots/ Markdown page from this live CLI spec."),
+)
+
+
+def print_dots_guide() -> int:
+    print("⚛️  DOTS KATA CHEAT SHEET (Operation Commitment & Consistency)")
+    print("=" * 72)
+    for idx, (cmd, desc) in enumerate(_DOTS_KATA_ROWS, 1):
+        print(f" {idx:2d}. {cmd:<25} {desc}")
+    print("-" * 72)
+    print("Flags: --mode {radar,top3,spine,full} | -n LIMIT | --budget-tokens TOK")
+    return 0
+
+
+def build_dots_doc_md() -> str:
+    rows_md = "\n".join(f"| `{cmd}` | {desc} |" for cmd, desc in _DOTS_KATA_ROWS)
+    return (
+        "---\nlayout: page\ntitle: \"Prompt Fu Katas: The DOTS Idea & Section Refinery\"\n"
+        "permalink: /katas/dots/\ndescription: \"Self-generated CLI & web manual for the two-pass DOTS corpus refinery (Operation Commitment & Consistency).\"\n---\n\n"
+        "# The `dots` Kata: Connecting Orthogonal Sparks Across Plain-Text Archives\n\n"
+        "Built under **Operation Commitment & Consistency**, this standalone reference is generated directly from\n"
+        "`scripts/articles/dots_extract.py` (`dots doc`) so terminal muscle memory (`dots help`) and public web\n"
+        "documentation stay synchronized from one plain-text source of truth.\n\n"
+        "## Quick-Reference Commands\n\n| Command | What It Does |\n| --- | --- |\n"
+        f"{rows_md}\n\n"
+        "## How the Two-Pass Section-Lens Sieve Works\n\n"
+        "1. **Pass 1 (MtimeMemo Unfenced Discovery)**: Strips fenced code/diffs and indexes `30and3`, `nextsteps`, and `polish` sections per post (`dots_sections_v1.json`) for sub-second warm lookups.\n"
+        "2. **Pass 2 (Budgeted Consolidation & Fuzzy Ranking)**: Ranks sections by exact, prefix-stem, and `difflib` edit similarity (`-q`), packing bounded slices into a single LLM context window (`--budget-tokens`).\n"
+    )
+
+
 _SEC_ALIASES = {"30and3": "30and3", "30-and-3": "30and3", "nextsteps": "nextsteps", "next-steps": "nextsteps", "polish": "polish", "all": "all"}
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    if raw_argv and raw_argv[0].lower() in _SEC_ALIASES:
+    if raw_argv and raw_argv[0].lower() in ("help", "guide"):
+        raw_argv = ["--guide", *raw_argv[1:]]
+    elif raw_argv and raw_argv[0].lower() in ("doc", "docs", "doc-md"):
+        raw_argv = ["--doc-md", *raw_argv[1:]]
+    elif raw_argv and raw_argv[0].lower() in _SEC_ALIASES:
         raw_argv = ["--section", _SEC_ALIASES[raw_argv[0].lower()], *raw_argv[1:]]
     elif raw_argv and raw_argv[0].lower() == "radar":
         raw_argv = ["--radar", *raw_argv[1:]]
@@ -605,8 +674,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("radar", "top3", "spine", "full"), default="spine", help="Section rendering density (default: spine).")
     parser.add_argument("-n", "--limit", type=int, default=0, help="Cap harvested sections emitted (0 = budget-governed).")
     parser.add_argument("--budget-tokens", type=int, default=36000, help="Token ceiling for consolidated section output (default: 36000).")
+    parser.add_argument("--guide", action="store_true", help="Print numbered yt-style DOTS Kata cheat sheet.")
+    parser.add_argument("--doc-md", action="store_true", help="Emit standalone /katas/dots/ Markdown page from live CLI spec.")
     parser.add_argument("--repo-root", type=str, default=str(DEFAULT_REPO_ROOT), help="Repo root containing foo_files.py and prompt.md.")
     args, passthrough = parser.parse_known_args(raw_argv) if ("--compile" in raw_argv or "--dry-compile" in raw_argv) else (parser.parse_args(raw_argv), [])
+    if args.guide:
+        return print_dots_guide()
+    if args.doc_md:
+        print(build_dots_doc_md(), end="")
+        return 0
     repo_root = Path(args.repo_root).expanduser().resolve()
     targets = common.load_targets()
     tkey = str(args.target or "1")
