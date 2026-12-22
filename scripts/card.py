@@ -5,6 +5,7 @@
 Renders a large Figlet banner centered on a transient Alacritty overlay.
 """
 
+import io
 import sys
 import time
 import os
@@ -63,11 +64,14 @@ def render(label: str):
     if _console is not None:
         try:
             is_tty = sys.stdout.isatty()
-            top_pad = max(0, (term_h - ((len(clean_banner.splitlines()) or 1) + 4)) // 2)
+            panel_h = (len(clean_banner.splitlines()) or 1) + 4
+            top_pad = max(0, (term_h - panel_h) // 2)
             panel = Panel(Text(clean_banner, style="bold bright_cyan", no_wrap=True), border_style="bright_cyan", padding=(1, 3), expand=False)
-            con = Console(width=term_w, force_terminal=is_tty, color_system="truecolor" if is_tty else None)
-            sys.stdout.write(("\033[?25l\033[2J\033[H" if is_tty else "") + ("\n" * top_pad))
+            buf = io.StringIO()
+            con = Console(file=buf, width=term_w, force_terminal=is_tty, color_system="truecolor" if is_tty else None)
             con.print(Align.center(panel, width=term_w, pad=False), end="")
+            rendered = buf.getvalue().rstrip("\r\n")
+            sys.stdout.write(("\033[?25l\033[2J\033[H" if is_tty else "") + ("\n" * top_pad) + rendered)
             sys.stdout.flush()
             return
         except Exception:
