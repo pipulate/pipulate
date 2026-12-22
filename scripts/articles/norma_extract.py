@@ -419,7 +419,7 @@ def build_extraction_prompt(md_path: Path) -> dict:
         "    • `blip_meme` (1.8–2.5s silent): 1997 *Flubber* 'Weebo' barely-a-blip visual pun or reaction ('did I just see that?'\n"
         "      transformative fair-use / public-domain / Prelinger / Wikimedia / silent-era gag — zero copyrighted audio).\n"
         "    • `literal_photo` (3.5–5.0s portraits, or 12.0–15.0s data charts/diagrams): Real human builders, charts, or historical\n"
-        "      artifacts behind the ideas — e.g. `[[[weebo:google-pincer:15.0]]]` for 32-month Search Console proof, or Roy Fielding,\n"
+        "      artifacts behind the ideas — e.g. `[[[weebo:google-pincer-illustrated:15.0]]]` for 32-month Search Console proof, or Roy Fielding,\n"
         "      Mark Nottingham, and Julian Reschke (`[[[weebo:rfc-authors-trio:4.5]]]`), Margaret E. Knight, Norbert Wiener, Claude Shannon.\n"
         "  Record your sourcing brief in YAML frontmatter for every cue `N` (`1..k`, single-line double-quoted strings, never spoken aloud):\n"
         "    `weebo_1_cue: \"[[[weebo:<pre-slug>:<sec>]]]\"`, `weebo_1_kind: \"blip_meme|literal_photo\"`, `weebo_1_search: \"<2-3 exact Wikimedia/Prelinger/image search queries + comedic/pedagogical beat>\"`\n"
