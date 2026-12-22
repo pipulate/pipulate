@@ -170,6 +170,64 @@ def _rstrip_line_spans(content: str, search_block: str):
     return spans
 
 
+_MD_LIST_ITEM_RE = re.compile(r'^([ \t]+)([-*+]|\d+[.)])([ \t]+\S.*)$')
+_MD_FENCE_OPEN_RE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})(.*)$')
+
+
+def _normalize_md_list_ws(line: str) -> str:
+    """Normalize trailing whitespace and collapse 1+ leading spaces/tabs on indented Markdown list items."""
+    norm = _normalize_line_ws(line)
+    m = _MD_LIST_ITEM_RE.match(norm)
+    if not m:
+        return norm
+    return f"\x00MD_LIST\x00{m.group(2)} {m.group(3).lstrip(' \t')}"
+
+
+def _md_unfenced_mask(lines) -> list[bool]:
+    """Return True for Markdown lines outside CommonMark fenced code blocks."""
+    mask, in_f, f_ch, f_len = [], False, '', 0
+    for ln in lines:
+        s = ln.rstrip('\r\n')
+        if not in_f:
+            m = _MD_FENCE_OPEN_RE.match(s)
+            if m and (m.group(1)[0] != '`' or '`' not in m.group(2)):
+                mask.append(False)
+                in_f, f_ch, f_len = True, m.group(1)[0], len(m.group(1))
+                continue
+            mask.append(True)
+        else:
+            mask.append(False)
+            if re.match(rf'^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$', s):
+                in_f, f_ch, f_len = False, '', 0
+    return mask
+
+
+def _md_list_indent_spans(content: str, search_block: str):
+    """Return (char_start, char_end) spans in Markdown content where search_block matches
+    when unfenced indented list-item leading spaces collapsed in browser paste."""
+    s_raw = search_block.split('\n')
+    if not s_raw:
+        return []
+    c_lines = content.split('\n')
+    n_s, n_c = len(s_raw), len(c_lines)
+    if n_s > n_c:
+        return []
+    c_unfenced = _md_unfenced_mask(c_lines)
+    c_strict = [_normalize_line_ws(ln) for ln in c_lines]
+    c_md = [_normalize_md_list_ws(ln) if ok else st for ln, st, ok in zip(c_lines, c_strict, c_unfenced)]
+    s_strict = [_normalize_line_ws(ln) for ln in s_raw]
+    s_md = [_normalize_md_list_ws(ln) for ln in s_raw]
+    offsets, pos = [], 0
+    for ln in c_lines:
+        offsets.append(pos)
+        pos += len(ln) + 1
+    return [
+        (offsets[i], offsets[i + n_s - 1] + len(c_lines[i + n_s - 1]))
+        for i in range(n_c - n_s + 1)
+        if all((c_md[i + j] == s_md[j]) if c_unfenced[i + j] else (c_strict[i + j] == s_strict[j]) for j in range(n_s))
+    ]
+
+
 def _blank_gap_spans(content: str, search_block: str):
     """0-based inclusive (start, end) spans of content matching search_block
     once every empty or whitespace-only line is dropped from both sides."""
@@ -601,11 +659,21 @@ def apply_search_replace_patch(payload: str) -> bool:
                 if len(rspans) == 1:
                     search_block = content[rspans[0][0]:rspans[0][1]]
                     print(f"ℹ Chat-autolink-unwrapped + trailing-whitespace SEARCH match succeeded uniquely in '{filename}'.")
+                elif filename.lower().endswith(('.md', '.markdown')):
+                    md_spans = _md_list_indent_spans(content, unwrapped_search)
+                    if len(md_spans) == 1:
+                        search_block = content[md_spans[0][0]:md_spans[0][1]]
+                        print(f"ℹ Chat-autolink-unwrapped + Markdown list-indent SEARCH match succeeded uniquely in '{filename}'.")
         if content.count(search_block) == 0:
             rspans = _rstrip_line_spans(content, search_block)
             if len(rspans) == 1:
                 search_block = content[rspans[0][0]:rspans[0][1]]
                 print(f"ℹ Trailing-whitespace-normalized match succeeded uniquely in '{filename}'.")
+        if content.count(search_block) == 0 and filename.lower().endswith(('.md', '.markdown')):
+            md_spans = _md_list_indent_spans(content, search_block)
+            if len(md_spans) == 1:
+                search_block = content[md_spans[0][0]:md_spans[0][1]]
+                print(f"ℹ Markdown list-indent transport-normalized match succeeded uniquely in '{filename}'.")
 
         # The Exact Match Invariant
         # A SUBSTRING COUNT, NOT A LINE MATCH, and that is worth naming here
@@ -745,8 +813,13 @@ def apply_search_replace_patch(payload: str) -> bool:
                     print(f"  past the end of {filename} from the nearest window.")
                 else:
                     j, file_idx = divergence
-                    print(f"  SEARCH line {j + 1}   : {search_lines[j]!r}")
-                    print(f"  FILE line {file_idx + 1}     : {content_lines[file_idx]!r}")
+                    s_ln, f_ln = search_lines[j], content_lines[file_idx]
+                    if s_ln.lstrip() == f_ln.lstrip():
+                        s_ind = len(s_ln) - len(s_ln.lstrip())
+                        f_ind = len(f_ln) - len(f_ln.lstrip())
+                        print(f"  ⚠ Leading-whitespace mismatch on SEARCH line {j + 1} (FILE line {file_idx + 1}): SEARCH has {s_ind} char(s), FILE has {f_ind} char(s).")
+                    print(f"  SEARCH line {j + 1:4d} : {s_ln!r}")
+                    print(f"  FILE line   {file_idx + 1:4d} : {f_ln!r}")
                 print("--- END FIRST DIVERGENCE ---")
             # Also show the full SEARCH block so the LLM can compare against the source
             print(f"--- YOUR SUBMITTED SEARCH BLOCK (verbatim) ---")
