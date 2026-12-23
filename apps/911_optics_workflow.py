@@ -780,7 +780,8 @@ class OpticsWorkflow:
                 mail_body = quote(
                     f"Attached is the 911 LLM Optics single-page AI-readiness deed (optics_deed_{pipeline_id}.zip) for {target_url_Done}.\n\n"
                     f"- Sealed SHA-256 Digest (first 16): {hash_str}\n"
-                    f"- Inspect audit_report.md, rfc9110_probe.json, and the Monokai DOM diff lenses inside the ZIP.\n"
+                    f"- Drop this ZIP straight into Claude, ChatGPT, or Gemini (00_START_HERE.md briefs your team & technical advisor on IETF RFC 9110/9111).\n"
+                    f"- Or inspect audit_report.md, rfc9110_probe.json, dom_link_graph.html, and the Monokai DOM diff lenses directly.\n"
                     f"- Run your own audit locally: curl -fsSL https://sunpug.io | less\n"
                 )
                 return Article(
@@ -824,11 +825,22 @@ class OpticsWorkflow:
             state = wand.read_state(pipeline_id)
             out_dir_str = state.get('step_02', {}).get('captured', '')
             if out_dir_str and os.path.isdir(out_dir_str):
+                import sys
                 out_dir = Path(out_dir_str)
                 zip_path = out_dir / "optics_deed.zip"
-                self._ensure_dom_link_graph(out_dir, state.get('step_01', {}).get('url', ''))
+                target_u = state.get('step_01', {}).get('url', '')
+                self._ensure_dom_link_graph(out_dir, target_u)
+                repo_r = str(Path(__file__).resolve().parents[1])
+                if repo_r not in sys.path:
+                    sys.path.insert(0, repo_r)
+                from scripts.optics_deed import build_deed_start_here_md
+                (out_dir / "00_START_HERE.md").write_text(
+                    build_deed_start_here_md(target_u, report_file="audit_report.md", evidence_file="rfc9110_probe.json"),
+                    encoding="utf-8",
+                )
                 with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
                     for fname in [
+                        "00_START_HERE.md",
                         "audit_report.md", "rfc9110_probe.json", "origin_markdown.md",
                         "dom_link_graph.json", "dom_link_graph.html",
                         "headers.json", "source.html", "hydrated_dom.html",
