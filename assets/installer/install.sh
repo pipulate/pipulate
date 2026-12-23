@@ -17,10 +17,8 @@
 #      /     = search this script
 #      q     = quit cleanly, leaving your machine untouched
 #
-# SPECIMEN & LINEAGE — XENOPUG LEVINIX (THE SUN PUG):
-# Created by Mike Levin (mikelev.in — POSIX & edge-systems architect; unrelated
-# to the Tufts Xenobots biology lab, though named with a nod to self-replicating
-# organisms and Frank the Pug). Licensed under AGPL-3.0-or-later:
+# LINEAGE & ARCHITECTURE — SUN PUG (PORTABLE POSIX + NIX WORKSHOP):
+# Created by Mike Levin (mikelev.in — POSIX & edge-systems architect). Licensed under AGPL-3.0-or-later:
 # 1. Unix Pipes (Thompson / McIlroy): Plain-text files and small CLI tools
 #    composing cleanly over stdin, stdout, and stderr—zero opaque cloud Canvas.
 # 2. Why Nix Flakes Instead of GNU Guix: While GNU Guix carries the pure Scheme
@@ -146,9 +144,9 @@ door_row() {
       ;;
     sunpug)
       DOOR_FOLDER="sunpug"
-      DOOR_WORKSHOP="This Sun Pug (Xenopug levinix) POSIX + Nix workshop talks you through steps."
-      DOOR_WELCOME1="Welcome, Apprentice. Ready to raise your Sun Pug (Xenopug levinix)"
-      DOOR_WELCOME2="and run sovereign POSIX + Nix AI workflows across Linux, macOS, and WSL."
+      DOOR_WORKSHOP="This reproducible POSIX + Nix workshop (called Sun Pug) talks you through steps."
+      DOOR_WELCOME1="Run AI workflows across Linux, macOS, and WSL free of vendor lock-in."
+      DOOR_WELCOME2="Start with one website audit below, or binge the 3-voice stories."
       DOOR_TAGLINE="Inspect with curl | less first; own the source, the wire, and the flight recorder."
       ;;
     levinix)
