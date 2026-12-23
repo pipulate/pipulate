@@ -1726,6 +1726,39 @@ def _check_probe_command(cmd: str) -> Optional[str]:
     return None
 
 
+_PROBE_TEMPLATE_RE = re.compile(r"(?<!\{)\{\{([^{}\n]+?)\}\}(?!\})")
+
+
+def expand_probe_templates(
+    raw_command: str, repo_root: str = REPO_ROOT
+) -> Tuple[str, List[str], Optional[str]]:
+    """Expand {{existing_file}} or {{file:path}} in '! ' probes; preserve literal {{var}} tokens."""
+    injected: List[str] = []
+    missing: List[str] = []
+
+    def _replace(match: re.Match) -> str:
+        token = match.group(1).strip()
+        explicit = token.lower().startswith("file:")
+        rel = token[5:].strip() if explicit else token
+        if not rel or "\x00" in rel:
+            if explicit:
+                missing.append(token)
+            return match.group(0)
+        cand = os.path.expanduser(rel)
+        full_p = cand if os.path.isabs(cand) else os.path.join(repo_root, cand)
+        if os.path.isfile(full_p):
+            with open(full_p, "r", encoding="utf-8") as fh:
+                injected.append(rel)
+                return fh.read()
+        if explicit:
+            missing.append(rel)
+        return match.group(0)
+
+    expanded = _PROBE_TEMPLATE_RE.sub(_replace, raw_command)
+    err = f"missing template file(s): {', '.join(missing)}" if missing else None
+    return expanded, injected, err
+
+
 def record_chop_usage(chop_var: str, prompt_source: str = "default") -> Dict[str, dict]:
     """Increment per-CHOP compile counter in ~/.config/pipulate/chop_usage.json (outside git)."""
     from datetime import datetime, timezone
@@ -3328,7 +3361,8 @@ def main():
         # HANDLE DYNAMIC COMMANDS (The ! Chisel-Strike)
         if path.startswith('! '):
             raw_command = path[2:].strip()
-            probe_err = _check_probe_command(raw_command)
+            command_str, injected_tpls, tpl_err = expand_probe_templates(raw_command, REPO_ROOT)
+            probe_err = tpl_err or _check_probe_command(command_str)
             if probe_err:
                 refusal_msg = f"# PROBE REFUSED BY COMPILER AIRLOCK: {probe_err}"
                 logger.print(f"   -> ⛔ Refused probe: {raw_command:50} ({probe_err})")
@@ -3337,17 +3371,8 @@ def main():
                     "tokens": count_tokens(refusal_msg), "words": count_words(refusal_msg), "lang": "text"
                 })
                 continue
-            
-            # Pragmatic Templating: Replace {{filename.ext}} with local file contents
-            def inject_file(match):
-                filepath = match.group(1).strip()
-                full_filepath = os.path.join(REPO_ROOT, filepath) if not os.path.isabs(filepath) else filepath
-                if os.path.exists(full_filepath):
-                    with open(full_filepath, 'r', encoding='utf-8') as f:
-                        return f.read()
-                return f"ERROR_FILE_NOT_FOUND:{filepath}"
-            
-            command_str = re.sub(r'\{\{(.+?)\}\}', inject_file, raw_command)
+            if injected_tpls:
+                logger.note(f"   -> Injected probe template file(s): {', '.join(injected_tpls)}")
             
             logger.print(f"   -> Executing: {raw_command:60} ... ", end='', flush=True)
             t_start = time.perf_counter()
