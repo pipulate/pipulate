@@ -37,6 +37,7 @@ EXIT_SHELL = 10
 # behind the word, never the word the menu prints.
 SHORT_WORDS = (
     ("menu", "print this list again (useful once it scrolls away)."),
+    ("optics", "audit any URL for RFC 9110 Markdown & AI readiness."),
     ("walk", "take guided tour of context compiler (recommended)."),
     ("stories", "binge-listen to 3-voice Norma audio stories in a circle."),
     ("journal", "open your private 1-file-4life journal in vim."),
@@ -52,6 +53,7 @@ SHORT_WORDS = (
 
 ALL_WORDS = (
     ("menu", "print the shorter list."),
+    ("optics", "audit any URL for RFC 9110 Markdown & AI readiness."),
     ("walk", "take guided tour of context compiler (recommended)."),
     ("stories", "binge-listen to 3-voice Norma audio stories in a circle."),
     ("journal", "open your private 1-file-4life journal in vim."),
@@ -131,11 +133,11 @@ MENU_HINT = "Type menu on the command line at any time to see this menu again."
 # Swiss Army Knife drawer.
 DOOR_SCRUFF_BLADES = {
     "sunpug": {
-        "headline": "Gmail-to-AI Workshop — one step to start:",
-        "command": "gmail",
-        "description": "connect Gmail (guided) or copy an email thread for AI.",
-        "example": 'gmail "Security report for Pipulate: is there a private contact?"',
-        "speech": "Type gmail and press Enter for guided email setup, or type menu for all tools.",
+        "headline": "AI-Readiness 911 Optics Workshop — one step to start:",
+        "command": "optics",
+        "description": "audit any site for RFC 9110 Markdown & AI readiness.",
+        "example": "optics example.com",
+        "speech": "Type optics and press Enter to audit any website for A I readiness, or type menu for all tools.",
     },
     "qamy": {
         "headline": "AI Quality Assurance Workshop — one step to start:",
@@ -166,18 +168,18 @@ DOOR_SCRUFF_BLADES = {
         "speech": "Type brief and press Enter to copy this blueprint for your AI, or type menu for all tools.",
     },
     "rfc9110": {
-        "headline": "RFC 9110 Markdown Workshop — one step to start:",
-        "command": "walk",
-        "description": "start the guided HTML vs. Markdown inspection tour.",
-        "example": "walk",
-        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+        "headline": "RFC 9110 Markdown Optics Workshop — one step to start:",
+        "command": "optics",
+        "description": "test Accept: text/markdown negotiation on any URL.",
+        "example": "optics rfc9110.org",
+        "speech": "Type optics and press Enter to test R F C 91 10 Markdown negotiation on any site, or type menu for all tools.",
     },
     "rfc9111": {
-        "headline": "RFC 9111 Edge-Caching Workshop — one step to start:",
-        "command": "walk",
-        "description": "start the guided Vary: Accept wire-header tour.",
-        "example": "walk",
-        "speech": "Type walk and press Enter to start the guided tour, or type menu for all tools.",
+        "headline": "RFC 9111 Edge-Cache Optics Workshop — one step to start:",
+        "command": "optics",
+        "description": "verify Vary: Accept CDN cache safety on any URL.",
+        "example": "optics rfc9111.io",
+        "speech": "Type optics and press Enter to check R F C 91 11 Vary Accept cache headers on any site, or type menu for all tools.",
     },
 }
 
