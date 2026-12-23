@@ -443,15 +443,101 @@ def _stage_server_health(port: int = STAGE_PORT, max_age_sec: int | None = None)
                 return False, "errno24_in_stage_log"
         except OSError:
             pass
+    dg = STAGE_DIR / ".git"
+    if port == STAGE_PORT and dg.is_file():
+        try:
+            raw_gd = dg.read_text(encoding="utf-8", errors="ignore").strip()
+            if raw_gd.startswith("gitdir:"):
+                gd_p = Path(raw_gd.split("gitdir:", 1)[1].strip())
+                if not (gd_p if gd_p.is_absolute() else (STAGE_DIR / gd_p)).is_dir():
+                    return False, "orphaned_worktree_gitdir"
+        except OSError:
+            pass
     age = time.time() - oldest_boot
     if max_age_sec is not None and age >= max_age_sec:
         return False, f"max_age:{int(age)}s"
     return True, f"ok (pid={pids[0]}, fds={max_fds}/{soft_limit}, age={int(age)}s)"
 
 
+_STAGE_PRESERVE_NAMES = (
+    ".venv", "data", "logs", "temp", "downloads", "browser_cache",
+    ".sesskey", "whitelabel.txt", ".door", "piper_models",
+)
+
+
+def _ensure_stage_worktree_valid(
+    repo_root: Path | None = None, stage_dir: Path = STAGE_DIR
+) -> tuple[bool, str]:
+    """Re-link an orphaned Stage :5002 git worktree (e.g. post-reinstall) while preserving runtime state."""
+    repo_r = (Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[1]).resolve()
+    stg_d = Path(stage_dir).expanduser()
+    if not stg_d.exists():
+        return True, "stage_absent"
+    if stg_d.resolve() == repo_r:
+        return False, "stage_equals_repo_root"
+    rc_chk = subprocess.run(
+        ["git", "-C", str(repo_r), "rev-parse", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )
+    if rc_chk.returncode != 0:
+        return False, "repo_root_not_git"
+    rc_raw = (rc_chk.stdout or "").strip()
+    repo_common = (Path(rc_raw) if Path(rc_raw).is_absolute() else (repo_r / rc_raw)).resolve()
+    chk = subprocess.run(
+        ["git", "-C", str(stg_d), "rev-parse", "--is-inside-work-tree", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )
+    if chk.returncode == 0:
+        lines = [ln.strip() for ln in (chk.stdout or "").splitlines() if ln.strip()]
+        if len(lines) >= 2 and lines[0] == "true":
+            stg_common = Path(lines[1]) if Path(lines[1]).is_absolute() else (stg_d / lines[1])
+            if stg_common.exists() and stg_common.resolve() == repo_common:
+                return True, "healthy"
+    print(f"🩹 Re-linking orphaned Stage worktree at {stg_d} -> {repo_r}...", flush=True)
+    subprocess.run(["git", "-C", str(repo_r), "worktree", "prune"], capture_output=True, text=True, check=False)
+    bak_dir = stg_d.with_name(f"{stg_d.name}.orphan_{os.getpid()}")
+
+    def _chmod_rm(func, p, _exc):
+        if not os.path.islink(p):
+            try:
+                os.chmod(p, 0o700)
+                func(p)
+            except OSError:
+                pass
+
+    if bak_dir.exists():
+        shutil.rmtree(bak_dir, onerror=_chmod_rm)
+    stg_d.rename(bak_dir)
+    add_res = subprocess.run(
+        ["git", "-C", str(repo_r), "worktree", "add", "--force", "--detach", str(stg_d), "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    if add_res.returncode != 0:
+        if not stg_d.exists() and bak_dir.exists():
+            bak_dir.rename(stg_d)
+        err_s = (add_res.stderr or add_res.stdout or "git worktree add failed").strip().splitlines()[-1][:120]
+        return False, f"worktree_add_failed:{err_s}"
+    for name in _STAGE_PRESERVE_NAMES:
+        src = bak_dir / name
+        if not src.exists():
+            continue
+        dst = stg_d / name
+        if not dst.exists():
+            shutil.move(str(src), str(dst))
+        elif src.is_dir() and dst.is_dir():
+            for child in src.iterdir():
+                if child.exists() and not (dst / child.name).exists():
+                    shutil.move(str(child), str(dst / child.name))
+    shutil.rmtree(bak_dir, onerror=_chmod_rm)
+    return True, "relinked"
+
+
 def _refresh_stage_server(reason: str = "self-heal", sync_head: bool = True) -> bool:
     repo_root, stage_bin, ok = Path(__file__).resolve().parents[1], shutil.which("stage"), False
     print(f"🩹 Self-healing Stage :{STAGE_PORT} ({reason})...", flush=True)
+    wt_ok, wt_msg = _ensure_stage_worktree_valid(repo_root=repo_root, stage_dir=STAGE_DIR)
+    if not wt_ok:
+        print(f"⚠️ Stage worktree check failed ({wt_msg})", flush=True)
     for verb in (("sync", "restart") if sync_head else ("restart", "start")):
         if stage_bin and subprocess.run([stage_bin, verb], cwd=str(repo_root), check=False).returncode == 0 and _local_server_alive(STAGE_PORT):
             ok = True
@@ -787,6 +873,20 @@ def run_ytapp(
 ) -> int:
     if action == "say":
         return speak_on_honeybot(say_text, dry_run=dry_run)
+    if action == "heal-worktree":
+        if dry_run:
+            print(f"🩹 [DRY RUN] Validate/re-link Stage worktree at {STAGE_DIR}")
+            return 0
+        ok, msg = _ensure_stage_worktree_valid()
+        print(f"{'✅' if ok else '❌'} Stage worktree ({STAGE_DIR}): {msg}")
+        return 0 if ok else 1
+    if action == "sync":
+        if dry_run:
+            print(f"🔄 [DRY RUN] Heal & sync Stage :{STAGE_PORT} at {STAGE_DIR}")
+            return 0
+        ok = _refresh_stage_server(reason="manual_sync", sync_head=True)
+        print(f"{'✅' if ok else '❌'} Stage :{STAGE_PORT} sync {'complete' if ok else 'failed'}.")
+        return 0 if ok else 1
     if action in ("daemon", "watch-daemon", "watch-start", "restart-daemon", "ensure-daemon", "watch-stop", "watch-status", "watch-log"):
         return _manage_ytbreaks_daemon(action, dry_run=dry_run)
     if action in ("watch-breaks", "watch"):
@@ -1215,9 +1315,9 @@ def main() -> int:
         for token in parsed.args:
             low = token.strip().lower()
             if low in (
-                "start", "stop", "status", "kill", "watch-breaks", "watch",
-                "daemon", "watch-daemon", "watch-start", "restart-daemon",
-                "ensure-daemon", "watch-stop", "watch-status", "watch-log",
+                "start", "stop", "status", "kill", "heal-worktree", "sync",
+                "watch-breaks", "watch", "daemon", "watch-daemon", "watch-start",
+                "restart-daemon", "ensure-daemon", "watch-stop", "watch-status", "watch-log",
             ):
                 action = "stop" if low == "kill" else ("watch-breaks" if low == "watch" else low)
             elif low in ("optics", "optics-demo", "911"):
