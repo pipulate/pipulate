@@ -218,7 +218,7 @@ def render_threshold(door: str) -> str:
     print("type this:")
     print(f"{spec['command']}  {spec['description']}")
     print(f"try:   {spec['example']}")
-    print("audio: stories (binge 3-voice Norma audio stories in a circle)")
+    print("binge: stories (listen to 3-voice Norma stories in a circle)")
     print("more:  menu (short list)  |  all (every tool)  |  talk (voice on/off)")
     return spec["speech"]
 

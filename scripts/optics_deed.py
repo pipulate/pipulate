@@ -18,11 +18,138 @@ from bs4 import BeautifulSoup
 import httpx
 
 DEFAULT_OUT_DIR = Path.home() / ".local" / "share" / "pipulate" / "optics_deeds"
+CONFIG_DIR = Path.home() / ".config" / "pipulate"
+BLOCKLIST_FILE = CONFIG_DIR / "optics_blocklist.txt"
+OPTICS_QUEUE_FILE = CONFIG_DIR / "optics_queue.json"
 PAID_RETENTION_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
 AI_BOT_TOKENS = (
     "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
     "PerplexityBot", "meta-externalagent", "ExaSearchBot", "ShapBot", "Google-Extended",
 )
+_RESERVED_OR_ADULT_TLDS = frozenset({
+    "local", "internal", "lan", "home", "arpa", "localhost", "invalid", "test", "onion",
+    "xxx", "adult", "porn", "sex",
+})
+_PUBLIC_HOST_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+def ensure_optics_blocklist(blocklist_path: Path = BLOCKLIST_FILE) -> Path:
+    """Ensure off-git 0600 ~/.config/pipulate/optics_blocklist.txt exists for live-chat domain screening."""
+    bp = Path(blocklist_path).expanduser()
+    bp.parent.mkdir(parents=True, exist_ok=True)
+    if not bp.is_file():
+        fd = os.open(str(bp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(
+                "# Off-git 911 LLM Optics live-stream domain/word blocklist (mode 0600)\n"
+                "# Add one lowercase word, domain.com, or .tld suffix per line.\n"
+                "# 4+ char words match anywhere in hostname; <=3 char words match discrete labels.\n"
+            )
+    return bp
+
+
+def validate_public_optics_domain(raw_text: str, blocklist_path: Path = BLOCKLIST_FILE) -> tuple[str, str]:
+    """Validate & normalize a public domain for on-air 911 Optics; return (clean_host, reject_reason)."""
+    s = (raw_text or "").strip().strip("!?.,;'\"<>()[]{}")
+    if not s:
+        return ("", "empty")
+    if s.lower().startswith(("http://", "https://")):
+        host = (urlparse(s).netloc or "").strip()
+    else:
+        host = s.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].strip()
+    if "@" in host or ":" in host:
+        return ("", "invalid_syntax")
+    host = host.lower().rstrip(".")
+    if len(host) < 4 or len(host) > 128 or not _PUBLIC_HOST_RE.match(host):
+        return ("", "invalid_syntax")
+    labels = host.split(".")
+    tld = labels[-1]
+    if not (tld.isalpha() and 2 <= len(tld) <= 24):
+        return ("", "invalid_syntax")
+    if tld in _RESERVED_OR_ADULT_TLDS or labels[0] == "localhost":
+        return ("", "reserved_or_blocked_tld")
+    bp = ensure_optics_blocklist(blocklist_path)
+    tokens = set(re.split(r"[.-]+", host))
+    try:
+        entries = [ln.strip().lower() for ln in bp.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.startswith("."):
+            if host == entry[1:] or host.endswith(entry):
+                return ("", "blocklist_domain")
+        elif "." in entry:
+            if host == entry or host.endswith("." + entry):
+                return ("", "blocklist_domain")
+        elif len(entry) <= 3:
+            if entry in tokens:
+                return ("", "blocklist_token")
+        elif entry in host:
+            return ("", "blocklist_term")
+    return (host, "")
+
+
+def enqueue_optics_request(
+    raw_domain: str,
+    requested_by: str = "",
+    tier: str = "free",
+    queue_path: Path = OPTICS_QUEUE_FILE,
+    blocklist_path: Path = BLOCKLIST_FILE,
+) -> dict:
+    """Validate and append a unique domain request to off-git ~/.config/pipulate/optics_queue.json."""
+    host, err = validate_public_optics_domain(raw_domain, blocklist_path=blocklist_path)
+    if err or not host:
+        return {"ok": False, "domain": "", "reason": err or "invalid"}
+    qp = Path(queue_path).expanduser()
+    qp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        items = json.loads(qp.read_text(encoding="utf-8")) if qp.is_file() else []
+        if not isinstance(items, list):
+            items = []
+    except Exception:
+        items = []
+    for idx, it in enumerate(items):
+        if isinstance(it, dict) and it.get("domain") == host:
+            return {"ok": True, "domain": host, "queued": False, "position": idx + 1}
+    if len(items) >= 25:
+        return {"ok": False, "domain": host, "reason": "queue_full"}
+    items.append({
+        "domain": host,
+        "url": f"https://{host}/",
+        "requested_by": str(requested_by or "")[:16],
+        "tier": str(tier or "free"),
+        "queued_at": int(time.time()),
+    })
+    tmp_p = qp.with_suffix(".json.tmp")
+    fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+        f.write("\n")
+    tmp_p.replace(qp)
+    return {"ok": True, "domain": host, "queued": True, "position": len(items)}
+
+
+def pop_next_optics_request(queue_path: Path = OPTICS_QUEUE_FILE) -> dict | None:
+    """Pop and return the oldest queued 911 Optics request from ~/.config/pipulate/optics_queue.json."""
+    qp = Path(queue_path).expanduser()
+    if not qp.is_file():
+        return None
+    try:
+        items = json.loads(qp.read_text(encoding="utf-8"))
+        if not isinstance(items, list) or not items:
+            return None
+    except Exception:
+        return None
+    head = items.pop(0)
+    tmp_p = qp.with_suffix(".json.tmp")
+    fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+        f.write("\n")
+    tmp_p.replace(qp)
+    return head if isinstance(head, dict) else None
 
 
 def prune_expired_deeds(out_dir: Path, window_sec: int = PAID_RETENTION_SEC, now_ts: float | None = None) -> list[str]:
