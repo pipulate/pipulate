@@ -8,7 +8,7 @@
         "step_id": "00_voice_intro",
         "type": "mcp_tool_call",
         "tool_name": "voice_synthesis",
-        "tool_args": { "text": "Welcome to 911 L L M Optics — your free, local-first A I Readiness replacement for the five-hundred-page S E O crawl. We fill this in top to bottom like a one-two-three checklist — target U R L, then Engage Optics SIFT — capturing live wire headers, JavaScript D O M growth, and R F C 91 10 Markdown.", "wait": false },
+        "tool_args": { "text": "Welcome to 911 L L M Optics — your free, local-first A I Readiness replacement for the five-hundred-page S E O crawl. Auditing {{target_domain}} top to bottom like a one-two-three checklist — target U R L, then Engage Optics SIFT — capturing live wire headers, JavaScript D O M growth, and R F C 91 10 Markdown.", "wait": false },
         "timing": { "delay_before": 150 },
         "description": "🎤 Concurrent 1-2-3 intro while slamming setup inputs & SIFT"
       },
@@ -36,8 +36,8 @@
         "type": "dom_action",
         "action": "set_value",
         "selector": "#optics-step01-url-input",
-        "value": "https://mikelev.in/",
-        "message_template": "🎯 **Step 1 — Target URL Locked:** `https://mikelev.in/`",
+        "value": "{{target_url}}",
+        "message_template": "🎯 **Step 1 — Target URL Locked:** `{value}`",
         "timing": { "wait_for_selector": "#optics-step01-url-input", "timeout": 15000, "delay_before": 120, "delay_after": 150 },
         "description": "Set target URL for AI-Readiness audit"
       },

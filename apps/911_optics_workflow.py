@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import sys
 import zipfile
 import html as html_lib
 import math
@@ -637,6 +638,27 @@ class OpticsWorkflow:
                 )
             return Response("Deed file not found", status_code=404)
 
+    def _resolve_prefill_url(self, request) -> str:
+        """Extract and validate an optional ?url= prefill from query params or HX-Current-URL."""
+        from urllib.parse import parse_qs
+        raw = (request.query_params.get("url") or "").strip()
+        if not raw:
+            hx_u = (request.headers.get("hx-current-url") or "").strip()
+            if "?" in hx_u:
+                raw = (parse_qs(urlparse(hx_u).query).get("url") or [""])[0].strip()
+        if not raw:
+            return ""
+        repo_r = str(Path(__file__).resolve().parents[1])
+        if repo_r not in sys.path:
+            sys.path.insert(0, repo_r)
+        from scripts.optics_deed import validate_public_optics_domain
+        clean_h, err = validate_public_optics_domain(raw)
+        if err or not clean_h:
+            return ""
+        p = urlparse(raw if raw.lower().startswith(("http://", "https://")) else f"https://{raw}")
+        path_q = (p.path or "/") + (f"?{p.query}" if p.query else "")
+        return f"{p.scheme}://{clean_h}{path_q}"
+
     def _is_scripted_demo_run(self, pipeline_id: str) -> bool:
         """True when Ghost Driver (optics_test.json -> live-{{timestamp}}) owns narration for this run."""
         pid = str(pipeline_id or "")
@@ -1012,6 +1034,7 @@ class OpticsWorkflow:
             )
         else:
             explanation = "Provide an HTTP/HTTPS URL to observe wire truth vs. hydrated DOM."
+            prefill_url = self._resolve_prefill_url(request)
             return Div(
                 Article(
                     H3(f'{self.ui["EMOJIS"]["USER_INPUT"]} {self.wand.fmt(step.id)}: Enter {step.show}'),
@@ -1022,7 +1045,7 @@ class OpticsWorkflow:
                             Input(
                                 type='url',
                                 name=step.done,
-                                value=user_val or 'https://mikelev.in/',
+                                value=user_val or prefill_url or 'https://mikelev.in/',
                                 placeholder='https://example.com/',
                                 required=True,
                                 autofocus=True,
@@ -1175,30 +1198,37 @@ class OpticsWorkflow:
             if not (output_dir / "hydrated_dom_layout_boxes.txt").exists():
                 await generate_optics_subprocess(str(output_dir))
         else:
+            import urllib.error
             import urllib.request
+            raw_html, headers_dict, status_code, prov = "", {}, 200, "http_fallback"
+            req = urllib.request.Request(
+                target_url,
+                headers={"User-Agent": "Mozilla/5.0 (Pipulate-Optics/1.0)", "Accept": "text/html,text/markdown;q=0.9"},
+            )
             try:
-                req = urllib.request.Request(
-                    target_url,
-                    headers={"User-Agent": "Mozilla/5.0 (Pipulate-Optics/1.0)", "Accept": "text/html,text/markdown;q=0.9"}
-                )
                 with urllib.request.urlopen(req, timeout=15) as resp:
-                    raw_html = resp.read().decode('utf-8', errors='replace')
+                    status_code = getattr(resp, "status", 200)
+                    raw_html = resp.read().decode("utf-8", errors="replace")
                     headers_dict = {k.lower(): v for k, v in resp.headers.items()}
-                (output_dir / "source.html").write_text(raw_html, encoding='utf-8')
-                (output_dir / "hydrated_dom.html").write_text(raw_html, encoding='utf-8')
-                (output_dir / "simple_source_html.html").write_text(raw_html, encoding='utf-8')
-                (output_dir / "simple_hydrated_dom.html").write_text(raw_html, encoding='utf-8')
-                (output_dir / "headers.json").write_text(json.dumps({
-                    "url": target_url,
-                    "final_url": target_url,
-                    "source_provenance": "http_fallback",
-                    "headers": headers_dict
-                }, indent=2), encoding='utf-8')
-                await generate_optics_subprocess(str(output_dir))
+            except urllib.error.HTTPError as http_err:
+                status_code = int(http_err.code)
+                raw_html = (http_err.read() or b"").decode("utf-8", errors="replace") or f"<html><body><h1>HTTP {status_code}</h1></body></html>"
+                headers_dict = {k.lower(): v for k, v in (http_err.headers.items() if http_err.headers else ())}
+                prov = f"http_error_{status_code}"
             except Exception as fb_err:
-                error_msg = f'{self.ui["EMOJIS"]["ERROR"]} Capture failed: {fb_err}'
-                await self.message_queue.add(wand, error_msg, verbatim=True)
-                return P(error_msg, cls='text-invalid')
+                if not self._is_scripted_demo_run(pipeline_id):
+                    error_msg = f'{self.ui["EMOJIS"]["ERROR"]} Capture failed: {fb_err}'
+                    await self.message_queue.add(wand, error_msg, verbatim=True)
+                    return P(error_msg, cls="text-invalid")
+                status_code, prov = 0, "unreachable_fallback"
+                raw_html = f"<html><head><title>Unreachable: {html_lib.escape(domain)}</title></head><body><p>Wire probe could not reach {html_lib.escape(target_url)}: {html_lib.escape(str(fb_err))}</p></body></html>"
+            for fn in ("source.html", "hydrated_dom.html", "simple_source_html.html", "simple_hydrated_dom.html"):
+                (output_dir / fn).write_text(raw_html, encoding="utf-8")
+            (output_dir / "headers.json").write_text(json.dumps({
+                "url": target_url, "final_url": target_url, "status": status_code,
+                "source_provenance": prov, "headers": headers_dict,
+            }, indent=2), encoding="utf-8")
+            await generate_optics_subprocess(str(output_dir))
 
         # Active RFC 9110 Content Negotiation Probe (Accept: text/markdown)
         import urllib.request

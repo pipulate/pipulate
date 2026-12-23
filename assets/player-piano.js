@@ -768,6 +768,35 @@ function showContextTriggerHUD(appName, scriptName) {
     }, 1500);
 }
 
+window.resolveDemoTargetUrl = function(fallbackUrl = 'https://mikelev.in/') {
+    let raw = '';
+    try {
+        const params = new URLSearchParams(window.location.search);
+        raw = (params.get('url') || sessionStorage.getItem('pipulate_demo_target_url') || '').trim();
+    } catch (e) { raw = ''; }
+    if (!raw) return fallbackUrl;
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
+    try {
+        const u = new URL(withScheme);
+        const host = (u.hostname || '').toLowerCase();
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
+            return u.href;
+        }
+    } catch (e) {}
+    return fallbackUrl;
+};
+
+window.resolveDemoTemplate = function(rawStr) {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(4, 14);
+    const targetUrl = window.resolveDemoTargetUrl();
+    let targetDomain = 'mikelev.in';
+    try { targetDomain = new URL(targetUrl).hostname || targetDomain; } catch (e) {}
+    return String(rawStr || '')
+        .replace(/\{\{timestamp\}\}/g, stamp)
+        .replace(/\{\{target_url\}\}/g, targetUrl)
+        .replace(/\{\{target_domain\}\}/g, targetDomain);
+};
+
 // 🎯 Context-Sensitive Scenario/Script Trigger (Top-level for ?demo=1 hands-free, WebSocket, or Hotkey)
 window.triggerContextAwareDemo = function() {
     console.log("🎯 Triggered Context-Sensitive Scenario");
@@ -1208,7 +1237,7 @@ async function executeSystemReplyStep(step) {
 
 // Synchronously speak a Ghost Driver step via HTTP so steps await exact ALSA playback completion
 async function speakDemoStepSynchronously(rawText) {
-    const cleanText = String(rawText || '').trim();
+    const cleanText = window.resolveDemoTemplate(rawText || '').trim();
     if (!cleanText) return { success: false, skipped: true };
     let spokenText = cleanText;
     if (isMac && spokenText.toLowerCase().includes('control alt')) {
@@ -2048,8 +2077,7 @@ async function executeDomActionStep(step) {
             }
         } else if (step.action === 'set_value') {
              if ('value' in target) {
-                const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(4, 14);
-                const resolvedVal = String(step.value || '').replace('{{timestamp}}', stamp);
+                const resolvedVal = window.resolveDemoTemplate(step.value || '');
                 target.value = resolvedVal;
                 capturedValue = resolvedVal;
                 target.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3262,6 +3290,11 @@ const bootPlayerPiano = () => {
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('demo') === '1' || window.location.hash.includes('demo=1')) {
         sessionStorage.setItem('pipulate_auto_demo', '1');
+        if (urlParams.get('url')) {
+            sessionStorage.setItem('pipulate_demo_target_url', urlParams.get('url'));
+        } else {
+            sessionStorage.removeItem('pipulate_demo_target_url');
+        }
     }
     if (sessionStorage.getItem('pipulate_auto_demo') === '1') {
         let demoAttempts = 0;
