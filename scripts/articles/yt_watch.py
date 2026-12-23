@@ -348,8 +348,15 @@ _YTWATCH_RESERVED_ACTIONS = {
 
 
 YT_CHAT_CMD_COOLDOWN = int(os.environ.get("PIPULATE_YT_CHAT_COOLDOWN", "45"))
+YT_CHAT_OPTICS_ASK_COOLDOWN = int(os.environ.get("PIPULATE_YT_OPTICS_ASK_COOLDOWN", "8"))
+YT_CHAT_OPTICS_PENDING_TTL = 180.0
 YT_CHAT_RESTART_COOLDOWN = int(os.environ.get("PIPULATE_YT_RESTART_COOLDOWN", "90"))
-_CHAT_OPTICS_RE = re.compile(r"^[!/]?#?911$", re.IGNORECASE)
+_CHAT_OPTICS_RE = re.compile(r"^[!/]?#?911[!?.\s]*$", re.IGNORECASE)
+_CHAT_OPTICS_ARG_RE = re.compile(r"^[!/]?#?911(?:\s*[:=]\s*|\s+)(\S+)[!?.\s]*$", re.IGNORECASE)
+_CHAT_BARE_DOMAIN_RE = re.compile(
+    r"^(?:https?://)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+)(?:/\S*)?[!?.\s]*$"
+)
+_pending_optics_prompts: dict[str, float] = {}
 _CHAT_MENU_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?menu[!?.\s]*$", re.IGNORECASE)
 _CHAT_RESTART_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:restart|rewind|replay|beginning)[!?.\s]*$", re.IGNORECASE)
 _CHAT_STORY_NUM_RE = re.compile(r"^[!/]?(?:(?:story|play|jukebox)\s+)?#?([1-9]\d{0,4})$", re.IGNORECASE)
@@ -426,7 +433,8 @@ def record_arcade_chat_action(msg: dict, parsed_cmd, saw_mult: int | None = None
     if kind == "tag":
         rec["tag"], pts, lbl = sanitize_arcade_tag(str(arg or ""), fallback=rec["tag"]), 0, f"TAG:{sanitize_arcade_tag(str(arg or ''), fallback=rec['tag'])}"
     else:
-        base = 0 if (kind == "teapot" and rec.get("teapot_day") == day) else ARCADE_BASE_POINTS.get(kind, 0)
+        raw_base = 25 if (kind == "optics" and not arg) else ARCADE_BASE_POINTS.get(kind, 0)
+        base = 0 if (kind == "teapot" and rec.get("teapot_day") == day) else raw_base
         rec["teapot_day"] = day if kind == "teapot" else rec.get("teapot_day", "")
         pts = base * mult
         rec["daily_pts"], rec["total_pts"] = int(rec.get("daily_pts") or 0) + pts, int(rec.get("total_pts") or 0) + pts
@@ -444,13 +452,19 @@ def record_arcade_chat_action(msg: dict, parsed_cmd, saw_mult: int | None = None
     return {"tag": rec["tag"], "pts_added": pts, "daily_pts": rec["daily_pts"], "mult": mult, "snapshot": snap}
 
 
-def parse_allowlisted_chat_command(raw_text: str, playable_ids=None):
+def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_optics: bool = False):
     """Strict LAN allowlist parser for YouTube chat (# § SENSE FROM THE LAN, NEVER THE DMZ)."""
     s = (raw_text or "").strip()
-    if not s or len(s) > 24:
+    if not s or len(s) > 96:
         return None
     if _CHAT_OPTICS_RE.match(s):
         return ("optics", None)
+    if m_opt := _CHAT_OPTICS_ARG_RE.match(s):
+        return ("optics", m_opt.group(1))
+    if pending_optics and len(s) <= 80 and (m_dom := _CHAT_BARE_DOMAIN_RE.match(s)):
+        return ("optics", m_dom.group(1))
+    if len(s) > 24:
+        return None
     if _CHAT_MENU_RE.match(s):
         return ("menu", None)
     if _CHAT_RESTART_RE.match(s):
@@ -485,15 +499,32 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         if int(arg) == 911 or int(arg) not in playable:
             print(f"[{_ytlog_ts()}] ⚠️ [CHAT STORY] Story #{int(arg)} is not in playable _abstracts ({sorted(playable, reverse=True)[:8]})", flush=True)
             return False
+    od_mod = None
+    if kind == "optics" and arg:
+        repo_r = str(Path(__file__).resolve().parents[2])
+        if repo_r not in sys.path:
+            sys.path.insert(0, repo_r)
+        import scripts.optics_deed as od_mod
+        clean_dom, dom_err = od_mod.validate_public_optics_domain(str(arg))
+        if dom_err or not clean_dom:
+            print(f"[{_ytlog_ts()}] 🛡️ [CHAT OPTICS FILTER] Ignored invalid/blocked 911 target ({dom_err})", flush=True)
+            return False
+        arg = clean_dom
     now_ts = time.time()
-    cooldown_s = 5 if kind == "tag" else (YT_CHAT_RESTART_COOLDOWN if kind == "restart" else YT_CHAT_CMD_COOLDOWN)
-    last_kind_ts = float(_last_chat_cmd_by_kind.get(kind) or 0.0)
+    cd_key = "optics_ask" if (kind == "optics" and not arg) else kind
+    cooldown_s = (
+        5 if kind == "tag"
+        else YT_CHAT_OPTICS_ASK_COOLDOWN if cd_key == "optics_ask"
+        else YT_CHAT_RESTART_COOLDOWN if kind == "restart"
+        else YT_CHAT_CMD_COOLDOWN
+    )
+    last_kind_ts = float(_last_chat_cmd_by_kind.get(cd_key) or 0.0)
     if not dry_run and last_kind_ts > 0 and (now_ts - last_kind_ts) < cooldown_s:
         rem = int(cooldown_s - (now_ts - last_kind_ts))
-        print(f"[{_ytlog_ts()}] 🛡️ [CHAT TRIGGER COOLDOWN] Holding {kind} ({rem}s remaining)", flush=True)
+        print(f"[{_ytlog_ts()}] 🛡️ [CHAT TRIGGER COOLDOWN] Holding {cd_key} ({rem}s remaining)", flush=True)
         return False
     if kind == "optics":
-        remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead optics >/dev/null 2>&1"
+        remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead optics >/dev/null 2>&1" if arg else ""
     elif kind == "menu":
         remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead menu >/dev/null 2>&1"
     elif kind == "restart":
@@ -513,8 +544,38 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         return False
     if dry_run:
         return True
+    if kind == "optics" and not arg:
+        _last_chat_cmd_ts = now_ts
+        _last_chat_cmd_by_kind[cd_key] = now_ts
+        trigger_ull_greeting(
+            message=(
+                "> 911 LLM OPTICS — WHICH DOMAIN?\n"
+                "Reply in chat:  911 example.com  (free on-air audit)\n"
+                "► Private $250 ZIP deed: mikelev.in/tip  |  DIY: sunpug.io"
+            ),
+            duration=10.0,
+            trigger="chat_911_ask",
+            force=True,
+        )
+        print(f"[{_ytlog_ts()}] 🎛️ [CHAT TRIGGER] Prompted viewer for 911 Optics domain", flush=True)
+        return True
+    if kind == "optics" and arg and od_mod is not None:
+        q_res = od_mod.enqueue_optics_request(arg, requested_by=dj_tag, tier="free")
+        if not q_res.get("ok"):
+            print(f"[{_ytlog_ts()}] 🛡️ [CHAT OPTICS QUEUE] Held {arg} ({q_res.get('reason')})", flush=True)
+            return False
+        trigger_ull_greeting(
+            message=(
+                f"> 911 OPTICS QUEUED: {arg}\n"
+                f"Launching live RFC 9110 + DOM spectrometer (#{q_res.get('position', 1)} in queue)...\n"
+                "► DIY tool: sunpug.io  |  Private $250 deed: mikelev.in/tip"
+            ),
+            duration=7.0,
+            trigger="chat_911_queued",
+            force=True,
+        )
     _last_chat_cmd_ts = now_ts
-    _last_chat_cmd_by_kind[kind] = now_ts
+    _last_chat_cmd_by_kind[cd_key] = now_ts
     if kind == "optics":
         ytstage_p = Path(__file__).resolve().parents[1] / "ytstage.py"
         if ytstage_p.is_file():
@@ -2882,11 +2943,18 @@ def run_youtube_watch(
                     continue
                 seen_ids.add(msg["id"])
                 last_activity_ts = now
-                parsed_cmd = parse_allowlisted_chat_command(msg["text"])
+                actor_k = (msg.get("author_channel_id") or msg.get("author") or "").strip().lower()
+                pend_911 = bool(actor_k and (now - float(_pending_optics_prompts.get(actor_k) or 0.0)) <= YT_CHAT_OPTICS_PENDING_TTL)
+                parsed_cmd = parse_allowlisted_chat_command(msg["text"], pending_optics=pend_911)
                 is_self = _is_self_chat_author(msg["author"], state.get("author"))
                 pid = _arcade_player_id(msg.get("author_channel_id", ""), msg["author"], persist_salt=False) if parsed_cmd else ""
                 dj_t = (((_read_json_dict(ARCADE_LEDGER_FILE).get("players") or {}).get(pid)) or {}).get("tag") or sanitize_arcade_tag(msg["author"])
                 cmd_fired = _actuate_allowlisted_chat_command(parsed_cmd, dj_tag=dj_t) if parsed_cmd is not None else False
+                if cmd_fired and actor_k and parsed_cmd and parsed_cmd[0] == "optics":
+                    if parsed_cmd[1]:
+                        _pending_optics_prompts.pop(actor_k, None)
+                    else:
+                        _pending_optics_prompts[actor_k] = now
                 if cmd_fired and (not is_self or _parse_yt_bool(os.environ.get("PIPULATE_ARCADE_ALLOW_SELF", ""), False)):
                     record_arcade_chat_action(msg, parsed_cmd, now_ts=now)
                 if is_self:

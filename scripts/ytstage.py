@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 import urllib.request
 
 def _parse_port_env(var_name: str, default: int) -> int:
@@ -101,7 +102,7 @@ def _finalize_stage_deed_zip(
     if watch_roots is None:
         repo_root = Path(__file__).resolve().parents[1]
         bases = [STAGE_DIR, repo_root] if target_port == STAGE_PORT else [repo_root, STAGE_DIR]
-        watch_roots = [sub for b in bases for sub in (b / "browser_cache" / "mikelev.in", b / "browser_cache" / "looking_at")]
+        watch_roots = [b / "browser_cache" for b in bases]
     deleted, exempted = [], None
     if deed_path is not None:
         dp = Path(deed_path)
@@ -871,9 +872,19 @@ def run_ytapp(
                         f"🎬 Claimed Honeybot OPTICS_SLOT! Ensuring FastHTML server on :{target_port} & launching stage..."
                     )
                     if _ensure_local_server(target_port, auto_start=True):
+                        repo_r = str(Path(__file__).resolve().parents[1])
+                        if repo_r not in sys.path:
+                            sys.path.insert(0, repo_r)
+                        from scripts.optics_deed import pop_next_optics_request
+                        q_item = pop_next_optics_request()
+                        q_qs = f"&url={quote(str(q_item['url']), safe='')}" if (q_item and q_item.get("url")) else ""
+                        is_paid_slot = ("PAID_SLOT=1" in chk_out) or (str((q_item or {}).get("tier", "")).lower() == "paid")
+                        sub_u = f"/optics_workflow?demo=1{'&paid=1' if is_paid_slot else ''}{q_qs}"
+                        if q_item and q_item.get("domain"):
+                            print(f"🌐 Dequeued 911 Optics target: {q_item['domain']} (tier={q_item.get('tier', 'free')})", flush=True)
                         rc = run_ytapp(
                             action="start",
-                            subpath="/optics_workflow?demo=1&paid=1" if "PAID_SLOT=1" in chk_out else "/optics_workflow?demo=1",
+                            subpath=sub_u,
                             say_text=say_text,
                             outro_text=outro_text or DEFAULT_OPTICS_OUTRO_TEXT,
                             dry_run=False,
@@ -1025,11 +1036,7 @@ def run_ytapp(
                 sift_spoken = bool(say_text) or demo_owns_voice
                 repo_root = Path(__file__).resolve().parents[1]
                 candidate_roots = [STAGE_DIR, repo_root] if target_port == STAGE_PORT else [repo_root, STAGE_DIR]
-                watch_roots = [
-                    sub
-                    for base in candidate_roots
-                    for sub in (base / "browser_cache" / "mikelev.in", base / "browser_cache" / "looking_at")
-                ]
+                watch_roots = [base / "browser_cache" for base in candidate_roots]
                 while time.time() < deadline:
                     if not sift_spoken and (time.time() - start_ts) >= 5.0:
                         sift_spoken = True
