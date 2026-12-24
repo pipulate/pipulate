@@ -2415,7 +2415,7 @@ class SonarApp(App):
             path, ua, data.get('host'), data.get('md'), status_code=status, is_pirate=is_pirate
         )
         if is_pirate:
-            ip_display = Text(f"🏴‍☠️ {data['ip']} [UNMASKED]", style="bold bright_white on #8b0000")
+            ip_display = Text(f"🏴‍☠️ {self.anonymize_ip(data['ip']).plain}", style="bold bright_white on #8b0000")
         else:
             ip_display = self.anonymize_ip(data['ip'])
 

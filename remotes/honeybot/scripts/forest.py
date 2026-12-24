@@ -429,7 +429,7 @@ ARCHIVED_STATION_BEADS = {
         [
             "Look at the crimson horizontal bars on this Intrusion Detection report.",
             "Every time we bring a new domain door online, like L P V G dot org or Sun Pug dot eye oh, bots tailing the A C M E certificate stream immediately probe for WordPress logins, dot E N V secrets, and P H P shells hoping to catch an unconfigured server before default passwords are changed.",
-            "Because this is a declarative Nix O S appliance serving static representations and an S Q Lite telemetry ledger, there is no P H P runtime or admin login to breach -- every exploit probe simply unmasks the attacker's I P address on the live broadcast and records their exact fingerprint for instant Engine X filtering.",
+            "Because this is a declarative Nix O S appliance serving static representations and an S Q Lite telemetry ledger, there is no P H P runtime or admin login to breach -- every exploit probe shows the attacker's network on the live broadcast and records their exact fingerprint for instant Engine X filtering.",
         ],
     ),
     "funnel": _make_station_bead(
@@ -453,6 +453,15 @@ DOOR_DIAL_ROWS = (
     ("rfc9111", "io", "~/rfc9111", "Bimodal Edge Caching (Vary: Accept)"),
 )
 
+
+def _mask_ip(ip_str):
+    """Show only the network half of an IP on air; the full address stays in the DB."""
+    s = str(ip_str or "")
+    if s.lower().startswith("::ffff:"):
+        s = s[7:]
+    if "." in s:
+        return ".".join(s.split(".")[:2]) + ".*.*"
+    return ":".join(s.split(":")[:2]) + ":*:*"
 
 def _bar(pct, width=32, fill_color="cyan"):
     """Build a Rich-styled horizontal bar gauge string."""
@@ -1165,7 +1174,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
                 Text(clean_ua, style="dim green"),
             )
     elif mode == "pirates":
-        title_str = "🏴‍☠️ ACME CT-LOG PIRATE RADAR & NGINX IDS FOOTPRINT (UNMASKED EXPLOIT PROBES)"
+        title_str = "🏴‍☠️ ACME CT-LOG PIRATE RADAR & NGINX IDS FOOTPRINT (EXPLOIT PROBES)"
         tbl.add_column("Probes", justify="right", style="bold bright_yellow", width=8, no_wrap=True)
         tbl.add_column("Horizon / Unmasked IP", style="bold red", width=25, no_wrap=True)
         tbl.add_column("Targeted Door · Exploit Vector · Scanner Signature", ratio=4, no_wrap=True)
@@ -1242,7 +1251,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
             f"{pirate_total:,}",
             Text("🎯 0% → 5.0% IDS HORIZON", style="bold bright_yellow"),
             Text(
-                f"Share of {total_http:,} HTTP responses ({pirate_ips:,} unmasked Pirate IPs · {pirate_paths:,} exploit paths)",
+                f"Share of {total_http:,} HTTP responses ({pirate_ips:,} Pirate IPs · {pirate_paths:,} exploit paths)",
                 style="bold white",
             ),
             f"{_bar(pirate_horizon_5pct, 22, 'red')} [bold bright_yellow]{pirate_pct}% / 5.0%[/bold bright_yellow]",
@@ -1340,7 +1349,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
             share_p = round((int(probes_cnt) / max(1, pirate_total)) * 100.0, 1)
             tbl.add_row(
                 f"{int(probes_cnt):,}",
-                Text(f"🏴‍☠️ {ip_str}", style="bold bright_white on #5a0000"),
+                Text(f"🏴‍☠️ {_mask_ip(ip_str)}", style="bold bright_white on #5a0000"),
                 vec_txt,
                 f"{_bar((int(probes_cnt) / max_p) * 100.0, 22, 'red')} [bold red]{share_p:>4.1f}% of IDS[/bold red]",
             )
