@@ -975,13 +975,25 @@ def run_ytapp(
                         repo_r = str(Path(__file__).resolve().parents[1])
                         if repo_r not in sys.path:
                             sys.path.insert(0, repo_r)
-                        from scripts.optics_deed import pop_next_optics_request
-                        q_item = pop_next_optics_request()
+                        from scripts.optics_deed import OPTICS_QUEUE_FILE, pop_next_optics_request
+                        try:
+                            had_q = bool(OPTICS_QUEUE_FILE.is_file() and json.loads(OPTICS_QUEUE_FILE.read_text(encoding="utf-8")))
+                        except Exception:
+                            had_q = False
+                        q_item = pop_next_optics_request(preflight=True)
+                        if had_q and q_item is None:
+                            print("🛡️ [OPTICS PREFLIGHT] Vetoed unsafe/unreachable queued target(s); releasing slot.", flush=True)
+                            done_py = f"import json, pathlib\npathlib.Path({OPTICS_SLOT_FILE!r}).write_text(json.dumps({{'state': 'done'}}), encoding='utf-8')\n"
+                            subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", HONEYBOT_HOST, "python3", "-"], input=done_py, text=True, check=False)
+                            if watch_once:
+                                return 0
+                            continue
                         q_qs = f"&url={quote(str(q_item['url']), safe='')}" if (q_item and q_item.get("url")) else ""
                         is_paid_slot = ("PAID_SLOT=1" in chk_out) or (str((q_item or {}).get("tier", "")).lower() == "paid")
                         sub_u = f"/optics_workflow?demo=1{'&paid=1' if is_paid_slot else ''}{q_qs}"
                         if q_item and q_item.get("domain"):
-                            print(f"🌐 Dequeued 911 Optics target: {q_item['domain']} (tier={q_item.get('tier', 'free')})", flush=True)
+                            pf_t = (q_item.get("preflight_title") or "")[:60]
+                            print(f"🌐 Dequeued 911 Optics target: {q_item['domain']} (tier={q_item.get('tier', 'free')}, title={pf_t!r})", flush=True)
                         rc = run_ytapp(
                             action="start",
                             subpath=sub_u,

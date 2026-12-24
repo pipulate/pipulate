@@ -46,8 +46,8 @@ def ensure_optics_blocklist(blocklist_path: Path = BLOCKLIST_FILE) -> Path:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(
                 "# Off-git 911 LLM Optics live-stream domain/word blocklist (mode 0600)\n"
-                "# Add one lowercase word, domain.com, or .tld suffix per line.\n"
-                "# 4+ char words match anywhere in hostname; <=3 char words match discrete labels.\n"
+                "# Add one lowercase word, phrase, domain.com, or .tld suffix per line.\n"
+                "# <=5 char words match discrete labels/words; 6+ char words match anywhere.\n"
             )
     return bp
 
@@ -85,7 +85,11 @@ def validate_public_optics_domain(raw_text: str, blocklist_path: Path = BLOCKLIS
         elif "." in entry:
             if host == entry or host.endswith("." + entry):
                 return ("", "blocklist_domain")
-        elif len(entry) <= 3:
+        elif " " in entry:
+            slug_e = "-".join(entry.split())
+            if slug_e and re.search(r"(?:^|[.-])" + re.escape(slug_e) + r"(?:$|[.-])", host):
+                return ("", "blocklist_phrase")
+        elif len(entry) <= 5:
             if entry in tokens:
                 return ("", "blocklist_token")
         elif entry in host:
@@ -133,13 +137,29 @@ def enqueue_optics_request(
     return {"ok": True, "domain": host, "queued": True, "position": len(items)}
 
 
+_OWNED_PUBLIC_DOMAINS = frozenset({
+    "mikelev.in", "sunpug.io", "pipulate.com", "qamy.ai", "npvg.org",
+    "levinix.org", "levinux.com", "guerillatech.com", "rfc9110.org", "rfc9111.io",
+})
+
+
 def _is_global_resolved_host(host: str) -> bool:
-    """Resolve host via DNS and verify every returned IP is globally routable (anti-SSRF)."""
+    """Resolve host via DNS and verify every IP is global (or split-DNS DMZ IP for owned public doors)."""
+    h_low = (host or "").strip().lower().rstrip(".")
+    base_h = h_low[4:] if h_low.startswith("www.") else h_low
+    allow_split_dmz = base_h in _OWNED_PUBLIC_DOMAINS
     try:
-        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
-        return bool(infos) and all(
-            ipaddress.ip_address(str(i[4][0]).split("%", 1)[0]).is_global for i in infos
-        )
+        infos = socket.getaddrinfo(h_low, 443, type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            ip_obj = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+            if ip_obj.is_global:
+                continue
+            if allow_split_dmz and ip_obj.is_private and not (ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified):
+                continue
+            return False
+        return True
     except (OSError, ValueError):
         return False
 
@@ -201,7 +221,7 @@ def preflight_optics_title(
     if err or not host:
         return {"ok": False, "safe": False, "domain": "", "final_url": "", "title": "", "status": 0, "reason": err or "invalid"}
     hop_url = _norm_url(raw_url_or_domain) if str(raw_url_or_domain).lower().startswith(("http://", "https://")) else f"https://{host}/"
-    hdrs_in = {"User-Agent": "SunPug-911-Optics-Preflight/1.0", "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}
+    hdrs_in = {"User-Agent": "Mozilla/5.0 (compatible; SunPug-911-Optics-Preflight/1.0)", "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}
     try:
         with httpx.Client(follow_redirects=False, timeout=timeout, transport=transport) as client:
             for _ in range(5):
