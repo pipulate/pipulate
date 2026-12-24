@@ -31,6 +31,7 @@ from db import (  # Import shared bot/domain/installer gates
 )
 
 # --- Configuration ---
+_IP_TAG_SECRET = os.urandom(16).hex()
 STRIP_MOZILLA_PREFIX = False  # Set to True to save space in bottom panels
 HUD_TABLE_ROWS = 10           # Visible data rows in both bottom HUD tables (freed 1 row for #arcade_bar)
 LEADERBOARD_FILE_PATH = "/tmp/honeybot_leaderboard.json"
@@ -2205,7 +2206,7 @@ class SonarApp(App):
             else:
                 return Text("unknown-ip", style="dim cyan")
             salt = datetime.now().strftime("%Y-%m-%d")
-            hash_digest = hashlib.md5(f"{s}-{salt}".encode()).hexdigest()[:4]
+            hash_digest = hashlib.md5(f"{s}-{salt}-{_IP_TAG_SECRET}".encode()).hexdigest()[:4]
             return Text.assemble((masked, "cyan"), " ", (f"[{hash_digest}]", "bold cyan"))
         except Exception:
             return Text("unknown-ip", style="dim cyan")
@@ -2511,7 +2512,7 @@ class SonarApp(App):
             if ext_ref and not ext_ref[0].startswith("src:"):
                 text.append(f"[EXT:{ext_ref[1]}] ", style="bold black on bright_cyan")
         text.append(f"{method:4} ", style="bold")
-        text.append(f"{path} ", style=path_style)
+        text.append(f"{parse_tracking_dyes(path)[0]} ", style=path_style)
         text.append(f"[{status}] ", style=status_style)
         text.append("  ") # Just space
         

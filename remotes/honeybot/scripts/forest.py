@@ -76,7 +76,7 @@ PRIMARY_FEED_SAY = (
 PRIMARY_FEED_LINES = [
     "Step one: wind down wasteful weekly industrial S E O crawls and fragile ten-thousand-dollar-a-month off-C D N JavaScript pre-render proxies to fund your entire A I Readiness transition.",
     "Step two: make your free-and-open website your primary feed — clean L L M S dot text and hierarchical sitemap dot X M L files guide any agent in three hops to bimodal R F C 9110 Markdown pages carrying live J SON L D offers, refreshed instantly by batch-purging changed U R Ls at the C D N edge with zero cron jobs.",
-    "Step three: what you are watching on this live server log is genuine back-end Agentic Commerce theater — every human or A I agent hitting MikeLev.in slash tip logs zero-P I I wire truth right up to the final-mile zero-key checkout handoff, or type 9 1 1 in live chat to audit a site on air!",
+    "Step three: what you are watching on this live server log is genuine back-end Agentic Commerce theater — every human or A I agent hitting MikeLev.in slash tip logs wire truth with addresses masked on screen right up to the final-mile zero-key checkout handoff, or type 9 1 1 in live chat to audit a site on air!",
 ]
 
 NOTES_FROM_THE_WIRE_CARD = "NOTES FROM\nTHE WIRE"
@@ -878,7 +878,7 @@ def resolve_dynamic_report_speech(text: str) -> str:
                 else:
                     raise ValueError("empty overview db")
         except Exception:
-            live_ov = "The live count is unavailable right now."
+            s = live_ov = "The live count is unavailable right now."
         s = s.replace("{LIVE_REPORT:overview}", live_ov)
 
     if "{LIVE_REPORT:bimodal}" in s:
@@ -921,7 +921,7 @@ def resolve_dynamic_report_speech(text: str) -> str:
                 else:
                     raise ValueError("empty bimodal db")
         except Exception:
-            live_bi = "The live count is unavailable right now."
+            s = live_bi = "The live count is unavailable right now."
         s = s.replace("{LIVE_REPORT:bimodal}", live_bi)
 
     return s
@@ -1176,7 +1176,7 @@ def _build_station_report_panel(mode="overview", panel_width=None):
     elif mode == "pirates":
         title_str = "🏴‍☠️ ACME CT-LOG PIRATE RADAR & NGINX IDS FOOTPRINT (EXPLOIT PROBES)"
         tbl.add_column("Probes", justify="right", style="bold bright_yellow", width=8, no_wrap=True)
-        tbl.add_column("Horizon / Unmasked IP", style="bold red", width=25, no_wrap=True)
+        tbl.add_column("Horizon / Network", style="bold red", width=25, no_wrap=True)
         tbl.add_column("Targeted Door · Exploit Vector · Scanner Signature", ratio=4, no_wrap=True)
         tbl.add_column("Horizontal Bar & Share", width=38, no_wrap=True)
         pirate_cond = """
