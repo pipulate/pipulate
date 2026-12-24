@@ -120,7 +120,9 @@ _SIEVE_NAV_CSS = (
     "  .arcade-keys { margin-top: 0.34rem; padding-top: 0.28rem; border-top: 1px solid rgba(255,255,255,0.08); text-align: center; font-size: 0.68rem; line-height: 1.35; font-family: ui-monospace,monospace; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .arcade-keys kbd { padding: 0.04rem 0.28rem; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.07); color: #e6edf3; font-size: 0.66rem; }\n"
     "  .post-navigation { display: flex; justify-content: space-between; align-items: stretch; gap: 0.75rem; margin: 1.75rem 0 1rem; font: 14px/1.35 system-ui,sans-serif; } .post-navigation a, .post-navigation .placeholder { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 0.55rem 0.75rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; color: #0f172a; text-decoration: none; }\n"
     "  .post-navigation .nav-next { text-align: right; } .post-navigation a:hover { background: #0f172a; border-color: #0f172a; color: #fff; } .post-navigation .placeholder { background: none; border-color: transparent; } .post-navigation .nav-home { flex: 0 0 auto; align-self: center; font-weight: 700; } .post-navigation .nav-label { font-size: 0.78em; opacity: 0.72; } .post-navigation .nav-title { font-weight: 600; overflow-wrap: anywhere; }\n"
-    "  @media (max-width: 640px) { .arcade-row { grid-template-columns: 3.6rem 4.1rem minmax(0,1fr) 4.1rem 3.6rem; gap: 0.25rem; } .arcade-btn { font-size: 0.7rem; padding: 0 0.2rem; } .arcade-brain-chip { display: none; } .post-navigation { flex-direction: column; } .post-navigation .nav-next { text-align: left; } }\n"
+    "  .arcade-binge-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.45rem; margin-top: 0.38rem; padding-top: 0.34rem; border-top: 1px solid rgba(255,255,255,0.08); }\n"
+    "  .arcade-binge-pill { padding: 0.22rem 0.68rem; border-radius: 999px; border: 1px solid rgba(245,158,11,0.7); background: rgba(245,158,11,0.2); color: #fbbf24 !important; font-size: 0.74rem; font-weight: 700; text-decoration: none !important; cursor: pointer; white-space: nowrap; } .arcade-binge-pill:hover { background: #f59e0b; color: #0b0f17 !important; }\n"
+    "  @media (max-width: 640px) { .arcade-row { grid-template-columns: 3.6rem 4.1rem minmax(0,1fr) 4.1rem 3.6rem; gap: 0.25rem; } .arcade-btn { font-size: 0.7rem; padding: 0 0.2rem; } .post-navigation { flex-direction: column; } .post-navigation .nav-next { text-align: left; } }\n"
 )
 _SIEVE_KEY_JS = (
     "<script>(function(){document.addEventListener('keydown',function(ev){"
@@ -135,14 +137,15 @@ _SIEVE_KEY_JS = (
     "});})();</script>"
 )
 _SIEVE_MEDIA_JS = generate_post_nav.build_binge_onplay_js("SunPug.io Audio Stories")
-def _build_arcade_deck_html(status_lbl: str, home_url: str, prev_u: str = "", next_u: str = "", old10_u: str = "", new10_u: str = "", show_brain: bool = False) -> str:
+def _build_arcade_deck_html(status_lbl: str, home_url: str, prev_u: str = "", next_u: str = "", old10_u: str = "", new10_u: str = "", show_brain: bool = False, first_audio_url: str = "/stories/") -> str:
     def _s(slot: str, u: str, lbl: str, tip: str, rel: str = "") -> str:
         r_attr = f' rel="{rel}"' if rel else ""
         return f'<a class="arcade-btn" data-nav="{slot}" href="{html.escape(u, quote=True)}"{r_attr} title="{html.escape(tip, quote=True)}">{lbl}</a>' if u else f'<span class="arcade-btn is-disabled">{lbl}</span>'
-    brain = '<a class="arcade-brain-chip" href="/brain.zip" download="brain.zip" title="Download brain.zip — Drop into any AI">📦 brain.zip</a>' if show_brain else ""
-    center = f'<div class="arcade-center"><a class="arcade-home-link" data-nav="home" href="{html.escape(home_url, quote=True)}" title="Index / Home (0)">{html.escape(status_lbl)}</a>{brain}</div>'
+    binge_js = "var a=document.querySelector('.sieve-audio audio');if(a){a.paused?a.play():a.pause();a.scrollIntoView({behavior:'smooth',block:'nearest'});return false;}"
+    binge_row = (f'<div class="arcade-binge-row"><a class="arcade-binge-pill" href="{html.escape(first_audio_url, quote=True)}" onclick="{html.escape(binge_js, quote=True)}" title="Start lock-screen 3-voice podcast binge">🎧 Phone Binge · 3-Voice Loop</a><a class="arcade-brain-chip" href="/brain.zip" download="brain.zip" title="Download brain.zip — Drop into any AI">📦 brain.zip ("CD-ROM" for AI)</a></div>') if show_brain else ""
+    center = f'<div class="arcade-center"><a class="arcade-home-link" data-nav="home" href="{html.escape(home_url, quote=True)}" title="Index / Home (0)">{html.escape(status_lbl)}</a></div>'
     keys = '<div class="arcade-keys"><kbd>h</kbd>/<kbd>←</kbd> Prev · <kbd>l</kbd>/<kbd>→</kbd> Next · <kbd>[</kbd>/<kbd>H</kbd> -10 · <kbd>]</kbd>/<kbd>L</kbd> +10 · <kbd>j</kbd>/<kbd>k</kbd> Scroll · <kbd>d</kbd>/<kbd>u</kbd> Page · <kbd>g</kbd>/<kbd>G</kbd> Top/End · <kbd>0</kbd> Home</div>'
-    return f'<nav id="arcade-nav-deck" class="arcade-nav-deck" aria-label="Fixed-position archive controls"><div class="arcade-row">{_s("older10", old10_u, "« -10", "Jump 10 older ([ or Shift+H)")}{_s("prev1", prev_u, "← Prev", "Older dispatch (← or h)", "prev")}{center}{_s("next1", next_u, "Next →", "Newer dispatch (→ or l)", "next")}{_s("newer10", new10_u, "+10 »", "Jump 10 newer (] or Shift+L)")}</div>{keys}</nav>'
+    return f'<nav id="arcade-nav-deck" class="arcade-nav-deck" aria-label="Fixed-position archive controls"><div class="arcade-row">{_s("older10", old10_u, "« -10", "Jump 10 older ([ or Shift+H)")}{_s("prev1", prev_u, "← Prev", "Older dispatch (← or h)", "prev")}{center}{_s("next1", next_u, "Next →", "Newer dispatch (→ or l)", "next")}{_s("newer10", new10_u, "+10 »", "Jump 10 newer (] or Shift+L)")}</div>{binge_row}{keys}</nav>'
 def _build_post_nav(prev_t: str, prev_u: str, next_t: str, next_u: str, idx_u: str, idx_lbl: str) -> tuple[str, str]:
     p_h = f'<a class="nav-prev" href="{html.escape(prev_u, quote=True)}" rel="prev"><span class="nav-label">← Previous</span><span class="nav-title">{html.escape(prev_t)}</span></a>' if prev_u else '<span class="nav-prev placeholder"></span>'
     n_h = f'<a class="nav-next" href="{html.escape(next_u, quote=True)}" rel="next"><span class="nav-label">Next →</span><span class="nav-title">{html.escape(next_t)}</span></a>' if next_u else '<span class="nav-next placeholder"></span>'
@@ -333,9 +336,10 @@ def project_downstream_doors(posts_dir: Path, stage_root: Path = SIEVE_STAGE_DIR
             bt = _scrub_upstream(str(b_meta.get("title") or p_meta.get("title") or slug), sp_base, "SunPug.io") if has_b else ""
             bd = _scrub_upstream(str(b_meta.get("summary") or p_meta.get("meta_description") or ""), sp_base, "SunPug.io") if has_b else ""
             lead_t = nt if has_n else bt
+            aid = int(n_meta.get("article_id") or p_meta.get("article_id") or 0)
             badges = " · ".join(x for x, ok in (("🎭 Socratic", has_n), ("🎧 Audio", has_na), ("💼 Brief", has_b)) if ok)
-            sp_rows.append(f"- **{date_s}** — [{lead_t}](/stories/{slug}/) ({badges})")
-            sp_items.append((slug, date_s, sp_base, has_n, has_b, has_na, lead_t, nt, nd, _scrub_upstream(n_raw, sp_base, "SunPug.io") if has_n else "", bt, bd, _scrub_upstream(b_raw, sp_base, "SunPug.io") if has_b else ""))
+            sp_rows.append(f"- **{date_s}**" + (f" (`#{aid}`)" if aid else "") + f" — [{lead_t}](/stories/{slug}/) ({badges})")
+            sp_items.append((slug, date_s, sp_base, has_n, has_b, has_na, lead_t, nt, nd, _scrub_upstream(n_raw, sp_base, "SunPug.io") if has_n else "", bt, bd, _scrub_upstream(b_raw, sp_base, "SunPug.io") if has_b else "", aid))
         if has_b:
             bt_raw, bd_raw = str(b_meta.get("title") or p_meta.get("title") or slug).strip(), str(b_meta.get("summary") or p_meta.get("meta_description") or "").strip()
             pillars = _resolve_brief_pillars(p_meta, b_meta, bt_raw, b_raw)
@@ -348,20 +352,23 @@ def project_downstream_doors(posts_dir: Path, stage_root: Path = SIEVE_STAGE_DIR
     sp_crumb = '<a href="/">← Sun Pug</a> &middot; <a href="/stories/">Good-Reads</a> &middot; <a href="index.md">Raw Markdown (RFC 9110)</a>'
     mf_p = AUDIO_CACHE_DIR / ".manifest.json"
     audio_mf = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
-    sp_tracks = [{"slug": x[0], "date": x[1], "title": x[7] or x[10], "description": x[8] or x[11] or x[7] or x[10], "src": f"/audio/norma/{x[0]}.mp3", "sp_url": f"/stories/{x[0]}/", "bytes": int((audio_mf.get(f"norma/{x[0]}") or {}).get("bytes") or (AUDIO_CACHE_DIR / "norma" / f"{x[0]}.mp3").stat().st_size), "duration_s": float((audio_mf.get(f"norma/{x[0]}") or {}).get("duration_s") or 360)} for x in sp_items if x[5]]
+    sp_tracks = [{"slug": x[0], "id": x[13], "date": x[1], "title": x[7] or x[10], "description": x[8] or x[11] or x[7] or x[10], "src": f"/audio/norma/{x[0]}.mp3", "sp_url": f"/stories/{x[0]}/", "bytes": int((audio_mf.get(f"norma/{x[0]}") or {}).get("bytes") or (AUDIO_CACHE_DIR / "norma" / f"{x[0]}.mp3").stat().st_size), "duration_s": float((audio_mf.get(f"norma/{x[0]}") or {}).get("duration_s") or 360)} for x in sp_items if x[5]]
     sp_ring = {t["slug"]: k for k, t in enumerate(sp_tracks)}
+    first_au_u = sp_tracks[0]["sp_url"] if sp_tracks else "/stories/"
     sp_u_n, sp_u_b, sp_t = [f"/stories/{x[0]}/" for x in sp_items], [f"/stories/{x[0]}/brief/" if (x[3] and x[4]) else f"/stories/{x[0]}/" for x in sp_items], [x[6] for x in sp_items]
     step_q, end_q, play_q = html.escape(generate_post_nav._STEP_BTN_JS, quote=True), html.escape(generate_post_nav._BINGE_ENDED_JS, quote=True), html.escape(_SIEVE_MEDIA_JS, quote=True)
-    for i, (slug, date_s, sp_base, has_n, has_b, has_na, _, nt, nd, n_body, bt, bd, b_body) in enumerate(sp_items):
+    for i, (slug, date_s, sp_base, has_n, has_b, has_na, _, nt, nd, n_body, bt, bd, b_body, aid) in enumerate(sp_items):
         for ed, ok_ed, urls_ed, t_c, d_c, b_c in (("norma", has_n, sp_u_n, nt, nd, n_body), ("brief", has_b, sp_u_b, bt, bd, b_body)):
             if not ok_ed:
                 continue
             prev_u, newer_u, deck_h, pnav_h, pnav_md = _item_surf(urls_ed, sp_t, i, "/stories/", "All Good-Reads", True)
+            deck_h = deck_h.replace('href="/stories/" onclick=', f'href="{html.escape(first_au_u, quote=True)}" onclick=')
             au_h = ""
             if has_na and sp_tracks:
                 rk = sp_ring[slug]
+                pos_s = f"{rk + 1} of {len(sp_tracks)}" + (f" · #{aid}" if aid else "")
                 pt, nt_r = sp_tracks[(rk - 1) % len(sp_tracks)], sp_tracks[(rk + 1) % len(sp_tracks)]
-                au_h = f'<div class="sieve-audio" data-title="{html.escape(t_c, quote=True)}" data-album="SunPug.io Audio Stories" data-playlist="/audio/norma/playlist.json" data-prev-src="{html.escape(pt["src"], quote=True)}" data-prev-title="{html.escape(pt["title"], quote=True)}" data-prev-url="{html.escape(pt["sp_url"], quote=True)}" data-next-src="{html.escape(nt_r["src"], quote=True)}" data-next-title="{html.escape(nt_r["title"], quote=True)}" data-next-url="{html.escape(nt_r["sp_url"], quote=True)}"><div style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;"><span>🎧 <strong>Read Aloud (3-Voice Story):</strong></span><button type="button" data-step="-1" onclick="{step_q}">⏮ Prev</button><button type="button" data-step="1" onclick="{step_q}">Next ⏭</button><a href="/stories/podcast.xml" type="application/rss+xml">📡 Podcast RSS</a></div><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3" onplay="{play_q}" onended="{end_q}"></audio><div style="margin-top:0.35rem;font-size:0.82em;color:#475569;">🔁 Continuous Binge Ring: <a class="gra-now" href="/stories/{html.escape(slug, quote=True)}/">{html.escape(t_c)}</a></div></div>'
+                au_h = f'<div class="sieve-audio" data-pos="{html.escape(pos_s, quote=True)}" data-title="{html.escape(t_c, quote=True)}" data-album="SunPug.io Audio Stories" data-playlist="/audio/norma/playlist.json" data-prev-src="{html.escape(pt["src"], quote=True)}" data-prev-title="{html.escape(pt["title"], quote=True)}" data-prev-url="{html.escape(pt["sp_url"], quote=True)}" data-next-src="{html.escape(nt_r["src"], quote=True)}" data-next-title="{html.escape(nt_r["title"], quote=True)}" data-next-url="{html.escape(nt_r["sp_url"], quote=True)}"><div style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;"><span>📱 <strong>Phone Binge (3-Voice Story):</strong></span><button type="button" data-step="-1" onclick="{step_q}">⏮ Prev</button><button type="button" data-step="1" onclick="{step_q}">Next ⏭</button><a href="/stories/podcast.xml" type="application/rss+xml">📡 Podcast RSS</a></div><audio controls preload="metadata" src="/audio/norma/{html.escape(slug, quote=True)}.mp3" onplay="{play_q}" onended="{end_q}"></audio><div style="margin-top:0.35rem;font-size:0.82em;color:#475569;">📱 Lock-Screen Binge Ring (<strong class="gra-pos">{html.escape(pos_s)}</strong>): <a class="gra-now" href="/stories/{html.escape(slug, quote=True)}/">{html.escape(t_c)}</a></div></div>'
             sw_bar = (f'<div class="sieve-bar"><span>Choose Depth:</span><span class="pill-on">🎭 Socratic Good-Read</span><a class="pill-off" href="/stories/{slug}/brief/">💼 Executive Brief</a></div>' if ed == "norma" else f'<div class="sieve-bar"><span>Choose Depth:</span><a class="pill-off" href="/stories/{slug}/">🎭 Socratic Good-Read</a><span class="pill-on">💼 Executive Brief</a></div>') if (has_n and has_b) else ""
             sw_md = " · ".join(x for x in ((f"[Executive Brief](/stories/{slug}/brief/)" if has_b else "") if ed == "norma" else (f"[Socratic Good-Read](/stories/{slug}/)" if has_n else ""), f"[Listen MP3](/audio/norma/{slug}.mp3)" if has_na else "") if x)
             dest = (sroot / "sunpug.io" / "stories" / slug / "brief") if (ed == "brief" and has_n) else (sroot / "sunpug.io" / "stories" / slug)
