@@ -1232,15 +1232,28 @@ def run_ytapp(
     return res.returncode
 
 
+def _pty_child_setup() -> None:
+    os.setsid()
+    try:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    except OSError:
+        pass
+
+
 def run_ytvim_demo(
-    dry_run: bool = False, local_only: bool = False, fast: bool = False, pause_audio: bool = True, cast_out: Path | None = None
+    dry_run: bool = False,
+    local_only: bool = False,
+    fast: bool = False,
+    pause_audio: bool = True,
+    cast_out: Path | None = None,
+    demo_home: Path | None = None,
 ) -> dict:
-    """Run the 'It's Time to Vim!' pty player-piano demo (locally or punched onto Honeybot :10.0)."""
+    """Run the idempotent 2-delete 'It's Time to Vim!' pty demo (locally or on Honeybot :10.0)."""
     repo_root = Path(__file__).resolve().parents[1]
     init_lua, install_sh = repo_root / "init.lua", repo_root / "assets" / "installer" / "install.sh"
     if dry_run:
         print(f"🎬 [DRY RUN] ytvim demo | local_only={local_only} | fast={fast} | cast_out={cast_out}")
-        return {"ok": True, "dry_run": True, "journal_text": "", "ansi_bytes": 0, "cast_file": ""}
+        return {"ok": True, "dry_run": True, "journal_text": "", "reinstalled": False, "deleted_on_air": False, "ansi_bytes": 0, "cast_file": ""}
     rows, cols, ssh_pipe = 30, 100, None
     if not local_only:
         sz_f = "/tmp/ytvim.size"
@@ -1262,23 +1275,39 @@ def run_ytvim_demo(
         if len(sp_sz) == 2 and all(x.isdigit() for x in sp_sz):
             rows, cols = max(20, int(sp_sz[0])), max(72, int(sp_sz[1]))
         ssh_pipe = subprocess.Popen(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, f"cat >> {VIM_ANSI_FIFO}"], stdin=subprocess.PIPE)
-    scale, td = (0.04 if fast else 1.0), Path(tempfile.mkdtemp(prefix="sunpug_vim_demo_"))
-    work_d = td / "sunpug"
-    work_d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    j_path, rc_path = work_d / "journal.txt", td / "demo_bashrc"
-    os.close(os.open(str(j_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    scale, own_tmp = (0.04 if fast else 1.0), (demo_home is None)
+    home_d = Path(tempfile.mkdtemp(prefix="sunpug_vim_home_")) if own_tmp else Path(demo_home).expanduser()
+    shutil.rmtree(home_d, ignore_errors=True)
+    home_d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    j_path, sp_dir, rc_path = home_d / "journal" / "journal.txt", home_d / "sunpug", home_d / ".demo_bashrc"
     rc_path.write_text(
-        'export PS1="\\[\\033[1;32m\\](nix) sunpug $\\[\\033[0m\\] " LESS="-R"\n'
+        'export PS1="\\[\\033[1;32m\\](nix) \\w $\\[\\033[0m\\] " LESS="-R"\n'
         f"curl() {{ cat {str(install_sh)!r}; }}\n"
-        f"journal() {{ nvim -i NONE -n -u {str(init_lua)!r} {str(j_path)!r}; }}\n"
-        "clear\n", encoding="utf-8",
+        "bash() {\n"
+        "  if [ $# -eq 0 ] && [ ! -t 0 ]; then\n"
+        "    cat >/dev/null\n"
+        '    mkdir -p "$HOME/sunpug/.git" && printf "door=sunpug\\n" > "$HOME/sunpug/.door"\n'
+        '    echo "Sunpug -> ~/sunpug   (to remove it later: rm -rf ~/sunpug)"\n'
+        '    echo "✨ Workshop ready at ~/sunpug (disposable cache; journal lives outside)."\n'
+        "    return 0\n"
+        "  fi\n"
+        '  command bash "$@"\n'
+        "}\n"
+        "journal() {\n"
+        '  mkdir -p "$HOME/journal" && chmod 700 "$HOME/journal"\n'
+        '  touch "$HOME/journal/journal.txt" && chmod 600 "$HOME/journal/journal.txt"\n'
+        f'  nvim -i NONE -n --cmd "set cmdheight=2 shortmess+=IF" -u {str(init_lua)!r} "$HOME/journal/journal.txt"\n'
+        "}\n"
+        "clear\n",
+        encoding="utf-8",
     )
     master_fd, slave_fd = pty.openpty()
     fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-    c_env = {**os.environ, "TERM": "xterm-256color", "LESS": "-R", "PIPULATE_ROOT": str(repo_root)}
-    proc = subprocess.Popen(["bash", "--rcfile", str(rc_path), "-i"], cwd=str(work_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
+    c_env = {k: v for k, v in os.environ.items() if k not in ("PROMPT_COMMAND", "BASH_ENV", "ENV", "LESSOPEN", "LESSCLOSE")}
+    c_env.update({"HOME": str(home_d), "TERM": "xterm-256color", "LESS": "-R", "PIPULATE_ROOT": str(repo_root), "XDG_STATE_HOME": str(home_d / ".state"), "XDG_DATA_HOME": str(home_d / ".data")})
+    proc = subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc_path), "-i"], cwd=str(home_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, preexec_fn=_pty_child_setup, close_fds=True)
     os.close(slave_fd)
-    ansi_buf, cast_events, t0 = bytearray(), [], time.monotonic()
+    ansi_buf, cast_events, t0, prompt_tok = bytearray(), [], time.monotonic(), b"$\x1b[0m "
     def _drain() -> None:
         while True:
             try:
@@ -1289,33 +1318,74 @@ def run_ytvim_demo(
                 if cast_out is not None:
                     cast_events.append([round(time.monotonic() - t0, 4), "o", chunk.decode("utf-8", errors="replace")])
                 if ssh_pipe and ssh_pipe.stdin:
-                    ssh_pipe.stdin.write(chunk); ssh_pipe.stdin.flush()
+                    ssh_pipe.stdin.write(chunk)
+                    ssh_pipe.stdin.flush()
             except OSError:
                 break
     rd_th = threading.Thread(target=_drain, daemon=True)
     rd_th.start()
-    def _type_keys(s: str, delay: float = 0.045) -> None:
+    def _wait_out(needle: bytes, offset: int, limit_s: float = 4.0) -> bool:
+        end_t = time.monotonic() + limit_s
+        while time.monotonic() < end_t:
+            if needle in ansi_buf[offset:]:
+                return True
+            time.sleep(0.02)
+        return False
+    def _type_keys(s: str, delay: float = 0.04) -> None:
         for ch in s:
-            os.write(master_fd, ch.encode("utf-8")); time.sleep(max(0.002, delay * scale))
-    j_txt = ""
+            os.write(master_fd, ch.encode("utf-8"))
+            time.sleep(max(0.002, delay * scale))
+    j_txt, sp_reborn, rm_logged = "", False, False
     try:
-        time.sleep(max(0.25, 0.7 * scale))
+        _wait_out(prompt_tok, 0, 4.0)
         if not local_only:
-            speak_on_honeybot("It's time to Vim. First, inspect Sun Pug dot I O in less with J and K before running a single line.", dry_run=False)
-        _type_keys("curl -fsSL https://" + "sunpug.io | less\r"); time.sleep(max(0.3, 1.1 * scale))
-        for k_ch in ("j", "j", "j", "k", "q"):
-            os.write(master_fd, k_ch.encode("ascii")); time.sleep(max(0.06, 0.45 * scale))
+            speak_on_honeybot("It's time to Vim. Inspect Sun Pug dot I O in less with J and K, then install into tilde slash sunpug.", dry_run=False)
+        mk = len(ansi_buf)
+        _type_keys("curl -fsSL https://" + "sunpug.io | less\r")
+        _wait_out(b"WELCOME", mk, 4.0)
+        for k_ch in ("j", "j", "j", "k"):
+            os.write(master_fd, k_ch.encode("ascii"))
+            time.sleep(max(0.04, 0.4 * scale))
+        mk = len(ansi_buf)
+        os.write(master_fd, b"q")
+        _wait_out(prompt_tok, mk, 4.0)
+        mk = len(ansi_buf)
+        _type_keys("curl -fsSL https://" + "sunpug.io | bash\r")
+        _wait_out(prompt_tok, mk, 4.0)
         if not local_only:
-            speak_on_honeybot("Now type one plain word, journal, press backslash J, and write your first private one-file-for-life note in Neovim.", dry_run=False)
-        _type_keys("journal\r"); time.sleep(max(0.55, 1.4 * scale))
-        os.write(master_fd, b"\\j"); time.sleep(max(0.3, 0.9 * scale))
+            speak_on_honeybot("Now type journal, press backslash J, and save your first private one-file-for-life note in Neovim.", dry_run=False)
+        mk = len(ansi_buf)
+        _type_keys("journal\r")
+        _wait_out(b"init.lua loaded", mk, 5.0)
+        time.sleep(max(0.1, 0.4 * scale))
+        mk = len(ansi_buf)
+        os.write(master_fd, b"\\j")
+        _wait_out(b"BEGIN NEW ARTICLE", mk, 4.0)
         _type_keys("First 1-file-4-life entry: plain text I own, zero cloud lock-in. It's time to Vim!")
-        time.sleep(max(0.2, 0.8 * scale)); os.write(master_fd, b"\x1b"); time.sleep(max(0.2, 0.6 * scale))
-        _type_keys(":wq\r"); time.sleep(max(0.4, 1.0 * scale))
-        _type_keys("head -n 11 journal.txt\r"); time.sleep(max(0.25, 2.0 * scale))
+        time.sleep(max(0.08, 0.5 * scale))
+        os.write(master_fd, b"\x1b")
+        time.sleep(max(0.08, 0.4 * scale))
+        mk = len(ansi_buf)
+        _type_keys(":wq\r")
+        _wait_out(prompt_tok, mk, 5.0)
         if not local_only:
-            speak_on_honeybot("Your life just changed: one plain-text journal on your own disk forever. Returning now to Storytime.", dry_run=False)
-        _type_keys("exit\r"); proc.wait(timeout=8)
+            speak_on_honeybot("Now watch: delete the sunpug folder and reinstall anytime. Only disposable caches vanish; your journal stays safe.", dry_run=False)
+        mk = len(ansi_buf)
+        _type_keys("rm -rf ~/sunpug && test ! -d ~/sunpug && printf 'SUNPUG_%s\\n' GONE\r")
+        rm_logged = _wait_out(b"SUNPUG_GONE", mk, 4.0)
+        _wait_out(prompt_tok, mk, 4.0)
+        mk = len(ansi_buf)
+        _type_keys("curl -fsSL https://" + "sunpug.io | bash\r")
+        _wait_out(prompt_tok, mk, 4.0)
+        mk = len(ansi_buf)
+        _type_keys("head -n 11 ~/journal/journal.txt\r")
+        _wait_out(prompt_tok, mk, 4.0)
+        time.sleep(max(0.1, 1.5 * scale))
+        _type_keys("exit\r")
+        try:
+            proc.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -1334,7 +1404,9 @@ def run_ytvim_demo(
         if not local_only:
             run_ytvim("stop", dry_run=False)
         j_txt = j_path.read_text(encoding="utf-8", errors="replace") if j_path.is_file() else ""
-        shutil.rmtree(td, ignore_errors=True)
+        sp_reborn = (sp_dir / ".door").is_file()
+        if own_tmp:
+            shutil.rmtree(home_d, ignore_errors=True)
     cast_str = ""
     if cast_out is not None:
         cp = Path(cast_out).expanduser()
@@ -1342,7 +1414,7 @@ def run_ytvim_demo(
         hdr = json.dumps({"version": 2, "width": cols, "height": rows, "timestamp": int(time.time()), "title": "Sun Pug: It's Time to Vim"})
         cp.write_text("\n".join([hdr, *(json.dumps(ev) for ev in cast_events)]) + "\n", encoding="utf-8")
         cast_str = str(cp)
-    return {"ok": ("It's time to Vim!" in j_txt), "journal_text": j_txt, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
+    return {"ok": ("It's time to Vim!" in j_txt and rm_logged and sp_reborn), "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
 def run_ytvim(
