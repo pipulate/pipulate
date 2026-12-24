@@ -2,37 +2,42 @@
 # The installer behind pipulate.com, npvg.org, qamy.ai, levinix.org, sunpug.io, guerillatech.com, rfc9110.org and rfc9111.io
 # ==========================================================================================================================
 #
-# You are reading this because you piped this address to less instead of bash.
-# Whether you arrived from the 24/7 Live Observatory quest or an enterprise
-# architecture review, inspecting source before execution is Step 1.
+# WELCOME (IF YOU ARE BRAND NEW TO THE COMMAND LINE):
+# Nothing is running yet, and nothing has touched your hard drive.
+# Adding `| less` at the end of the command line opened this plain-text file
+# inside a read-only viewing window so you can read before anything happens:
+#      j / k = move down / up one line (the same keys used in the vim editor)
+#      d / u = move half a screen down / up
+#      /     = search for any word in this file
+#      q     = step right back out to the command line, computer untouched
 #
-# Cloud vendor culture trains developers to run uninspected `curl ... | sudo bash`.
-# Ken Thompson warned in 1984 ("Reflections on Trusting Trust") that you cannot
-# trust what you cannot inspect, and Richard Stallman (RMS) argued that builders
-# must own, read, and run their tools in plain source rather than renting black
-# boxes. Piping to Unix `less` is that airlock—nothing has executed and zero
-# bytes have touched disk:
-#      j / k = scroll down / up one line
-#      d / u = half-page down / up
-#      /     = search this script
-#      q     = quit cleanly, leaving your machine untouched
+# What happens if you later run this with `| bash` instead of `| less`:
+#   - It unpacks one self-contained workshop folder into your home directory
+#     (for example `~/sunpug`), needs no admin password when Nix is present,
+#     and removes cleanly anytime with one command: `rm -rf ~/sunpug`.
+#   - Inside that window, plain words unlock durable skills you own outright:
+#       journal = open one private plain-text notebook for life in Neovim
+#       optics  = see what AI crawlers actually read on any website in 10s
+#       stories = listen to the 3-voice audio story loop from the command line
 #
-# LINEAGE & ARCHITECTURE — SUN PUG (PORTABLE POSIX + NIX WORKSHOP):
-# Created by Mike Levin (mikelev.in — POSIX & edge-systems architect). Licensed under AGPL-3.0-or-later:
-# 1. Unix Pipes (Thompson / McIlroy): Plain-text files and small CLI tools
-#    composing cleanly over stdin, stdout, and stderr—zero opaque cloud Canvas.
-# 2. Why Nix Flakes Instead of GNU Guix: While GNU Guix carries the pure Scheme
-#    free-software torch on Linux, real-world builders and engineering teams span
-#    macOS (Apple Silicon & Intel), Linux, and Windows WSL2. Nix Flakes give Mac,
-#    Linux, and WSL machines one deterministic derivation graph today.
-# 3. For Apprentices & Builders (The Game): Hydrates a local-first AI-Readiness
-#    workshop (`walk`, `prompt`/`context`/`compile`, `911 LLM Optics`) that pairs
-#    with the portable book archive at mikelev.in/brain.zip.
-# 4. For CTOs & Principal Engineers: Unprivileged reference harness (`~/<door>`,
-#    zero `sudo` when Nix is present, clean `rm -rf` removal) for IETF RFC 9110
-#    Section 12 (`Accept: text/markdown`), RFC 9111 (`Vary: Accept` bimodal edge
-#    caching), ADNS / Cloudflare O2O wire telemetry, and SHA-256 Flight Data
-#    Recorder (`qamy.ai`) deeds—retiring $15k/mo headless Chromium farms.
+# FOR SECURITY, DEVOPS, & ARCHITECTURE REVIEWERS (50 YEARS OF LINDY BEDROCK):
+# Created by Mike Levin (mikelev.in). Free Software under AGPL-3.0-or-later.
+# Before dismissing a plain-text bootstrap in favor of opaque container layers
+# or rented SaaS wrappers, check the half-century primary-source lineage here:
+# 1. Inspectable Source Over Black Boxes (Ken Thompson, 1984, "Reflections on
+#    Trusting Trust"; Doug McIlroy's 1973 Unix pipes; Richard Stallman's plain-
+#    source freedom): a ~350-line script audited in `less` plus a hash-pinned
+#    `flake.lock` (Eelco Dolstra's Nix Flakes across Linux, macOS, and WSL2,
+#    chosen over Linux-only GNU Guix for cross-platform parity) exposes every
+#    dependency that an uninspected `docker pull` or `sudo` agent hides.
+# 2. Digital Longevity (Vint Cerf's "Digital Vellum" warning & the Lindy Effect):
+#    UTF-8 text files, 1976 `vi` home-row muscle memory, and local `git` history
+#    remain readable decades after proprietary cloud dashboards sunset.
+# 3. Ratified Web Semantics Over Pre-Render Tax (Roy Fielding, Mark Nottingham,
+#    and Julian Reschke — IETF RFC 9110 Section 12 Content Negotiation
+#    `Accept: text/markdown` & RFC 9111 Section 4.1 `Vary: Accept` caching):
+#    reference harness for bimodal Edge Markdown, chained-DNS / Cloudflare O2O
+#    origin logs, and SHA-256 `qamy.ai` archives—retiring $15k/mo browser farms.
 #
 # RETAINED ADVISORY & CONTACT:
 # Advising infrastructure and search leadership on RFC 9110 edge deployment.
