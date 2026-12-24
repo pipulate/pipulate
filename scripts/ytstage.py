@@ -943,6 +943,8 @@ def run_ytapp(
             "        p.write_text(json.dumps(d), encoding='utf-8')\n"
             "        if d.get('paid') or str(d.get('tier', '')).lower() == 'paid' or float(d.get('amount_usd') or 0) >= 250:\n"
             "            print('PAID_SLOT=1')\n"
+            "        if str(d.get('demo', '')).lower() in ('vim', 'optics'):\n"
+            "            print('DEMO_MODE=' + str(d.get('demo', '')).lower())\n"
             "        print('CLAIMED')\n"
         )
         idle_polls = 0
@@ -1020,6 +1022,14 @@ def run_ytapp(
                             continue
                         q_qs = f"&url={quote(str(q_item['url']), safe='')}" if (q_item and q_item.get("url")) else ""
                         is_paid_slot = ("PAID_SLOT=1" in chk_out) or (str((q_item or {}).get("tier", "")).lower() == "paid")
+                        if q_item is None and not is_paid_slot:
+                            demo_pick = "vim" if "DEMO_MODE=vim" in chk_out else ("optics" if "DEMO_MODE=optics" in chk_out else _next_stage_break_demo())
+                            if demo_pick == "vim":
+                                print("🎹 [STAGE ROTATION] Ambient break -> 'It's Time to Vim!' 1-file-4-life demo on Honeybot :10.0...", flush=True)
+                                vres = run_ytvim_demo(dry_run=False, local_only=False, fast=False, pause_audio=pause_audio)
+                                if watch_once:
+                                    return 0 if vres.get("ok") else 1
+                                continue
                         sub_u = f"/optics_workflow?demo=1{'&paid=1' if is_paid_slot else ''}{q_qs}"
                         if q_item and q_item.get("domain"):
                             pf_t = (q_item.get("preflight_title") or "")[:60]
@@ -1335,9 +1345,20 @@ def run_ytvim_demo(
     return {"ok": ("It's time to Vim!" in j_txt), "journal_text": j_txt, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
-def run_ytvim(action: str, say_text: str = "", dry_run: bool = False, pause_audio: bool = True) -> int:
+def run_ytvim(
+    action: str,
+    say_text: str = "",
+    dry_run: bool = False,
+    pause_audio: bool = True,
+    local_only: bool = False,
+    fast: bool = False,
+    cast_out: Path | None = None,
+) -> int:
     if action == "say":
         return speak_on_honeybot(say_text, dry_run=dry_run)
+    if action == "demo":
+        res = run_ytvim_demo(dry_run=dry_run, local_only=local_only, fast=fast, pause_audio=pause_audio, cast_out=cast_out)
+        return 0 if res.get("ok") else 1
 
     if dry_run:
         print(
@@ -1366,7 +1387,13 @@ def run_ytvim(action: str, say_text: str = "", dry_run: bool = False, pause_audi
 
     if action == "stop":
         stop_script = (
-            "import pathlib, subprocess\n"
+            "import json, pathlib, subprocess\n"
+            f"sp = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
+            "if sp.is_file():\n"
+            "    try:\n"
+            "        sp.write_text(json.dumps({'state': 'done'}), encoding='utf-8')\n"
+            "    except Exception:\n"
+            "        pass\n"
             "subprocess.run(['pkill', '-f', 'HONEYBOT_LIVE_VIM'], check=False)\n"
             f"pathlib.Path({VIM_ANSI_FIFO!r}).unlink(missing_ok=True)\n"
             + REMOTE_RESUME_SNIPPET
@@ -1457,6 +1484,9 @@ def main() -> int:
     parser.add_argument("--wait", action="store_true", help="Wait for Ghost Driver to seal a fresh optics_deed.zip, then auto-stop and release port 15001.")
     parser.add_argument("--wait-timeout", type=int, default=180, help="Max seconds to wait for Ghost Driver completion under --wait (default: 180).")
     parser.add_argument("--once", action="store_true", help="Check once and exit when running watch-breaks.")
+    parser.add_argument("--local-only", action="store_true", help="Run ytvim demo locally in pty without opening Honeybot :10.0.")
+    parser.add_argument("--fast", action="store_true", help="Accelerate ytvim demo typing cadence for preflight tests.")
+    parser.add_argument("--cast-out", type=Path, default=None, help="Optional asciinema v2 .cast output file for Video Factory.")
     parser.add_argument("--dry-run", action="store_true", help="Verify stage command routing without side effects.")
     parsed = parser.parse_args()
 
@@ -1470,7 +1500,7 @@ def main() -> int:
         for token in parsed.args:
             low = token.strip().lower()
             if low in (
-                "start", "stop", "status", "kill", "heal-worktree", "sync",
+                "start", "stop", "status", "demo", "kill", "heal-worktree", "sync",
                 "watch-breaks", "watch", "daemon", "watch-daemon", "watch-start",
                 "restart-daemon", "ensure-daemon", "watch-stop", "watch-status", "watch-log",
             ):
@@ -1503,6 +1533,9 @@ def main() -> int:
         say_text=say_text,
         dry_run=parsed.dry_run,
         pause_audio=not parsed.keep_audio,
+        local_only=parsed.local_only,
+        fast=parsed.fast,
+        cast_out=parsed.cast_out,
     )
 
 
