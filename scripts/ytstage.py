@@ -20,9 +20,14 @@ import fcntl
 import json
 from pathlib import Path
 import os
+import pty
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import termios
+import threading
 import time
 from urllib.parse import quote
 import urllib.request
@@ -87,6 +92,31 @@ OPTICS_SLOT_FILE = "/tmp/honeybot_optics_slot.json"
 YTBREAKS_TMUX_SESSION = "ytbreaks"
 YTBREAKS_LOG_FILE = "/tmp/ytbreaks.log"
 PAID_DEED_WINDOW_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
+STAGE_ROTATION_FILE = Path.home() / ".config" / "pipulate" / "stage_rotation.json"
+STAGE_DEMO_ROTATION = ("optics", "vim")
+
+
+def _next_stage_break_demo(rotation_path: Path = STAGE_ROTATION_FILE) -> str:
+    """Return the next ambient station-break demo ('optics' or 'vim') and advance 0600 rotation state."""
+    rp = Path(rotation_path).expanduser()
+    idx = 0
+    try:
+        if rp.is_file():
+            idx = int(json.loads(rp.read_text(encoding="utf-8")).get("next_idx", 0))
+    except Exception:
+        idx = 0
+    choice = STAGE_DEMO_ROTATION[idx % len(STAGE_DEMO_ROTATION)]
+    try:
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = rp.with_suffix(".json.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"next_idx": (idx + 1) % len(STAGE_DEMO_ROTATION), "last_demo": choice}, fh)
+            fh.write("\n")
+        tmp.replace(rp)
+    except OSError:
+        pass
+    return choice
 
 
 def _finalize_stage_deed_zip(
@@ -1190,6 +1220,119 @@ def run_ytapp(
             print("   • Speak live stage commentary : ytapp say \"Watch Ghost Driver audit RFC 9110!\"")
             print("   • Return stream to Observatory: ytapp stop")
     return res.returncode
+
+
+def run_ytvim_demo(
+    dry_run: bool = False, local_only: bool = False, fast: bool = False, pause_audio: bool = True, cast_out: Path | None = None
+) -> dict:
+    """Run the 'It's Time to Vim!' pty player-piano demo (locally or punched onto Honeybot :10.0)."""
+    repo_root = Path(__file__).resolve().parents[1]
+    init_lua, install_sh = repo_root / "init.lua", repo_root / "assets" / "installer" / "install.sh"
+    if dry_run:
+        print(f"🎬 [DRY RUN] ytvim demo | local_only={local_only} | fast={fast} | cast_out={cast_out}")
+        return {"ok": True, "dry_run": True, "journal_text": "", "ansi_bytes": 0, "cast_file": ""}
+    rows, cols, ssh_pipe = 30, 100, None
+    if not local_only:
+        sz_f = "/tmp/ytvim.size"
+        r_prep = (
+            f"import os, pathlib, subprocess, time\n{REMOTE_PAUSE_SNIPPET}\nenv = os.environ.copy()\n"
+            'env["PATH"] = "/etc/profiles/per-user/mike/bin:/home/mike/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin:" + env.get("PATH", "")\n'
+            f'env["DISPLAY"] = ":10.0"\n_pause_honeybot_stage(pause_audio={pause_audio!r})\n'
+            'subprocess.run(["pkill", "-f", "HONEYBOT_LIVE_VIM"], check=False)\n'
+            f"pathlib.Path({VIM_ANSI_FIFO!r}).write_text('\\033[2J\\033[H', encoding='utf-8')\n"
+            f"proc = subprocess.Popen(['alacritty', '--title', 'HONEYBOT_LIVE_VIM', '-o', 'window.startup_mode=\"Fullscreen\"', '-o', 'font.size=18.0', '-e', 'bash', '-c', 'sleep 0.45; stty size > {sz_f} 2>/dev/null || true; tail -f -c +1 {VIM_ANSI_FIFO}'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+            'pathlib.Path("/tmp/honeybot_weebo_active").write_text(str(proc.pid), encoding="utf-8")\n'
+            'time.sleep(0.7); subprocess.run(["wmctrl", "-r", "HONEYBOT_LIVE_VIM", "-b", "add,fullscreen,above"], env=env, check=False); time.sleep(0.25)\n'
+            f"print(pathlib.Path({sz_f!r}).read_text(encoding='utf-8').strip() if pathlib.Path({sz_f!r}).is_file() else '30 100')\n"
+        )
+        prep = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, "python3", "-"], input=r_prep, capture_output=True, text=True, check=False)
+        if prep.returncode != 0:
+            return {"ok": False, "error": "honeybot_stage_failed", "journal_text": "", "ansi_bytes": 0, "cast_file": ""}
+        sp_sz = (prep.stdout or "").strip().splitlines()[-1].split() if (prep.stdout or "").strip() else []
+        if len(sp_sz) == 2 and all(x.isdigit() for x in sp_sz):
+            rows, cols = max(20, int(sp_sz[0])), max(72, int(sp_sz[1]))
+        ssh_pipe = subprocess.Popen(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, f"cat >> {VIM_ANSI_FIFO}"], stdin=subprocess.PIPE)
+    scale, td = (0.04 if fast else 1.0), Path(tempfile.mkdtemp(prefix="sunpug_vim_demo_"))
+    work_d = td / "sunpug"
+    work_d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    j_path, rc_path = work_d / "journal.txt", td / "demo_bashrc"
+    os.close(os.open(str(j_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    rc_path.write_text(
+        'export PS1="\\[\\033[1;32m\\](nix) sunpug $\\[\\033[0m\\] " LESS="-R"\n'
+        f"curl() {{ cat {str(install_sh)!r}; }}\n"
+        f"journal() {{ nvim -i NONE -n -u {str(init_lua)!r} {str(j_path)!r}; }}\n"
+        "clear\n", encoding="utf-8",
+    )
+    master_fd, slave_fd = pty.openpty()
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    c_env = {**os.environ, "TERM": "xterm-256color", "LESS": "-R", "PIPULATE_ROOT": str(repo_root)}
+    proc = subprocess.Popen(["bash", "--rcfile", str(rc_path), "-i"], cwd=str(work_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
+    os.close(slave_fd)
+    ansi_buf, cast_events, t0 = bytearray(), [], time.monotonic()
+    def _drain() -> None:
+        while True:
+            try:
+                chunk = os.read(master_fd, 4096)
+                if not chunk:
+                    break
+                ansi_buf.extend(chunk)
+                if cast_out is not None:
+                    cast_events.append([round(time.monotonic() - t0, 4), "o", chunk.decode("utf-8", errors="replace")])
+                if ssh_pipe and ssh_pipe.stdin:
+                    ssh_pipe.stdin.write(chunk); ssh_pipe.stdin.flush()
+            except OSError:
+                break
+    rd_th = threading.Thread(target=_drain, daemon=True)
+    rd_th.start()
+    def _type_keys(s: str, delay: float = 0.045) -> None:
+        for ch in s:
+            os.write(master_fd, ch.encode("utf-8")); time.sleep(max(0.002, delay * scale))
+    j_txt = ""
+    try:
+        time.sleep(max(0.25, 0.7 * scale))
+        if not local_only:
+            speak_on_honeybot("It's time to Vim. First, inspect Sun Pug dot I O in less with J and K before running a single line.", dry_run=False)
+        _type_keys("curl -fsSL https://" + "sunpug.io | less\r"); time.sleep(max(0.3, 1.1 * scale))
+        for k_ch in ("j", "j", "j", "k", "q"):
+            os.write(master_fd, k_ch.encode("ascii")); time.sleep(max(0.06, 0.45 * scale))
+        if not local_only:
+            speak_on_honeybot("Now type one plain word, journal, press backslash J, and write your first private one-file-for-life note in Neovim.", dry_run=False)
+        _type_keys("journal\r"); time.sleep(max(0.55, 1.4 * scale))
+        os.write(master_fd, b"\\j"); time.sleep(max(0.3, 0.9 * scale))
+        _type_keys("First 1-file-4-life entry: plain text I own, zero cloud lock-in. It's time to Vim!")
+        time.sleep(max(0.2, 0.8 * scale)); os.write(master_fd, b"\x1b"); time.sleep(max(0.2, 0.6 * scale))
+        _type_keys(":wq\r"); time.sleep(max(0.4, 1.0 * scale))
+        _type_keys("head -n 11 journal.txt\r"); time.sleep(max(0.25, 2.0 * scale))
+        if not local_only:
+            speak_on_honeybot("Your life just changed: one plain-text journal on your own disk forever. Returning now to Storytime.", dry_run=False)
+        _type_keys("exit\r"); proc.wait(timeout=8)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+        rd_th.join(timeout=2.0)
+        if ssh_pipe:
+            try:
+                if ssh_pipe.stdin:
+                    ssh_pipe.stdin.close()
+                ssh_pipe.wait(timeout=4)
+            except Exception:
+                ssh_pipe.kill()
+        if not local_only:
+            run_ytvim("stop", dry_run=False)
+        j_txt = j_path.read_text(encoding="utf-8", errors="replace") if j_path.is_file() else ""
+        shutil.rmtree(td, ignore_errors=True)
+    cast_str = ""
+    if cast_out is not None:
+        cp = Path(cast_out).expanduser()
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        hdr = json.dumps({"version": 2, "width": cols, "height": rows, "timestamp": int(time.time()), "title": "Sun Pug: It's Time to Vim"})
+        cp.write_text("\n".join([hdr, *(json.dumps(ev) for ev in cast_events)]) + "\n", encoding="utf-8")
+        cast_str = str(cp)
+    return {"ok": ("It's time to Vim!" in j_txt), "journal_text": j_txt, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
 def run_ytvim(action: str, say_text: str = "", dry_run: bool = False, pause_audio: bool = True) -> int:
