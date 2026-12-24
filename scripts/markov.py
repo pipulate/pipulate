@@ -563,15 +563,17 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     cur_states = (connected + [k for k in raw_pool if k not in connected])[:4]
 
     cur_pool_lower = {k.lower() for k in raw_pool}
-    # Aggregate 1st-order predictions from current article's top keywords
+    # Aggregate 1st-order predictions with Dirichlet prior smoothing + recurrent-state floor
+    min_topic_hits = 2 if total_recs >= 6 else 1
     next_candidates: Counter = Counter()
     for st in cur_states:
         row = trans_1.get(st, Counter())
         row_total = sum(row.values())
         if row_total > 0:
+            denom = row_total + 8.0
             for target_st, cnt in row.items():
-                if target_st.lower() not in cur_pool_lower and not _is_internal_artifact(target_st):
-                    next_candidates[target_st] += cnt / row_total
+                if topic_counts[target_st] >= min_topic_hits and target_st.lower() not in cur_pool_lower and not _is_internal_artifact(target_st):
+                    next_candidates[target_st] += cnt / denom
 
     # HitTail "Step Into Traffic" Bridges: connected to current state, high corpus weight,
     # not visited in the last 8 articles
@@ -1367,12 +1369,13 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
                     trans_1[a][b] += 2
     cur_rec, total_n = records[-1], len(records)
     raw_pool = list(dict.fromkeys([*cur_rec["kws"], *cur_rec["subs"]]))
+    min_th = 2 if total_n >= 6 else 1
     cur_states, cur_low, next_c = ([k for k in raw_pool if topic_counts[k] >= 2 and trans_1.get(k)] + raw_pool)[:4], {k.lower() for k in raw_pool}, Counter()
     for st in cur_states:
         rt = sum(trans_1[st].values())
         for tgt, cnt in (trans_1[st].items() if rt > 0 else ()):
-            if tgt.lower() not in cur_low and not _is_internal_artifact(tgt):
-                next_c[tgt] += cnt / rt
+            if topic_counts[tgt] >= min_th and tgt.lower() not in cur_low and not _is_internal_artifact(tgt):
+                next_c[tgt] += cnt / (rt + 8.0)
     bridges = sorted(((sc * math.log2(1 + topic_counts[t]) * min(3.0, ((total_n - 1) - last_idx.get(t, 0)) / 10.0), (total_n - 1) - last_idx.get(t, 0), topic_counts[t], t) for t, sc in next_c.items() if ((total_n - 1) - last_idx.get(t, 0)) >= 8 and topic_counts[t] >= 3), reverse=True)[:top_k]
     rec_w, pri_w = (records[-30:], records[-120:-30]) if total_n > 30 else (records, [])
     rc_c, pr_c = Counter(k for r in rec_w for k in r["kws"]), Counter(k for r in pri_w for k in r["kws"])
