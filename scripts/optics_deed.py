@@ -4,10 +4,12 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -131,8 +133,109 @@ def enqueue_optics_request(
     return {"ok": True, "domain": host, "queued": True, "position": len(items)}
 
 
-def pop_next_optics_request(queue_path: Path = OPTICS_QUEUE_FILE) -> dict | None:
-    """Pop and return the oldest queued 911 Optics request from ~/.config/pipulate/optics_queue.json."""
+def _is_global_resolved_host(host: str) -> bool:
+    """Resolve host via DNS and verify every returned IP is globally routable (anti-SSRF)."""
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        return bool(infos) and all(
+            ipaddress.ip_address(str(i[4][0]).split("%", 1)[0]).is_global for i in infos
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _screen_optics_html_head(
+    html_head: str, headers: dict, blocklist_path: Path = BLOCKLIST_FILE
+) -> tuple[bool, str, str]:
+    """Screen HTTP headers and HTML <head> (<title> & rating/meta tags) against adult/blocklist rules."""
+    ct_low = str(headers.get("content-type") or "").lower()
+    if ct_low and not any(t in ct_low for t in ("text/html", "application/xhtml", "text/plain", "text/markdown")):
+        return (False, "", "non_document_content_type")
+    rating_hdr = str(headers.get("rating") or "").lower()
+    if "rta-5042-1996-1400-1577-rta" in rating_hdr or rating_hdr.strip() in ("adult", "mature", "restricted"):
+        return (False, "", "adult_rating_header")
+    soup = BeautifulSoup(html_head or "", "html.parser")
+    title = " ".join((soup.title.get_text(" ", strip=True) if soup.title else "").split())[:200]
+    meta_parts = [title]
+    for m_tag in soup.find_all("meta"):
+        m_name = str(m_tag.get("name") or m_tag.get("property") or m_tag.get("http-equiv") or "").strip().lower()
+        m_val = str(m_tag.get("content") or "").strip()
+        m_low = m_val.lower()
+        if m_name == "rating" and (
+            "rta-5042-1996-1400-1577-rta" in m_low or m_low in ("adult", "mature", "restricted", "18+")
+        ):
+            return (False, title, "adult_rating_meta")
+        if m_name in ("description", "keywords", "og:title", "twitter:title") and m_val:
+            meta_parts.append(m_val[:300])
+    screen_low = " ".join(meta_parts).lower()
+    words = set(re.findall(r"[a-z0-9]+", screen_low))
+    bp = ensure_optics_blocklist(blocklist_path)
+    try:
+        entries = [ln.strip().lower() for ln in bp.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.startswith(".") or "." in entry:
+            continue
+        if " " in entry:
+            if re.search(r"\b" + r"\s+".join(re.escape(p) for p in entry.split()) + r"\b", screen_low):
+                return (False, title, "title_blocklist_phrase")
+        elif len(entry) <= 5:
+            if entry in words:
+                return (False, title, "title_blocklist_word")
+        elif entry in words or entry in screen_low:
+            return (False, title, "title_blocklist_term")
+    return (True, title, "")
+
+
+def preflight_optics_title(
+    raw_url_or_domain: str,
+    blocklist_path: Path = BLOCKLIST_FILE,
+    timeout: float = 4.0,
+    max_bytes: int = 32768,
+    transport: httpx.BaseTransport | None = None,
+    check_dns: bool = True,
+) -> dict:
+    """Fast, bounded HTTP <head>/<title> control-rod preflight for on-air 911 Optics targets."""
+    host, err = validate_public_optics_domain(raw_url_or_domain, blocklist_path=blocklist_path)
+    if err or not host:
+        return {"ok": False, "safe": False, "domain": "", "final_url": "", "title": "", "status": 0, "reason": err or "invalid"}
+    hop_url = _norm_url(raw_url_or_domain) if str(raw_url_or_domain).lower().startswith(("http://", "https://")) else f"https://{host}/"
+    hdrs_in = {"User-Agent": "SunPug-911-Optics-Preflight/1.0", "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}
+    try:
+        with httpx.Client(follow_redirects=False, timeout=timeout, transport=transport) as client:
+            for _ in range(5):
+                hop_h, hop_err = validate_public_optics_domain(hop_url, blocklist_path=blocklist_path)
+                if hop_err or not hop_h:
+                    return {"ok": False, "safe": False, "domain": host, "final_url": hop_url, "title": "", "status": 0, "reason": f"redirect_blocked:{hop_err or 'invalid'}"}
+                if check_dns and not _is_global_resolved_host(hop_h):
+                    return {"ok": False, "safe": False, "domain": host, "final_url": hop_url, "title": "", "status": 0, "reason": "dns_non_global_or_unresolvable"}
+                with client.stream("GET", hop_url, headers=hdrs_in) as resp:
+                    status, hdrs = int(resp.status_code), {k.lower(): v for k, v in resp.headers.items()}
+                    if 300 <= status < 400 and hdrs.get("location"):
+                        hop_url = urljoin(str(resp.url), hdrs["location"])
+                        continue
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes():
+                        if chunk:
+                            buf.extend(chunk[: max(0, max_bytes - len(buf))])
+                        if len(buf) >= max_bytes or b"</head>" in buf.lower():
+                            break
+                    safe, title, reason = _screen_optics_html_head(buf.decode("utf-8", errors="replace"), hdrs, blocklist_path=blocklist_path)
+                    return {"ok": safe, "safe": safe, "domain": host, "final_url": str(resp.url), "title": title, "status": status, "reason": reason}
+        return {"ok": False, "safe": False, "domain": host, "final_url": hop_url, "title": "", "status": 0, "reason": "too_many_redirects"}
+    except Exception as exc:
+        return {"ok": False, "safe": False, "domain": host, "final_url": hop_url, "title": "", "status": 0, "reason": f"unreachable:{type(exc).__name__}"}
+
+
+def pop_next_optics_request(
+    queue_path: Path = OPTICS_QUEUE_FILE,
+    preflight: bool = False,
+    blocklist_path: Path = BLOCKLIST_FILE,
+    transport: httpx.BaseTransport | None = None,
+    check_dns: bool = True,
+) -> dict | None:
+    """Pop and return the oldest safe queued 911 Optics request from ~/.config/pipulate/optics_queue.json."""
     qp = Path(queue_path).expanduser()
     if not qp.is_file():
         return None
@@ -142,14 +245,25 @@ def pop_next_optics_request(queue_path: Path = OPTICS_QUEUE_FILE) -> dict | None
             return None
     except Exception:
         return None
-    head = items.pop(0)
+    chosen = None
+    while items:
+        cand = items.pop(0)
+        if not isinstance(cand, dict):
+            continue
+        if not preflight:
+            chosen = cand
+            break
+        pf = preflight_optics_title(cand.get("url") or cand.get("domain", ""), blocklist_path=blocklist_path, transport=transport, check_dns=check_dns)
+        if pf.get("safe"):
+            chosen = {**cand, "preflight_title": pf.get("title", ""), "preflight_status": pf.get("status", 0)}
+            break
     tmp_p = qp.with_suffix(".json.tmp")
     fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(items, f, indent=2)
         f.write("\n")
     tmp_p.replace(qp)
-    return head if isinstance(head, dict) else None
+    return chosen
 
 
 def prune_expired_deeds(out_dir: Path, window_sec: int = PAID_RETENTION_SEC, now_ts: float | None = None) -> list[str]:
@@ -346,6 +460,7 @@ def main() -> int:
     ap.add_argument("url", nargs="?", default="", help="Target domain or URL to audit (prompts interactively if omitted)")
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Output folder (default: off-git ~/.local/share/pipulate/optics_deeds)")
     ap.add_argument("--wire-only", action="store_true", help="Fast HTTP wire/RFC 9110/JSON-LD audit without launching headless Chrome")
+    ap.add_argument("--preflight", action="store_true", help="Run fast anti-SSRF + <head>/<title> broadcast safety preflight only")
     ap.add_argument("--json-summary", action="store_true", help="Print compact JSON receipt")
     args = ap.parse_args()
     target = (args.url or "").strip()
@@ -359,6 +474,10 @@ def main() -> int:
         if not target:
             ap.print_help()
             return 0
+    if args.preflight:
+        pf = preflight_optics_title(target)
+        print(json.dumps(pf, indent=2 if not args.json_summary else None))
+        return 0 if pf.get("safe") else 1
     res = run_audit(target, args.out_dir.expanduser(), wire_only=args.wire_only)
     if args.json_summary:
         print(json.dumps({k: res[k] for k in ("target_url", "grade", "score", "rfc9110_markdown_negotiated", "rfc9111_vary_accept", "llms_txt_live", "deed_zip")}))
