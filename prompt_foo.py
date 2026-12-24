@@ -1036,6 +1036,67 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
 
 _BEFORE_PROBE_HEAD_RE = re.compile(r"^(?:\*\*1:[ \t]*BEFORE\*\*|#{2,4}[ \t]*1:[ \t]*BEFORE\b)", re.IGNORECASE)
 _AI_TURN_HEAD_RE = re.compile(rf"^{_AI_SPEAKER_PAT}")
+_CAR_METER_BLOCKS_RE = re.compile(r"📏 Car meter:\s*\d+/\d+\s*file\(s\),\s*(\d+)/\d+\s*block\(s\)")
+_APPLIED_TARGET_RE = re.compile(
+    r"✅ (?:DETERMINISTIC PATCH APPLIED: Successfully mutated|WHOLE-FILE WRITE: (?:CREATED|OVERWROTE)|PATCH ALREADY APPLIED:)\s*'([^']+)'"
+)
+
+
+def find_partial_patch_train(prompt_text: str) -> Optional[Dict[str, object]]:
+    """Detect when the latest AI turn emitted more patch blocks than subsequent `app` receipts applied."""
+    lines = prompt_text.splitlines(keepends=True)
+    n, is_delim, in_fence = len(lines), [False] * len(lines), [False] * len(lines)
+    in_f, f_ch, f_len = False, "", 0
+    for idx, raw in enumerate(lines):
+        s = raw.rstrip("\r\n")
+        if not in_f:
+            if (m := _FENCE_OPEN_RE.match(s)) and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                is_delim[idx], in_f, f_ch, f_len = True, True, m.group(1)[0], len(m.group(1))
+        elif re.match(rf"^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$", s):
+            is_delim[idx], in_f, f_ch, f_len = True, False, "", 0
+        else:
+            in_fence[idx] = True
+    ai_idxs = [k for k in range(n) if not is_delim[k] and not in_fence[k] and _AI_TURN_HEAD_RE.match(lines[k])]
+    if not ai_idxs:
+        return None
+    last_ai = ai_idxs[-1]
+    post_humans = [k for k in range(last_ai + 1, n) if not is_delim[k] and not in_fence[k] and _HUMAN_TURN_BOUNDARY_RE.match(lines[k])]
+    ai_end = post_humans[0] if post_humans else n
+    emitted_blocks, emitted_targets, last_sec_end, kp = 0, [], last_ai, last_ai
+    while kp < ai_end:
+        if not is_delim[kp] and not in_fence[kp] and _AI_PATCHES_HEAD_RE.match(lines[kp]):
+            jp = kp + 1
+            while jp < ai_end and not (
+                not is_delim[jp]
+                and not in_fence[jp]
+                and not re.match(r"^#{3,6}[ \t]+Car\b", lines[jp], re.IGNORECASE)
+                and _PROMPT_SECTION_STOP_RE.match(lines[jp])
+            ):
+                sm = lines[jp].rstrip("\r\n")
+                if _PATCH_BLOCK_OPEN_RE.match(sm):
+                    emitted_blocks += 1
+                elif (in_fence[jp] or (jp + 1 < ai_end and _PATCH_BLOCK_OPEN_RE.match(lines[jp + 1].rstrip("\r\n")))) and (mt := _PATCH_TARGET_RE.match(sm)):
+                    norm_t = os.path.normpath(os.path.expanduser(mt.group(1).strip()))
+                    if norm_t not in emitted_targets:
+                        emitted_targets.append(norm_t)
+                jp += 1
+            last_sec_end = jp
+            kp = jp
+        else:
+            kp += 1
+    if emitted_blocks <= 1:
+        return None
+    tail_txt = "".join(lines[(post_humans[0] if post_humans else last_sec_end) : n])
+    applied_blocks = sum(int(m.group(1)) for m in _CAR_METER_BLOCKS_RE.finditer(tail_txt))
+    if not (0 < applied_blocks < emitted_blocks):
+        return None
+    applied_targets = {os.path.normpath(os.path.expanduser(m.group(1).strip())) for m in _APPLIED_TARGET_RE.finditer(tail_txt)}
+    return {
+        "emitted_blocks": emitted_blocks,
+        "applied_blocks": applied_blocks,
+        "targets": emitted_targets,
+        "untouched_targets": [t for t in emitted_targets if t not in applied_targets],
+    }
 
 
 def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_bytes: int = 4_000) -> Tuple[str, int]:
@@ -3696,6 +3757,13 @@ def main():
         inv_lns = ", ".join(str(ln) for ln, _ in delim_invs[:4])
         inv_more = f" (+{len(delim_invs) - 4} more)" if len(delim_invs) > 4 else ""
         logger.print(f"⚠️  MARKDOWN DELIMITER INVERSION ({prompt_source}): {len(delim_invs)} cross-nested `**` span(s) on line(s) {inv_lns}{inv_more} — run \\f in Neovim before publishing.")
+    if partial_train := find_partial_patch_train(prompt_content):
+        miss_n = int(partial_train["emitted_blocks"]) - int(partial_train["applied_blocks"])
+        untouched_s = f"; untouched target(s): {', '.join(partial_train['untouched_targets'][:3])}" if partial_train["untouched_targets"] else ""
+        logger.print(
+            f"⚠️  PARTIAL PATCH TRAIN ({prompt_source}): latest AI turn emitted {partial_train['emitted_blocks']} patch block(s), "
+            f"but terminal receipts show {partial_train['applied_blocks']} applied ({miss_n} unapplied{untouched_s}) — check for a skipped patch fence."
+        )
     if args.frame == "full" and not args.no_fold_trains:
         compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
