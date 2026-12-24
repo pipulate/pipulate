@@ -24,7 +24,7 @@ AI_PHOOEY_CHOP = r"""#
 
 # --- START STATS ---
 # There are 1,720 already-written articles about this repo at MikeLev.in (Public)
-# Velocity: 13 published in the last 7 days
+# Velocity: 11 published in the last 7 days
 # Markdown negotiated: 6,850 reads (0.33% of all responses)
 # DOM hydration: 19301 trapdoor triggers from 25 non-local IPs (top-N sample, self excluded)
 # Honeybot telemetry fetched 2026-12-24T02:34Z
