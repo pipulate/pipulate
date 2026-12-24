@@ -114,7 +114,11 @@ class PirateRickrollGate:
         if (rng or random).random() >= prob:
             return None
         self.last_triggered_at, self.last_eval_tier = ts, 0
-        top_ip = Counter(e[1] for e in burst).most_common(1)[0][0]
+        raw_ip = str(Counter(e[1] for e in burst).most_common(1)[0][0] or "").strip()
+        if raw_ip.lower().startswith("::ffff:"):
+            raw_ip = raw_ip[7:]
+        v4_p = raw_ip.split(".")
+        top_ip = f"{v4_p[0]}.{v4_p[1]}.*.*" if (len(v4_p) == 4 and all(p.isdigit() for p in v4_p)) else (f"{':'.join([g for g in raw_ip.split(':') if g][:2]) or 'ipv6'}:*:*" if ":" in raw_ip else "unknown-ip")
         top_host = Counter(e[2] for e in burst).most_common(1)[0][0]
         paths = list(dict.fromkeys(e[3].split("?", 1)[0] for e in burst))[:3]
         return {"ts": round(ts, 3), "ip": top_ip, "host": top_host, "paths": paths,
