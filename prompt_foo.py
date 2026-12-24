@@ -785,12 +785,14 @@ def _fence_for(text: str) -> str:
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
 _HUMAN_TURN_BOUNDARY_RE = re.compile(r"^(?:\*\*Me\*\*\s*:|##[ \t]+THE AI-EDIT METHOD\b)")
+_AI_SPEAKER_PAT = r"\*\*(?i:Gemini|Claude|ChatGPT|Grok|Opus|Sonnet|Fable|DeepSeek|Llama|Mistral|Qwen|Ollama|Assistant)\b[^*\n]{0,80}?(?::\*\*|\*\*(?:[ \t]*\([^)\n]{0,80}\))?[ \t]*:)"
+_NOTARY_BEAT_PAT = r"[ \t]*(?:\*\*[0-6][.)][ \t]*(?i:TL;DR|VERIFY|BANK|DANGLING|SEED|CLOSING|NOTARIZE)\*\*|[0-6][.)][ \t]*(?:\*\*)?(?i:TL;DR|VERIFY|BANK|DANGLING|SEED|CLOSING|NOTARIZE)(?:\*\*)?[ \t]*:)"
 _AI_TRAIN_FOLD_HEAD_RE = re.compile(
-    r"^#{2,4}[ \t]*(\(([1245])\)[ \t]*(?:PROBES|BEFORE[ \t]*\(PROBES?\)|NEXT CONTEXT|AFTER[ \t]*\(NEXT CONTEXT\)|PROMPT|(?:EXTERNAL[ \t]+)?DELIVERABLES?))(?!\w)",
+    r"^#{2,4}[ \t]*(\(?([1245])[).][ \t]*(?:PROBES?|BEFORE[ \t]*\(PROBES?\)|NEXT CONTEXT|AFTER[ \t]*\(NEXT CONTEXT\)|PROMPT|(?:EXTERNAL[ \t]+)?DELIVERABLES?))(?!\w)(?:[ \t]*(?:[:—(-][^\r\n]*)?)?[ \t\r]*$",
     re.IGNORECASE,
 )
 _PROMPT_SECTION_STOP_RE = re.compile(
-    r"^(?:#{1,6}[ \t]+\S|\*\*(?:Me|Gemini[^*]*|Claude[^*]*|ChatGPT[^*]*|Human|Operator)\*\*\s*:|\*\*[1-5]:[ \t]*(?:BEFORE|AFTER|CHANGE|PROMPT|DELIVERABLE)\*\*|---[ \t]*$)"
+    rf"^(?:#{{1,6}}[ \t]+\S|\*\*(?:Me|Human|Operator)\*\*\s*:|{_AI_SPEAKER_PAT}|{_NOTARY_BEAT_PAT}|\*\*[1-5]:[ \t]*(?:BEFORE|AFTER|CHANGE|PROMPT|DELIVERABLE)\*\*|---[ \t]*$)"
 )
 _DELIM_INVERSION_RE = re.compile(r"\*\*(?:`[^`\n]+`|[^*\n`])*`[^`\n]{1,80}\*\*`")
 
@@ -923,7 +925,7 @@ def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
 
 _DIFF_META_RE = re.compile(r"^(?:index [0-9a-f]{6,}\.\.[0-9a-f]{6,}|(?:old|new|deleted) (?:file )?mode \d+|similarity index \d+%|rename (?:from|to) |copy (?:from|to) |Binary files |--- (?:/dev/null|a/)|\+\+\+ (?:/dev/null|b/))")
 _AI_PATCHES_HEAD_RE = re.compile(
-    r"^#{2,4}[ \t]*(?:\(?3[.)][ \t]*(?:CHANGES?(?:[ \t]*\(PATCHES\))?|PATCHES)|\(?2[.)][ \t]*BANK)(?!\w)",
+    r"^(?:#{2,4}[ \t]*(?:\(?3[.)][ \t]*(?:CHANGES?(?:[ \t]*\(PATCHES\))?|PATCHES)|\(?2[.)][ \t]*BANK)(?!\w)|[ \t]*(?:\*\*2[.)][ \t]*BANK\*\*[ \t]*:?|\*\*2[.)][ \t]*BANK:[ \t]*\*\*|2[.)][ \t]*\*\*BANK\*\*[ \t]*:|2[.)][ \t]+BANK[ \t]*:))",
     re.IGNORECASE,
 )
 _PATCH_TARGET_RE = re.compile(r"^[ \t]*(?:File|Target):[ \t]*`?([^`\s*]+)`?[ \t]*$", re.IGNORECASE)
@@ -956,7 +958,8 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
                 elif (in_fence[jp] or (jp + 1 < n and _PATCH_BLOCK_OPEN_RE.match(lines[jp + 1].rstrip("\r\n")))) and (mt := _PATCH_TARGET_RE.match(sm)) and mt.group(1).strip() not in t_files:
                     t_files.append(mt.group(1).strip())
                 jp += 1
-            raw_patch_secs.append((kp, jp, t_files, blk_n))
+            if blk_n > 0:
+                raw_patch_secs.append((kp, jp, t_files, blk_n))
             kp = jp
         else:
             kp += 1
@@ -1032,7 +1035,7 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
 
 
 _BEFORE_PROBE_HEAD_RE = re.compile(r"^(?:\*\*1:[ \t]*BEFORE\*\*|#{2,4}[ \t]*1:[ \t]*BEFORE\b)", re.IGNORECASE)
-_AI_TURN_HEAD_RE = re.compile(r"^\*\*(?:Gemini|Claude|ChatGPT|Opus|Sonnet|Assistant)\b[^*]*\*\*\s*:")
+_AI_TURN_HEAD_RE = re.compile(rf"^{_AI_SPEAKER_PAT}")
 
 
 def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_bytes: int = 4_000) -> Tuple[str, int]:
