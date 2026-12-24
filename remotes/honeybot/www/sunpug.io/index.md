@@ -1,9 +1,11 @@
-# SUNPUG.io — Stop Flying Blind: AI-Readiness & First-Party Wire Truth
+# SUNPUG.io — The Screaming Frog of the AI Era: Free AI-Readiness Scorecards & Wire Truth
 
 > **— STOP FLYING BLIND —**
-> **AI-Readiness & First-Party Wire Truth** *(In the sky, never trapped in the cloud—zero vendor dogma.)*
+> **The Screaming Frog of the AI Era — Free AI-Readiness Scorecards & First-Party Wire Truth**
+> - **🎧 Phone Binge · 3-Voice Podcast Loop:** [Listen at /stories/](/stories/) · [Podcast RSS](/stories/podcast.xml)
+> - **📦 Zero-Install Book Archive ("CD-ROM" for Your AI):** [Download /brain.zip](/brain.zip)
 
-Client-side JavaScript analytics miss non-browser AI crawlers, zero-click search portals starve organic clicks, and decoy rankings poison third-party scrapers. **Sun Pug** (`sunpug.io`) restores checkable first-party wire truth—pairing one-page **911 LLM Optics** AI-readiness audits and bimodal **RFC 9110** Markdown delivery with an auditable local workbench you run on your own hardware.
+Google Analytics, Search Console, and Adobe Analytics go blind when ChatGPT, Claude, Perplexity, and zero-click AI Overviews read your site without firing client-side JavaScript tags. **SUNPUG.io** (`sunpug.io`) gives you instant, checkable **911 LLM Optics** AI-Readiness scorecards and **RFC 9110** Edge-Markdown verification from an owned local workbench—no cloud lock-in, no five-figure pre-render tax.
 
 Good engineering governance never pipes an uninspected script into a shell. Before provisioning anything, audit the entire bootstrap contract in your terminal pager.
 
@@ -19,7 +21,7 @@ When you have verified the contract and are ready to provision the workspace:
 
 ## What Is a Software Von Neumann Probe? (SVNPvg -> SUNPug)
 
-John von Neumann described a self-contained probe engineered to land on raw substrate and build a complete operational facility from local resources. A **Software Von Neumann Probe** (`SVNP`) does the same on any host machine: a single auditable text script that bootstraps a reproducible engineering workbench on the durable four-letter bedrock of **Nix, Python, vim, and git** (`NPvg`). Overlap the shared `NP` (`SVNP` + `NPvg` -> `SVNPvg`) and vocalize the Classical Latin `V`s as `U`s to get **SUNPug** (`sunpug.io`)—taxonomic name ***Xenopug levinix*** (created by POSIX & edge-systems architect Mike Levin; unrelated to the Tufts Xenobots biology lab, named with a nod to self-replicating organisms and Frank the Pug).
+John von Neumann described a self-contained probe engineered to land on raw substrate and build a complete operational facility from local resources. A **Software Von Neumann Probe** (`SVNP`) does the same on any host machine: a single auditable text script that bootstraps a reproducible engineering workbench on the durable four-letter bedrock of **Nix, Python, vim, and git** (`NPvg`). Overlap the shared `NP` (`SVNP` + `NPvg` -> `SVNPvg`) and vocalize the Classical Latin `V`s as `U`s to get **SUNPug** (`sunpug.io`).
 
 In the lineage of Ken Thompson's inspectable Unix pipes and Richard Stallman's plain-source software freedom, Sun Pug uses **Nix Flakes** (rather than Linux-only GNU Guix) so **macOS**, **Linux**, and **Windows WSL** builders share one deterministic derivation graph with zero root/Docker sprawl.
 
