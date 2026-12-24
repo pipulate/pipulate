@@ -869,7 +869,7 @@ def resolve_dynamic_report_speech(text: str) -> str:
                 else:
                     raise ValueError("empty overview db")
         except Exception:
-            live_ov = "Top-level finding: R F C 9110 Markdown negotiations are led on the live wire by Exa Search Bot, Parallel dot A I's ShapBot, and Anthropic's Claude User."
+            live_ov = "The live count is unavailable right now."
         s = s.replace("{LIVE_REPORT:overview}", live_ov)
 
     if "{LIVE_REPORT:bimodal}" in s:
@@ -912,7 +912,7 @@ def resolve_dynamic_report_speech(text: str) -> str:
                 else:
                     raise ValueError("empty bimodal db")
         except Exception:
-            live_bi = "The gist: over fifteen thousand live D O M trapdoor hydrations logged on the wire."
+            live_bi = "The live count is unavailable right now."
         s = s.replace("{LIVE_REPORT:bimodal}", live_bi)
 
     return s
