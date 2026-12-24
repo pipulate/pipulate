@@ -294,8 +294,38 @@ Entries are alphabetical, numbers spelled as spoken.
   weights, and that exercising the Coachman's Veto to supply complete raw
   source is the only way to keep raptors out of production. Banked
   2026-11-09, articulation-banked.
-- **Ghost Driver** -- *scripted deterministic UI scenario.* JSON-driven
-  end-to-end playback: test coverage, demo, training material, and floor wax.
+- **Gatekeeper** (Kuhn, Planck, & Dirac vs. Feynman Diagrams) -- *guild
+  protection of opaque notation and recurring rent through a demeaning posture,
+  overcome by mechanical advantage and plain-spoken onboarding.* Defined by
+  Thomas Kuhn's 1962 paradigm defense (*The Structure of Scientific
+  Revolutions*), eulogized in Max Planck's *"one funeral at a time"* dictum,
+  and priced by Upton Sinclair's paycheck law, guild elders routinely enforce
+  exclusion through a **demeanor that demeans** -- exemplified at the April
+  1948 Pocono Manor conference when Paul Dirac (*"Is it unitary?"*), Niels
+  Bohr, and J. Robert Oppenheimer chilled 29-year-old Richard Feynman's
+  intuitive spacetime cartoons (**Feynman diagrams**) after applauding Julian
+  Schwinger's marathon operator algebra. Feynman bypassed Planck's funeral
+  clock within five years because Freeman Dyson proved formal equivalence (1949)
+  and newcomers gained 100-to-1 mechanical advantage, solving in thirty minutes
+  what took guild masters months. Here, the anti-gatekeeper demeanor welcomes
+  amateurs (*lovers* of the craft) and dilettantes (*delighters* across
+  boundaries) in plain English (`curl -fsSL https://sunpug.io | less`) while
+  backing every tool with fifty-year Lindy provenance (Ken Thompson, Vint Cerf,
+  Roy Fielding, Mark Nottingham, Julian Reschke). RENT THIS PAYS: it predicts
+  that debating credentials with an entrenched guild wastes adenosine, whereas
+  handing newcomers a simpler, standards-backed diagram with checkable straddle
+  receipts routes around the velvet rope. Sibling of Mammal in a Hulkbuster
+  Suit (Planck's Funeral), Shoshin Stewardship for the Newcomer, and Previous
+  Leon. Banked 2026-12-24, articulation-banked.
+- **Ghost Driver** -- *scripted deterministic UI and X11/pty desktop scenario.*
+  Spans both in-browser JSON playback (`assets/player-piano.js` driving `911
+  LLM Optics`) and whole-desktop Amiga **ARexx**-style `X11` / `pty`
+  choreography (`scripts/ytstage.py` + `autognome.py` running safely on
+  `Pipulate Prime` and punching an outbound window onto `Honeybot :10.0` so
+  rotating live demos -- including the two-delete *"It's Time to Vim!"* run
+  proving `rm -rf ~/sunpug` clears only disposable caches while `~/journal/journal.txt`
+  survives intact -- double as an asciinema `.cast` YouTube video factory):
+  test coverage, live broadcast demo, training material, and floor wax.
 - **Global coordinateless (Lorentz vs. Lorenz)** -- *absence of a master cosmic
   coordinate grid, paired with the anti-gatekeeper rule against silent operator
   overloading.* Tossing keys straight up inside a 60 mph car traces a vertical
