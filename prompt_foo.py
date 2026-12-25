@@ -1086,7 +1086,12 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
         else:
             kp += 1
     patch_spans = [
-        (sp_i, ep_i, f"> *[🪶 Folded superseded (3) PATCHES: {(', '.join(tfs[:3]) + (f' (+{len(tfs) - 3} more)' if len(tfs) > 3 else '')) if tfs else 'unspecified'} ({bn} {'block' if bn == 1 else 'blocks'}, {ep_i - sp_i} lines); full patch in disk prompt.md]*\n\n")
+        (
+            sp_i, ep_i,
+            f"> *[🪶 Folded superseded {'2. BANK' if lines[sp_i].lstrip('#* \t(').startswith('2') else '(3) PATCHES'}: "
+            f"{(', '.join(tfs[:3]) + (f' (+{len(tfs) - 3} more)' if len(tfs) > 3 else '')) if tfs else 'unspecified'} "
+            f"({bn} {'block' if bn == 1 else 'blocks'}, {ep_i - sp_i} lines); full patch in disk prompt.md]*\n\n",
+        )
         for idx_p, (sp_i, ep_i, tfs, bn) in enumerate(raw_patch_secs)
         if bn > 0 and (ep_i <= last_human or idx_p < len(raw_patch_secs) - 1)
     ]
@@ -3021,10 +3026,35 @@ def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
         logger.print(f"\n✅ Topological Integrity Verified: {len(potential_refs)} candidate reference(s) scanned, all exist.")
 
 
+_FOO_AUTO_DIFF_LINE_RE = re.compile(
+    r"^(?:# (?:There are [\d,]+ already-written articles about this repo at |"
+    r"Velocity: \d+ published in the last 7 days|Markdown negotiated: |DOM hydration: |"
+    r"Honeybot telemetry fetched |={20,}|XIX\. THE PAINTBOX \(Unused Colors\)|"
+    r"Files tracked by git but not yet mixed into the palette above\.|"
+    r"Move these into the active chapters to paint them onto the context canvas\.|"
+    r"Coverage: \d+/\d+ tracked files claimed\.|"
+    r"[^#\s]+\s+# \[(?:[\d,]+ tokens \| [\d,]+ bytes|Error reading file)\]))?$"
+)
+
+
+def _is_compiler_auto_foo_diff(wt_names: List[str], wt_diff: str) -> bool:
+    """True when git diff HEAD touches only compiler-maintained STATS / PAINTBOX lines in foo_files.py."""
+    if set(wt_names) != {"foo_files.py"} or not wt_diff.strip():
+        return False
+    changed = [ln[1:] for ln in wt_diff.splitlines() if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))]
+    return bool(changed) and all(_FOO_AUTO_DIFF_LINE_RE.match(c.strip()) for c in changed)
+
+
+def get_staged_index_files(repo_root: str) -> List[str]:
+    """Return paths currently staged in git's index (`git diff --cached --name-only`) awaiting commit."""
+    res = subprocess.run(["git", "diff", "--cached", "--name-only"], capture_output=True, text=True, cwd=repo_root)
+    return [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()] if res.returncode == 0 else []
+
+
 def _collect_git_diff_telemetry(
     repo_root: str, max_bytes: int = 24_000, mounted_rel_paths: Optional[set] = None, transcript_diff_shas: Optional[set] = None
 ) -> Tuple[str, str]:
-    """Return (heading, diff_body) for non-stats working-tree changes plus last 3 non-foo_files.py commits."""
+    """Return (heading, diff_body) for non-auto working-tree/staged changes plus last 3 non-foo_files.py commits."""
     mounted = {str(p).replace('\\', '/').removeprefix('./') for p in (mounted_rel_paths or ()) if p}
     seen_shas = {str(s).strip().lower() for s in (transcript_diff_shas or ()) if len(str(s).strip()) >= 7}
     sections, patch_sections, stat_headers = [], [], []
@@ -3032,20 +3062,22 @@ def _collect_git_diff_telemetry(
         ['git', 'diff', '--name-only', 'HEAD'], capture_output=True, text=True, cwd=repo_root
     )
     wt_names = [ln.strip() for ln in wt_names_res.stdout.splitlines() if ln.strip()]
+    staged_names = get_staged_index_files(repo_root)
     if wt_names:
         wt_diff = subprocess.run(['git', 'diff', 'HEAD'], capture_output=True, text=True, cwd=repo_root).stdout.strip()
-        is_stats_only = (
-            set(wt_names) == {'foo_files.py'}
-            and '# --- START STATS ---' in wt_diff
-            and wt_diff.count('@@') == 1
-        )
-        if wt_diff and not is_stats_only:
+        if wt_diff and not (not staged_names and _is_compiler_auto_foo_diff(wt_names, wt_diff)):
             wt_stat = subprocess.run(
                 ['git', 'diff', '--stat', 'HEAD'], capture_output=True, text=True, cwd=repo_root
             ).stdout.strip()
-            sections.append(f"# Working Tree Changes Since HEAD\n{wt_diff}")
-            patch_sections.append(f"# Working Tree Changes Since HEAD\n{wt_diff}")
-            stat_headers.append(f"# Working Tree (--stat)\n{wt_stat}")
+            stg_preview = ", ".join(staged_names[:4]) + (f" (+{len(staged_names) - 4} more)" if len(staged_names) > 4 else "")
+            wt_hdr = (
+                f"# Staged Index ({len(staged_names)} file(s) awaiting commit: {stg_preview}) + Working Tree Changes Since HEAD"
+                if staged_names
+                else "# Working Tree Changes Since HEAD"
+            )
+            sections.append(f"{wt_hdr}\n{wt_diff}")
+            patch_sections.append(f"{wt_hdr}\n{wt_diff}")
+            stat_headers.append(f"# {'Staged + ' if staged_names else ''}Working Tree (--stat)\n{wt_stat}")
     shallow_shas = set()
     sh_path_res = subprocess.run(
         ['git', 'rev-parse', '--git-path', 'shallow'],
@@ -4175,6 +4207,10 @@ def main():
             for fp in (rp if os.path.isabs(rp) else os.path.join(REPO_ROOT, rp),)
             if os.path.isfile(fp) and not os.path.relpath(fp, REPO_ROOT).startswith('..')
         }
+        staged_idx = get_staged_index_files(REPO_ROOT)
+        if staged_idx:
+            stg_s = ", ".join(staged_idx[:4]) + (f" (+{len(staged_idx) - 4} more)" if len(staged_idx) > 4 else "")
+            logger.print(f"⚠️  STAGED UNCOMMITTED CHANGES ({len(staged_idx)} file(s) in git index: {stg_s}) — run `m` to commit.")
         diff_label, raw_diff = _collect_git_diff_telemetry(REPO_ROOT, MAX_DIFF_TELEMETRY_BYTES, mounted_rel, transcript_shas)
         if raw_diff:
             fence = "``" + "`"
