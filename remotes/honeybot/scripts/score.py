@@ -77,61 +77,37 @@ def _find_intermission_split(cues):
     return best_idx if best_idx is not None else mid
 
 
+import importlib
+import forest as _forest
+
 HERO_IMAGE_DURATION = 8.0
-GLOBAL_WEEBO_STEM = "shannon-wiener"
-GLOBAL_WEEBO_DURATION = 32.0
-GLOBAL_WEEBO_HEADING = "The 1948 Cybernetic Coda"
-GLOBAL_WEEBO_SAY = (
-    "Gemini: In 1948, James Gleick's odd couple — Claude Shannon juggling on a unicycle at Bell Labs, "
-    "and Norbert Wiener pacing in a three-piece suit at MIT — mapped both halves of that puzzle. "
-    "Building wartime anti-aircraft predictors, Wiener proved that yanking controls on delayed signals "
-    "causes wild overshoot; steady steering requires damped, full-day feedback rather than twitchy triggers. "
-    "Meanwhile, Shannon proved digital bits copy forever with zero generation loss. "
-    "Terrified by free infinite copies, corporate middlemen dragged computing back to 1965 mainframe "
-    "time-sharing and called it the Cloud: scrape the public commons for free, freeze it into locked "
-    "weights, and charge rent per click."
-)
 LINEAGE_CODA_STATE_PATH = Path("/tmp/honeybot_lineage_coda_idx")
-LINEAGE_WEEBO_CODAS = (
-    {
-        "stem": GLOBAL_WEEBO_STEM,
-        "duration": GLOBAL_WEEBO_DURATION,
-        "heading": GLOBAL_WEEBO_HEADING,
-        "say": GLOBAL_WEEBO_SAY,
-    },
-    {
-        "stem": "ada-lovelace-grace-hopper-diptych",
-        "duration": 30.0,
-        "heading": "The Software and Compiler Pioneers",
-        "say": (
-            "Gemini: Long before cloud dashboards hid the machine, two pioneers turned raw hardware into human language. "
-            "In 1843, Ada Lovelace looked past Charles Babbage's brass gears in Note G and saw that stepped punch-card "
-            "algorithms could weave symbolic logic, inventing software itself. A century later, Rear Admiral Grace Hopper "
-            "pulled an actual moth from the Mark Two relay logbook, handed skeptics eleven-point-eight-inch nanosecond wires, "
-            "and built the A-Zero compiler — proving we could program computers in plain words instead of raw octal codes."
-        ),
-    },
-    {
-        "stem": "alan-turing-alonzo-church-diptych",
-        "duration": 30.0,
-        "heading": "The 1936 Computability Twins",
-        "say": (
-            "Gemini: In 1936, Alan Turing and Alonzo Church solved the bedrock riddle of computation from opposite sides. "
-            "At Cambridge, Turing imagined a mechanical head stepping along an explicit paper tape of ones and zeros. "
-            "At Princeton, Church built lambda calculus — pure mathematical functions transforming inputs without hidden side effects. "
-            "The Church-Turing Thesis proved both paths compute the exact same universe — and this sovereign stack marries both: "
-            "Church's pure functional Nix flakes pinning the environment, and Turing's inspectable local state tape recording every step."
-        ),
-    },
+GLOBAL_WEEBO_STEM = _forest.GLOBAL_WEEBO_STEM
+GLOBAL_WEEBO_DURATION = _forest.GLOBAL_WEEBO_DURATION
+GLOBAL_WEEBO_HEADING = _forest.GLOBAL_WEEBO_HEADING
+GLOBAL_WEEBO_SAY = _forest.GLOBAL_WEEBO_SAY
+LINEAGE_WEEBO_CODAS = _forest.LINEAGE_WEEBO_CODAS
+END_OF_STORY_CARD_LABEL = _forest.END_OF_STORY_CARD_LABEL
+END_OF_STORY_CTA_SAY = _forest.END_OF_STORY_CTA_SAY
+LOOP_SIGNOFF_STEM = _forest.LOOP_SIGNOFF_STEM
+LOOP_SIGNOFF_DURATION = _forest.LOOP_SIGNOFF_DURATION
+LOOP_SIGNOFF_HEADING = _forest.LOOP_SIGNOFF_HEADING
+LOOP_SIGNOFF_SAY = _forest.LOOP_SIGNOFF_SAY
+SHOW_OPEN_CARD_LABEL = _forest.SHOW_OPEN_CARD_LABEL
+SHOW_OPEN_WITH_STORY_TEMPLATE = _forest.SHOW_OPEN_WITH_STORY_TEMPLATE
+SHOW_OPEN_FALLBACK_SAY = _forest.SHOW_OPEN_FALLBACK_SAY
+_FOREST_SCORE_KEYS = (
+    "GLOBAL_WEEBO_STEM", "GLOBAL_WEEBO_DURATION", "GLOBAL_WEEBO_HEADING", "GLOBAL_WEEBO_SAY",
+    "LINEAGE_WEEBO_CODAS", "END_OF_STORY_CARD_LABEL", "END_OF_STORY_CTA_SAY",
+    "LOOP_SIGNOFF_STEM", "LOOP_SIGNOFF_DURATION", "LOOP_SIGNOFF_HEADING", "LOOP_SIGNOFF_SAY",
+    "SHOW_OPEN_CARD_LABEL", "SHOW_OPEN_WITH_STORY_TEMPLATE", "SHOW_OPEN_FALLBACK_SAY",
 )
-LOOP_SIGNOFF_STEM = "sunpug-ermine-diptych"
-LOOP_SIGNOFF_DURATION = 18.0
-LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
-LOOP_SIGNOFF_SAY = (
-    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
-    "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued twenty-seventeen "
-    "closet laptop that escaped Windows Eleven by switching to Nix O S."
-)
+
+
+def _sync_forest_messaging():
+    """Hot-reload forest.py messaging constants when score.py compiles a playlist."""
+    importlib.reload(_forest)
+    globals().update({k: getattr(_forest, k) for k in _FOREST_SCORE_KEYS if hasattr(_forest, k)})
 
 
 def _next_lineage_coda(coda_index=None, state_path=LINEAGE_CODA_STATE_PATH):
@@ -228,15 +204,9 @@ def _append_article_performance(
     script.append((
         "CARD",
         {
-            "label": "SUNPUG.IO &\nMIKELEV.IN",
+            "label": END_OF_STORY_CARD_LABEL,
             "pace": "standard",
-            "say": (
-                f"That concludes {article['title']}. {next_say}"
-                "Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Dual-Pi Pinball Machine? "
-                "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
-                "and join the Founding 1,000 at MikeLev.in/discord — "
-                "a human operator monitors this fishtank and can break in live."
-            ),
+            "say": f"That concludes {article['title']}. {next_say}{END_OF_STORY_CTA_SAY}",
         },
     ))
     script.append(("WAIT", 1))
@@ -251,6 +221,10 @@ def _append_article_performance(
 
 def get_script(breaking=False, jukebox_index=None, ab_slot=0, coda_index=None, coda_state_path=LINEAGE_CODA_STATE_PATH):
     """Generate the Honeybot playlist (or a specific 1..N Jukebox selection)."""
+    try:
+        _sync_forest_messaging()
+    except Exception:
+        pass
     script = [("BUMPER", {"slot": "pre_intro"})]
 
     if jukebox_index:
@@ -284,15 +258,11 @@ def get_script(breaking=False, jukebox_index=None, ab_slot=0, coda_index=None, c
             sub0 = f"{hdr} #{jb0}: {a0['raw_title']}" if (a0.get("raw_title") and jb0) else (f"Up Next: {a0['raw_title']}" if a0.get("raw_title") else "")
             role_s = "featured story" if is_pinned else ("our latest story" if other else "story")
             say0 = (
-                f"Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
-                f"Pull back the plunger with Claude, Chat G P T, Perplexity, or cloaked Grok while we play {role_s} number {jb0}, titled: {a0['title']}."
+                SHOW_OPEN_WITH_STORY_TEMPLATE.format(role_s=role_s, jb0=jb0, title=a0["title"])
                 if a0.get("title") and jb0
-                else (
-                    "Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
-                    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our live Nix O S web-log bumpers."
-                )
+                else SHOW_OPEN_FALLBACK_SAY
             )
-            script.append(("CARD", {"label": "A.I. FISHTANK\nPINBALL", "subtitle": sub0, "say": say0}))
+            script.append(("CARD", {"label": SHOW_OPEN_CARD_LABEL, "subtitle": sub0, "say": say0}))
         if a0:
             loop_done = (not breaking) and bool(articles) and (slot == len(articles) - 1)
             _append_article_performance(
