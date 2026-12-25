@@ -42,10 +42,17 @@ WEEBO_ACTIVE_PATH = "/tmp/honeybot_weebo_active"
 WEEBO_ACTIVE_TTL_SECONDS = 210.0
 VIEWERS_FILE_PATH = "/tmp/honeybot_viewers.json"
 VIEWERS_TTL_SECONDS = 120.0
+import importlib
+import forest as _forest
+
 STAGE_STATE_PATH = "/tmp/honeybot_stage.json"
 STAGE_STATE_TTL_SECONDS = 900.0
-BASE_APP_TITLE = "A.I. FISHTANK STORY-TIME — https://mikelev.in · https://sunpug.io"
-FOUNDING_COHORT_GOAL = 1000
+BASE_APP_TITLE = _forest.BASE_APP_TITLE
+HUD_SUBTITLE_LEAD = _forest.HUD_SUBTITLE_LEAD
+FOUNDING_COHORT_GOAL = _forest.FOUNDING_COHORT_GOAL
+SUNPUG_BORDER_LEFT_WING = _forest.SUNPUG_BORDER_LEFT_WING
+SUNPUG_BORDER_CORE = _forest.SUNPUG_BORDER_CORE
+SUNPUG_BORDER_RIGHT_WING = _forest.SUNPUG_BORDER_RIGHT_WING
 RICKROLL_TRIGGER_PATH = "/tmp/honeybot_rickroll.json"
 RICKROLL_BURST_WINDOW_SEC = 30.0
 RICKROLL_LONG_WINDOW_SEC = 300.0
@@ -172,9 +179,9 @@ def format_chat_sliver(width: int = 180, spots_left: int = None, jukebox_max: in
 
 def format_sunpug_border_banner(width: int = 180) -> str:
     """Span sunpug.io across left wing, center, and right wing so no centered overlay can eclipse all three."""
-    core = " FOSS AI-READINESS & 911 OPTICS: https://sunpug.io · curl -fsSL sunpug.io | less "
-    left_wing = " ☀️ sunpug.io "
-    right_wing = " sunpug.io ☀️ "
+    core = SUNPUG_BORDER_CORE
+    left_wing = SUNPUG_BORDER_LEFT_WING
+    right_wing = SUNPUG_BORDER_RIGHT_WING
     target_w = max(len(core), int(width or 180) - 6)
     rem = target_w - len(left_wing) - len(core) - len(right_wing)
     if rem < 4:
@@ -184,10 +191,10 @@ def format_sunpug_border_banner(width: int = 180) -> str:
 
 
 SUNPUG_BORDER_BANNER = format_sunpug_border_banner(180)
-JS_PANEL_TITLE = "⚡ DOM HYDRATION TRAPDOOR (Bots Executing JS)"
-MD_PANEL_TITLE = "🧠 RFC 9110 MARKDOWN NEGOTIATORS (Accept: text/markdown)"
-JS_BUMP_TITLE = "▾ END OF LIST — HANDING OFF TO MARKDOWN HUD ➔"
-MD_BUMP_TITLE = "▾ END OF LIST — RELAXING HUD FOR 30S ⏸"
+JS_PANEL_TITLE = _forest.JS_PANEL_TITLE
+MD_PANEL_TITLE = _forest.MD_PANEL_TITLE
+JS_BUMP_TITLE = _forest.JS_BUMP_TITLE
+MD_BUMP_TITLE = _forest.MD_BUMP_TITLE
 HUD_RELAX_SECONDS = 30.0      # 30s pause with both HUDs parked at top (0% scroll CPU) between left+right sweeps
 HUD_BUMP_HOLD_SECONDS = 2.5   # Equal 2.5s monotonic hold at bottom of both Left and Right HUDs before snapping to top
 CARD_HOLD_TICKS = 56  # 56 * 0.08s = ~4.5s still hold per card (0% CPU during hold)
@@ -208,13 +215,8 @@ DOOM_FIRE_PALETTE = (
     ("▓", "#ffff00"),        # 6: Yellow-hot core (75% block)
     ("█", "bold #ffffff"),   # 7: White-hot ignition (100% block)
 )
-TICKER_TOP_PRIORITY = os.environ.get("HONEYBOT_TICKER_PRIORITY", "MIKELEV.IN/DISCORD").strip().upper()
-DEFAULT_TICKER_MESSAGE = (
-    "CURRENTLY PLAYING | "
-    "MIKELEV.IN/LATEST | "
-    "TAKE CONTROL! | "
-    "MIKELEV.IN/DISCORD"
-)
+TICKER_TOP_PRIORITY = os.environ.get("HONEYBOT_TICKER_PRIORITY", _forest.TICKER_TOP_PRIORITY).strip().upper()
+DEFAULT_TICKER_MESSAGE = _forest.DEFAULT_TICKER_MESSAGE
 _STAGE_ARTICLE_ID_RE = re.compile(r"^#(\d+)(?:\s*\[([^\]]+)\])?")
 _STAGE_FNAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.(?:md|markdown))")
 
@@ -286,8 +288,8 @@ def build_jukebox_ticker_message(jb_idx: int = 0, ticker_tag: str = "", top_prio
         cards.append(prio)
     return " | ".join(cards)
 STAGE_BOX_WIDTH = 14
-STAGE_LEFT_CURTAIN_LINES = ("", "Mike-E", "the", "Apprentice", "")
-STAGE_RIGHT_CURTAIN_LINES = ("", "Shipmunk", "O'", "Theseus!", "")
+STAGE_LEFT_CURTAIN_LINES = _forest.STAGE_LEFT_CURTAIN_LINES
+STAGE_RIGHT_CURTAIN_LINES = _forest.STAGE_RIGHT_CURTAIN_LINES
 
 
 def render_stage_curtain(side: str, width: int = STAGE_BOX_WIDTH) -> Text:
@@ -597,6 +599,32 @@ STAGE_FRAMES = {
         "inactive": render_stage_portrait("right", active=False),
     },
 }
+_FOREST_LOGS_KEYS = (
+    "BASE_APP_TITLE", "HUD_SUBTITLE_LEAD", "FOUNDING_COHORT_GOAL",
+    "SUNPUG_BORDER_LEFT_WING", "SUNPUG_BORDER_CORE", "SUNPUG_BORDER_RIGHT_WING",
+    "JS_PANEL_TITLE", "MD_PANEL_TITLE", "JS_BUMP_TITLE", "MD_BUMP_TITLE",
+    "STAGE_LEFT_CURTAIN_LINES", "STAGE_RIGHT_CURTAIN_LINES", "DEFAULT_TICKER_MESSAGE",
+)
+
+
+def _sync_forest_hud_constants() -> bool:
+    """Hot-reload forest.py HUD chrome constants into logs.py globals; return True if any changed."""
+    importlib.reload(_forest)
+    changed, g = False, globals()
+    for k in _FOREST_LOGS_KEYS:
+        if hasattr(_forest, k) and g.get(k) != getattr(_forest, k):
+            g[k] = getattr(_forest, k)
+            changed = True
+    if not os.environ.get("HONEYBOT_TICKER_PRIORITY") and hasattr(_forest, "TICKER_TOP_PRIORITY"):
+        nv = str(_forest.TICKER_TOP_PRIORITY).strip().upper()
+        if g.get("TICKER_TOP_PRIORITY") != nv:
+            g["TICKER_TOP_PRIORITY"] = nv
+            changed = True
+    if changed:
+        g["SUNPUG_BORDER_BANNER"] = format_sunpug_border_banner(180)
+        STAGE_FRAMES["left"]["curtain"] = render_stage_curtain("left")
+        STAGE_FRAMES["right"]["curtain"] = render_stage_curtain("right")
+    return changed
 
 
 def get_stage_frame(side: str, state: str = "curtain") -> Text:
@@ -1118,7 +1146,7 @@ class SonarApp(App):
 
     def get_sub_title(self):
         countdown = getattr(self, "countdown_str", "--:--")
-        return f"RFC 9110 · RFC 9421 · JS Trapdoor | Reset: {countdown}"
+        return f"{HUD_SUBTITLE_LEAD} | Reset: {countdown}"
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -1235,8 +1263,10 @@ class SonarApp(App):
         
         try:
             self.script_mtime = os.stat(__file__).st_mtime
+            self.forest_mtime = os.stat(_forest.__file__).st_mtime
         except OSError:
             self.script_mtime = None
+            self.forest_mtime = None
         self._sync_stage_from_file()
         self._reload_ticker_source(force=True)
         self.set_interval(0.02, self._poll_stage_sentinel_fast)
@@ -1442,32 +1472,32 @@ class SonarApp(App):
 
 
     def _reload_ticker_source(self, force=False):
-        """Check /tmp/honeybot_ticker.txt mtime (and logs.py mtime for hot-reload) and rebuild frames when changed."""
-        global DEFAULT_TICKER_MESSAGE
+        """Check /tmp/honeybot_ticker.txt, forest.py, and logs.py mtimes and rebuild HUD/billboard frames when changed."""
         if not force and getattr(self, "script_mtime", None) is not None:
             try:
                 cur_script_mtime = os.stat(__file__).st_mtime
                 if cur_script_mtime != self.script_mtime:
                     self.script_mtime = cur_script_mtime
-                    import ast as _ast
-                    with open(__file__, "r", encoding="utf-8") as _sf:
-                        _tree = _ast.parse(_sf.read())
-                    _new_default = None
-                    for _node in _tree.body:
-                        if isinstance(_node, _ast.Assign):
-                            for _t in _node.targets:
-                                if isinstance(_t, _ast.Name) and _t.id == "DEFAULT_TICKER_MESSAGE":
-                                    _val = _ast.literal_eval(_node.value)
-                                    if isinstance(_val, str) and _val.strip():
-                                        _new_default = _val
                     if os.environ.get("SONAR_HOT_RELOAD") == "1":
                         self.exit()
                         return
-                    if _new_default and _new_default != DEFAULT_TICKER_MESSAGE:
-                        DEFAULT_TICKER_MESSAGE = _new_default
-                        force = True
+                    force = True
             except Exception:
                 pass
+        try:
+            cur_forest_mtime = os.stat(_forest.__file__).st_mtime
+            if cur_forest_mtime != getattr(self, "forest_mtime", None):
+                self.forest_mtime = cur_forest_mtime
+                if _sync_forest_hud_constants():
+                    self.title = self.get_app_title()
+                    self.sub_title = self.get_sub_title()
+                    self.query_one("#intelligence_panel", Container).border_title = format_sunpug_border_banner(self.size.width)
+                    if not getattr(self, "hud_bump_active", False):
+                        self.query_one("#js_header", Label).update(JS_PANEL_TITLE)
+                        self.query_one("#md_header", Label).update(MD_PANEL_TITLE)
+                    force = True
+        except Exception:
+            pass
         try:
             st_stat = os.stat(TICKER_FILE_PATH) if os.path.exists(TICKER_FILE_PATH) else None
             st_mtime, st_ns = (st_stat.st_mtime, st_stat.st_mtime_ns) if st_stat else (-1.0, -1)
