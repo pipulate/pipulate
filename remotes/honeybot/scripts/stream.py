@@ -3083,7 +3083,7 @@ def build_hud_circle_specs(mode: str = "OVERTURE", title: str = "") -> list:
     return [
         narrator._make_spec(
             "norma",
-            "Welcome inside A.I. Fishtank Story-Time — and live A.I. Fishtank Pinball! Swimming across the top glass is our unfiltered Engine X webserver: paste any Mike L E V dot eye N link into Claude, Chat G P T, or Perplexity to ring our R F C 91 10 Markdown bumpers live, or fire Grok's cloaked crawler and watch raw wire truth catch it anyway — the exact edge visibility enterprises unlock with chained D N S and Orange two Orange C D N streams.",
+            "Welcome inside A.I. Fishtank Story-Time — and live A.I. Fishtank Pinball! Swimming across the top glass is our unfiltered Engine X webserver: paste any Mike L E V dot eye N link into Claude, Chat G P T, or Perplexity to ring our bumpers-bells here live — the exact edge visibility enterprises unlock with chained D N S, Orange two Orange and other C D N streams like it that give you back the insights of old-fashioned first-person data web log-files -- establishing one hundred percent cause-and-effect again. That means you publish something. You see the AI bots ingest it. Then you see the referrals it creates. This is the way it's supposed to be and is far better than the increasingly broken JavaScript beacon third-party dashboards like Google and Adobe Analytics that are less useful every day because most AI bots don't fire those browser-dependent beacons.",
             "narrator",
             "inactive",
             "inactive",
