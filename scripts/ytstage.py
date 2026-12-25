@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import os
 import pty
+import random
 import re
 import shutil
 import struct
@@ -1317,6 +1318,34 @@ def _pty_child_setup() -> None:
         pass
 
 
+_FAST_BIGRAMS = frozenset({
+    "th", "he", "in", "er", "an", "re", "on", "en", "at", "ou", "it", "is",
+    "or", "ti", "te", "st", "le", "rl", "sh", "ls", "rm", "wq", "//", "--",
+})
+
+
+def _human_key_delay(ch: str, prev_ch: str = "", rng: random.Random | None = None) -> float:
+    """Return a natural, non-metronomic inter-keystroke delay (seconds) for terminal demos."""
+    r = rng if rng is not None else random
+    if ch == "\r":
+        return r.uniform(0.24, 0.38)
+    pair = (prev_ch + ch).lower()
+    if ch in ".!?":
+        return r.uniform(0.18, 0.29)
+    if ch in ",;" or (ch == ":" and prev_ch.isalnum()):
+        return r.uniform(0.13, 0.22)
+    if pair in _FAST_BIGRAMS:
+        return r.uniform(0.026, 0.052)
+    if ch == " ":
+        return r.uniform(0.072, 0.140)
+    if ch in "|~/-:'\"\\" or ch.isupper() or (ch.isdigit() and not prev_ch.isdigit()):
+        return r.uniform(0.072, 0.135)
+    d = r.uniform(0.040, 0.094)
+    if r.random() < 0.08:
+        d += r.uniform(0.065, 0.125)
+    return d
+
+
 def run_ytvim_demo(
     dry_run: bool = False,
     local_only: bool = False,
@@ -1478,10 +1507,20 @@ def run_ytvim_demo(
                 return True
             time.sleep(0.02)
         return False
-    def _type_keys(s: str, delay: float = 0.04) -> None:
+    rng = random.Random()
+    def _type_keys(s: str, delay: float | None = None) -> None:
+        prev_ch = ""
         for ch in s:
-            os.write(master_fd, ch.encode("utf-8"))
-            time.sleep(max(0.002, delay * scale))
+            base_dt = delay if delay is not None else _human_key_delay(ch, prev_ch, rng)
+            dt = base_dt * scale
+            if ch == "\r":
+                time.sleep(max(0.002, dt))
+                os.write(master_fd, b"\r")
+                time.sleep(max(0.002, 0.025 * scale))
+            else:
+                os.write(master_fd, ch.encode("utf-8"))
+                time.sleep(max(0.002, dt))
+            prev_ch = ch
     j_txt, sp_reborn, rm_logged = "", False, False
     try:
         _wait_out(prompt_tok, 0, 4.0)
@@ -1490,9 +1529,10 @@ def run_ytvim_demo(
         mk = len(ansi_buf)
         _type_keys("curl -fsSL https://" + "sunpug.io | less\r")
         _wait_out(b"WELCOME", mk, 4.0)
-        for k_ch in ("j", "j", "j", "k"):
+        for k_ch, k_wait in (("j", 0.36), ("j", 0.28), ("j", 0.48), ("k", 0.55)):
             os.write(master_fd, k_ch.encode("ascii"))
-            time.sleep(max(0.04, 0.4 * scale))
+            time.sleep(max(0.04, k_wait * scale))
+        time.sleep(max(0.04, 0.35 * scale))
         mk = len(ansi_buf)
         os.write(master_fd, b"q")
         _wait_out(prompt_tok, mk, 4.0)
@@ -1528,11 +1568,11 @@ def run_ytvim_demo(
         _type_keys("curl -fsSL https://" + "sunpug.io | bash\r")
         _wait_out(prompt_tok, mk, 4.0)
         mk = len(ansi_buf)
-        _type_keys("cat ~/journal/journal.txt\r")
+        _type_keys("head -n 12 ~/journal/journal.txt\r")
         _wait_out(prompt_tok, mk, 4.0)
         if not local_only:
             speak_on_honeybot("Every word survived in tilde slash journal. Returning now to Storytime.", dry_run=False)
-        hold_s = 3.5 if (prime_window and not fast) else (1.2 * scale)
+        hold_s = 3.5 if (prime_window and not fast) else (2.0 * scale)
         time.sleep(max(0.1, hold_s))
         _type_keys("exit\r")
         try:
