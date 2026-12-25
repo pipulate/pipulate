@@ -592,6 +592,24 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
     return True
 
 
+def _ensure_ytbreaks_daemon(dry_run: bool = False) -> bool:
+    """Self-heal the companion 'ytbreaks' tmux station-break daemon unless manually stopped."""
+    if Path("/tmp/ytbreaks.manual_stop").is_file():
+        return False
+    ytstage_p = Path(__file__).resolve().parents[1] / "ytstage.py"
+    if not ytstage_p.is_file():
+        return False
+    if dry_run:
+        return True
+    has_yb = subprocess.run(["tmux", "has-session", "-t", "ytbreaks"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+    if has_yb:
+        return False
+    rc = subprocess.run([sys.executable, str(ytstage_p), "app", "ensure-daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode
+    if rc == 0:
+        print(f"[{_ytlog_ts()}] 🩹 [SELF-HEAL] Re-spawned missing 'ytbreaks' station-break daemon.", flush=True)
+    return rc == 0
+
+
 def _is_self_chat_author(msg_author, channel_author=""):
     """True when a YouTube chat author is the broadcaster (@MikeLevin / Mike Levin)."""
     def _norm(s):
@@ -2674,6 +2692,7 @@ def run_youtube_watch(
     peak_viewers = max(peak_viewers, int(state["concurrent_viewers"] or 0))
     _sync_honeybot_viewers(state["concurrent_viewers"], running=True, video_id=state["video_id"], peak=peak_viewers, push_remote=True)
     _sync_honeybot_leaderboard()
+    _ensure_ytbreaks_daemon()
     for m in state["chat_messages"]:
         seen_ids.add(m["id"])
     global _active_presence_machine
@@ -2878,6 +2897,7 @@ def run_youtube_watch(
                     })
                     state_file_mtime = YTWATCH_STATE_FILE.stat().st_mtime if YTWATCH_STATE_FILE.is_file() else 0.0
             poll_ts = time.time()
+            _ensure_ytbreaks_daemon()
             try:
                 if not channel:
                     resolved_channel = _normalize_yt_url(_get_vault_var("PIPULATE_YT_CHANNEL"))

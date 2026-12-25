@@ -1316,14 +1316,25 @@ def run_ytvim_demo(
     pause_audio: bool = True,
     cast_out: Path | None = None,
     demo_home: Path | None = None,
+    prime_window: bool = False,
+    display_override: str = "",
 ) -> dict:
-    """Run the idempotent 2-delete 'It's Time to Vim!' pty demo (locally or on Honeybot :10.0)."""
+    """Run the idempotent 2-delete 'It's Time to Vim!' pty demo (Prime local, headless, or Honeybot :10.0)."""
     repo_root = Path(__file__).resolve().parents[1]
     init_lua, install_sh = repo_root / "init.lua", repo_root / "assets" / "installer" / "install.sh"
+    surface = "prime" if prime_window else ("local" if local_only else "honeybot")
     if dry_run:
-        print(f"🎬 [DRY RUN] ytvim demo | local_only={local_only} | fast={fast} | cast_out={cast_out}")
+        print(f"🎬 [DRY RUN] ytvim demo | surface={surface} | local_only={local_only} | fast={fast} | cast_out={cast_out}")
         return {"ok": True, "dry_run": True, "journal_text": "", "reinstalled": False, "deleted_on_air": False, "ansi_bytes": 0, "cast_file": ""}
-    rows, cols, ssh_pipe = 30, 100, None
+    rows, cols, ssh_pipe, prime_proc, prime_fh, p_fifo = (32, 104, None, None, None, Path("/tmp/ytvim_prime.ansi")) if prime_window else (30, 100, None, None, None, None)
+    if prime_window and p_fifo is not None:
+        local_only = True
+        disp = display_override or os.environ.get("DISPLAY", ":0")
+        p_fifo.unlink(missing_ok=True)
+        p_fifo.write_text("\033[2J\033[H", encoding="utf-8")
+        prime_fh = open(p_fifo, "ab", buffering=0)
+        if shutil.which("alacritty") and disp:
+            prime_proc = subprocess.Popen(["alacritty", "--title", "PIPULATE_PRIME_VIM_STAGE", "-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0", "-e", "bash", "-c", f"tail -f -c +1 {p_fifo}"], env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     if not local_only:
         sz_f = "/tmp/ytvim.size"
         r_prep = (
@@ -1419,6 +1430,8 @@ def run_ytvim_demo(
                 ansi_buf.extend(chunk)
                 if cast_out is not None:
                     cast_events.append([round(time.monotonic() - t0, 4), "o", chunk.decode("utf-8", errors="replace")])
+                if prime_fh is not None:
+                    prime_fh.write(chunk)
                 if ssh_pipe and ssh_pipe.stdin:
                     ssh_pipe.stdin.write(chunk)
                     ssh_pipe.stdin.flush()
@@ -1505,6 +1518,12 @@ def run_ytvim_demo(
                 ssh_pipe.wait(timeout=4)
             except Exception:
                 ssh_pipe.kill()
+        if prime_fh is not None:
+            prime_fh.close()
+        if prime_proc is not None:
+            prime_proc.terminate()
+        if p_fifo is not None:
+            p_fifo.unlink(missing_ok=True)
         if not local_only:
             run_ytvim("stop", dry_run=False)
         j_txt = j_path.read_text(encoding="utf-8", errors="replace") if j_path.is_file() else ""
@@ -1520,6 +1539,7 @@ def run_ytvim_demo(
         cast_str = str(cp)
     j_flat = " ".join(j_txt.split())
     ok_val = ("It's time to Vim!" in j_flat) and rm_logged and sp_reborn
+    _record_stage_receipt("vim", surface, ok_val, f"ansi={len(ansi_buf)}")
     if not local_only and not dry_run:
         print(f"✅ Honeybot Live Vim Demo complete (ok={ok_val}, ansi_bytes={len(ansi_buf):,}).", flush=True)
     return {"ok": ok_val, "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
@@ -1533,11 +1553,13 @@ def run_ytvim(
     local_only: bool = False,
     fast: bool = False,
     cast_out: Path | None = None,
+    prime_window: bool = False,
+    display_override: str = "",
 ) -> int:
     if action == "say":
         return speak_on_honeybot(say_text, dry_run=dry_run)
     if action == "demo":
-        res = run_ytvim_demo(dry_run=dry_run, local_only=local_only, fast=fast, pause_audio=pause_audio, cast_out=cast_out)
+        res = run_ytvim_demo(dry_run=dry_run, local_only=local_only, fast=fast, pause_audio=pause_audio, cast_out=cast_out, prime_window=prime_window, display_override=display_override)
         return 0 if res.get("ok") else 1
 
     if dry_run:
@@ -1666,6 +1688,9 @@ def main() -> int:
     parser.add_argument("--once", action="store_true", help="Check once and exit when running watch-breaks.")
     parser.add_argument("--local-only", action="store_true", help="Run ytvim demo locally in pty without opening Honeybot :10.0.")
     parser.add_argument("--fast", action="store_true", help="Accelerate ytvim demo typing cadence for preflight tests.")
+    parser.add_argument("--prime", action="store_true", help="Open demo in a local Pipulate Prime X11 window (zero Honeybot/DMZ impact).")
+    parser.add_argument("--port", type=int, default=None, help="Override local Pipulate port for --prime (default 5001; e.g. 5003).")
+    parser.add_argument("--display", type=str, default="", help="Override local X11 DISPLAY for --prime (e.g. :99 Xephyr/Xvfb).")
     parser.add_argument("--cast-out", type=Path, default=None, help="Optional asciinema v2 .cast output file for Video Factory.")
     parser.add_argument("--dry-run", action="store_true", help="Verify stage command routing without side effects.")
     parsed = parser.parse_args()
@@ -1673,6 +1698,7 @@ def main() -> int:
     action = "start"
     subpath = "/"
     say_parts: list[str] = []
+    prime_flag = bool(parsed.prime)
     vim_demo_alias = False
     one_shot_optics = False
     if parsed.args and parsed.args[0].strip().lower() == "say":
@@ -1681,7 +1707,9 @@ def main() -> int:
     else:
         for token in parsed.args:
             low = token.strip().lower()
-            if low == "vim-demo":
+            if low in ("local", "prime"):
+                prime_flag = True
+            elif low == "vim-demo":
                 vim_demo_alias = True
                 action = "demo"
             elif low == "optics-demo":
@@ -1701,7 +1729,7 @@ def main() -> int:
     say_text = parsed.say or (" ".join(say_parts).strip() if say_parts else "")
     if parsed.optics_demo:
         subpath = "/optics_workflow?demo=1"
-    if parsed.mode == "app" and (action == "demo" or one_shot_optics):
+    if parsed.mode == "app" and not vim_demo_alias and (action == "demo" or one_shot_optics):
         action = "start"
         subpath = "/optics_workflow?demo=1"
         one_shot_optics = True
@@ -1720,6 +1748,9 @@ def main() -> int:
             wait_timeout=parsed.wait_timeout,
             mute_stage=parsed.mute_stage,
             watch_once=parsed.once,
+            prime_local=prime_flag,
+            port_override=parsed.port,
+            display_override=parsed.display,
         )
     return run_ytvim(
         action=action,
@@ -1729,6 +1760,8 @@ def main() -> int:
         local_only=parsed.local_only,
         fast=parsed.fast,
         cast_out=parsed.cast_out,
+        prime_window=prime_flag,
+        display_override=parsed.display,
     )
 
 
