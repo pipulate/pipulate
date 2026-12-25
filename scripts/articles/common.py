@@ -655,7 +655,7 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         f"🔭 Enterprise AI-Readiness & Edge Telemetry (RFC 9110 / ADNS / O2O): {base_url}/?src=youtube#consulting | Inspect workshop: curl -fsSL https://sunpug.io | less (Email: {CONTACT_EMAIL})",
         f"🧪 Test RFC 9110 in your terminal: curl -sI -H \"Accept: text/markdown\" {canonical_url}?src=rfc9110",
         "",
-        f"🐠🕹️ Now playing on A.I. Fishtank Pinball & Story-Time: \"{clean_title}\" — Bounce Claude, ChatGPT, Perplexity (or cloaked Grok!) off live web-log bumpers, or type TAG ABC, RESTART, MENU, JOURNAL, any Story #, 418, or 911 in live chat!",
+        f"🐠🕹️ Now playing on A.I. Fishtank Pinball & Story-Time: \"{clean_title}\" — Bounce Claude, ChatGPT, Perplexity (or cloaked Grok!) off live web-log bumpers, or type TAG ABC, RESTART, MENU, JOURNAL, MAX, any Story #, 418, or 911 in live chat!",
     ]
     if yt_meta:
         desc_parts.extend(["", yt_meta])
@@ -669,7 +669,7 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         "🐠🕹️ About A.I. Fishtank Pinball & Story-Time (24/7 Interactive NixOS Broadcast):",
         "You are watching live Nginx origin wire traffic and AI crawler behavior while 3-voice Story-Time plays.",
         "• Pull Back the Plunger (AI Bumpers): Prompt Claude, ChatGPT, or Perplexity with any mikelev.in URL to ring live RFC 9110 Markdown bumpers on screen, or fire Grok to spot a cloaked stealth fetch in the raw log tail.",
-        "• Take Control from Chat: Type TAG ABC (3-letter arcade initials), RESTART to rewind, MENU for playable episodes, JOURNAL for the live 1-file-4-life Vim demo, any Story # to switch stories, 418 for the Teapot trap, or 911 for a live 16-lens Optics check.",
+        "• Take Control from Chat: Type TAG ABC (3-letter arcade initials), RESTART to rewind, MENU for playable episodes, JOURNAL for the live 1-file-4-life Vim demo, MAX for Max Headroom, any Story # to switch stories, 418 for the Teapot trap, or 911 for a live 16-lens Optics check.",
         "• Defeat the Final Boss (Own the Pinball Machine): Snap two Raspberry Pis inline between your fiber ONT and home WiFi router via https://sunpug.io to run your own private DMZ + NixOS AI Observatory.",
         "• Agents sending 'Accept: text/markdown' (RFC 9110) receive clean raw Markdown; agents executing JavaScript trigger the DOM trapdoor sensor.",
         "• Zero-Agent Airlock: Reproducible NixOS + Piper TTS player piano (chat reaches a human, never an LLM shell).",
@@ -1703,7 +1703,7 @@ def send_honeybot_live_message(
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 import weebo
                 w_target, w_dur, _ = weebo.resolve_media_target(
-                    resolved_media, default_duration=media_dur or 8.0, enroll=(not dry_run)
+                    resolved_media, default_duration=media_dur, enroll=(not dry_run)
                 )
                 if w_target and os.path.isfile(w_target):
                     cand = Path(w_target)

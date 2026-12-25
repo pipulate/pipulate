@@ -358,6 +358,7 @@ _CHAT_BARE_DOMAIN_RE = re.compile(
 )
 _pending_optics_prompts: dict[str, float] = {}
 _CHAT_JOURNAL_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?journal[!?.\s]*$", re.IGNORECASE)
+_CHAT_MAX_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?max(?:\s+headroom)?[!?.\s]*$", re.IGNORECASE)
 _CHAT_MENU_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?menu[!?.\s]*$", re.IGNORECASE)
 _CHAT_RESTART_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:restart|rewind|replay|beginning)[!?.\s]*$", re.IGNORECASE)
 _CHAT_STORY_NUM_RE = re.compile(r"^[!/]?(?:(?:story|play|jukebox)\s+)?#?([1-9]\d{0,4})$", re.IGNORECASE)
@@ -366,7 +367,7 @@ _CHAT_TAG_RE = re.compile(r"^[!/]?tag(?:\s*[:=]?\s*|\s+)([A-Za-z0-9]{2,3})[!?.\s
 ARCADE_LEDGER_FILE = CONFIG_DIR / "arcade_leaderboard.json"
 HONEYBOT_LEADERBOARD_FILE = "/tmp/honeybot_leaderboard.json"
 ARCADE_BLOCKED_TAGS = frozenset({"ASS", "CUM", "DIK", "FAG", "FCK", "FUC", "FUK", "KKK", "NIG", "PIS", "SEX", "SHT", "TIT", "WTF"})
-ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "journal": 150, "menu": 25, "restart": 25, "teapot": 418}
+ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "journal": 150, "max": 150, "menu": 25, "restart": 25, "teapot": 418}
 _last_chat_cmd_ts = 0.0
 _last_chat_cmd_by_kind: dict[str, float] = {}
 
@@ -468,6 +469,8 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
         return None
     if _CHAT_JOURNAL_RE.match(s):
         return ("journal", None)
+    if _CHAT_MAX_RE.match(s):
+        return ("max", None)
     if _CHAT_MENU_RE.match(s):
         return ("menu", None)
     if _CHAT_RESTART_RE.match(s):
@@ -490,8 +493,8 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
 
 
 def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag: str = "") -> bool:
-    """Dispatch a validated ('optics'|'menu'|'jukebox', arg) tuple to Honeybot with per-kind cooldown guard."""
-    global _last_chat_cmd_ts
+    """Dispatch a validated ('optics'|'journal'|'max'|'menu'|'jukebox', arg) tuple to Honeybot with per-kind cooldown guard."""
+    global _last_chat_cmd_ts, _last_weebo_trigger_ts
     import subprocess
     import time
     if not parsed_cmd:
@@ -547,7 +550,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         remote_cmd = f"printf '%s\\n' {jb_json!r} > ~/www/mikelev.in/.jukebox_request.tmp && mv ~/www/mikelev.in/.jukebox_request.tmp ~/www/mikelev.in/.jukebox_request"
     elif kind == "teapot":
         remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead rickroll >/dev/null 2>&1"
-    elif kind == "tag":
+    elif kind in ("tag", "max"):
         remote_cmd = ""
     else:
         return False
@@ -593,6 +596,21 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+    if kind == "max":
+        weebo_p = Path(__file__).resolve().parents[1] / "weebo.py"
+        if not weebo_p.is_file():
+            return False
+        _last_weebo_trigger_ts = now_ts
+        st_m = _load_ytwatch_state()
+        st_m["last_weebo_trigger"] = now_ts
+        _save_ytwatch_state(st_m)
+        subprocess.Popen(
+            [sys.executable, str(weebo_p), "--remote", "--chat-max", "mike-headroom"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     if kind in ("teapot", "journal"):
         _play_honeybot_stream_chime("up", enabled=True)
     if remote_cmd:
@@ -2118,7 +2136,7 @@ def _build_yt_chat_pulses(msg: dict, channel_author: str = "", parsed_cmd=None, 
     pulses = [("yt_chat", "", msg_ts, atag)]
     if parsed_cmd:
         kind, arg = parsed_cmd
-        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("vim" if kind == "journal" else ("rewind" if kind == "restart" else ""))))
+        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("vim" if kind == "journal" else ("headroom" if kind == "max" else ("rewind" if kind == "restart" else "")))))
         pulses.append((f"yt_cmd:{kind}", cmd_dim, msg_ts, atag))
     return pulses
 
@@ -2194,11 +2212,14 @@ def trigger_ull_greeting(message=None, duration=9.5, poll_ms=0.0, trigger="manua
     return {"fired": fired_ok, "chime": chime_ok, "wid": wid_s, "pos": pos_s, "poll_ms": float(poll_ms or 0.0), "ssh_ms": ssh_ms, "x11_ms": x11_ms, "total_ms": chain_ms, "rc": res.returncode}
 
 
-def _trigger_ytwatch_weebo(weebo_spec=None, duration=None):
-    """Fire an undampened non-blocking centered Weebo popup on Honeybot :10.0, guarded against mid-clip clobbering."""
+def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None):
+    """Fire an undampened non-blocking centered Weebo popup on Honeybot :10.0 when >=2 viewers are watching."""
     global _last_weebo_trigger_ts
     import subprocess
     import time
+    eff_v = int(_load_ytwatch_state().get("concurrent_viewers") or 0) if cur_viewers is None else int(cur_viewers)
+    if eff_v < 2:
+        return
     mode, odds, cfg_spec = parse_ytmax_mode(weebo_spec)
     if mode == "off":
         return
@@ -2252,7 +2273,7 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None):
         st = _load_ytwatch_state()
         st["last_weebo_trigger"] = now_ts
         _save_ytwatch_state(st)
-        cmd = [sys.executable, str(weebo_script), "--remote", str(chosen)]
+        cmd = [sys.executable, str(weebo_script), "--remote", "--auto-max", str(chosen)]
         if duration is not None:
             cmd.append(str(duration))
         subprocess.Popen(
