@@ -45,6 +45,147 @@ REPORT_WINDOW_LINES = 38
 REPORT_H_MARGIN = 3
 REPORT_V_MARGIN = 2
 
+# ==============================================================================
+# 🌲 FOREST MESSAGING CONTROL DECK (Single Source of Truth — `forest` in Vim)
+#   1. HUD Chrome, Curtains & LED Ticker    (consumed by logs.py)
+#   2. Show Open, Cast Cues & HUD Tour      (consumed by score.py & stream.py)
+#   3. Tittle Bumpers & 911 Optics Slot     (consumed by stream.py)
+#   4. Lineage Codas, Story CTA & Sign-Off  (consumed by score.py)
+#   5. Breaking Standby & Scheduled Reboot  (consumed by stream.py)
+#   6. Station-Break Beads & Attract Copy   (STATION_SEGMENTS below)
+# ==============================================================================
+
+# --- 1. HUD Chrome, Stage Curtains & LED Billboard (logs.py) ---
+BASE_APP_TITLE = "A.I. FISHTANK STORY-TIME — https://mikelev.in · https://sunpug.io"
+HUD_SUBTITLE_LEAD = "RFC 9110 · RFC 9421 · JS Trapdoor"
+FOUNDING_COHORT_GOAL = 1000
+SUNPUG_BORDER_LEFT_WING = " ☀️ sunpug.io "
+SUNPUG_BORDER_CORE = " FOSS AI-READINESS & 911 OPTICS: https://sunpug.io · curl -fsSL sunpug.io | less "
+SUNPUG_BORDER_RIGHT_WING = " sunpug.io ☀️ "
+JS_PANEL_TITLE = "⚡ DOM HYDRATION TRAPDOOR (Bots Executing JS)"
+MD_PANEL_TITLE = "🧠 RFC 9110 MARKDOWN NEGOTIATORS (Accept: text/markdown)"
+JS_BUMP_TITLE = "▾ END OF LIST — HANDING OFF TO MARKDOWN HUD ➔"
+MD_BUMP_TITLE = "▾ END OF LIST — RELAXING HUD FOR 30S ⏸"
+STAGE_LEFT_CURTAIN_LINES = ("", "Mike-E", "the", "Apprentice", "")
+STAGE_RIGHT_CURTAIN_LINES = ("", "Shipmunk", "O'", "Theseus!", "")
+TICKER_TOP_PRIORITY = "MIKELEV.IN/DISCORD"
+DEFAULT_TICKER_MESSAGE = "CURRENTLY PLAYING | MIKELEV.IN/LATEST | TAKE CONTROL! | MIKELEV.IN/DISCORD"
+
+# --- 2. Show Opening, Cast Cues & Around-the-HUDs Tour (score.py / stream.py) ---
+SHOW_OPEN_CARD_LABEL = "A.I. FISHTANK\nPINBALL"
+SHOW_OPEN_WITH_STORY_TEMPLATE = (
+    "Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
+    "Pull back the plunger with Claude, Chat G P T, Perplexity, or cloaked Grok while we play {role_s} number {jb0}, titled: {title}."
+)
+SHOW_OPEN_FALLBACK_SAY = (
+    "Greetings, entity. Welcome to A.I. Fishtank Pinball and Story-Time on Honeybot! "
+    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our live Nix O S web-log bumpers."
+)
+MIKE_TURN_CUE_TEXT = "Mike E, the Apprentice."
+SHIPMUNK_TURN_CUE_TEXT = "Shipmunk O'Theseus!"
+OVERTURE_CLOSING_TEMPLATE = "Pull back the plunger — curtain up on Act One of: {title}."
+INTERMISSION_CLOSING_TEMPLATE = (
+    "That concludes our midpoint intermission for: {title}. "
+    "Ready to defeat the Final Boss and snap two Raspberry Pis inline as your own Pinball Machine? Start at Sun Pug dot eye oh, and join us at Mike L E V dot eye N slash discord."
+)
+HUD_CIRCLE_TOUR_STOPS = (
+    ("norma", "Welcome inside A.I. Fishtank Story-Time — and live A.I. Fishtank Pinball! Swimming across the top glass is our unfiltered Engine X webserver: paste any Mike L E V dot eye N link into Claude, Chat G P T, or Perplexity to ring our bumpers-bells here live — the exact edge visibility enterprises unlock with chained D N S, Orange two Orange and other C D N streams like it that give you back the insights of old-fashioned first-person data web log-files -- establishing one hundred percent cause-and-effect again. That means you publish something. You see the AI bots ingest it. Then you see the referrals it creates. This is the way it's supposed to be and is far better than the increasingly broken JavaScript beacon third-party dashboards like Google and Adobe Analytics that are less useful every day because most AI bots don't fire those browser-dependent beacons.", "narrator", "inactive", "inactive", "logs"),
+    ("norma", "In the lower-left heads-up display is the JavaScript D O M Hydration Trapdoor, catching crawlers like G P T Bot, O A I SearchBot, and Meta executing client-side JavaScript.", "narrator", "inactive", "inactive", "js"),
+    ("norma", "In the lower-right heads-up display is Who Accepts Markdown, tracking R F C 91 10 Accept text slash markdown negotiations paired with R F C 91 11 Vary Accept edge caching.", "narrator", "inactive", "inactive", "md"),
+    ("norma", "Flanking the center billboard are our two Storytime players. I am Norma Centroid, reading stage directions and every section headline. On stage left is Mike E, the Apprentice.", "narrator", "curtain", "curtain", "cast"),
+    ("mike", "Measuring wire truth on bare metal, one verified git diff at a time.", "left", "active", "inactive", "cast"),
+    ("norma", "And on stage right is Shipmunk O'Theseus, our A I collaborator.", "narrator", "inactive", "curtain", "cast"),
+    ("shipmunk", "Context verified! High-bandwidth reasoning through a deterministic airlock!", "right", "inactive", "active", "cast"),
+)
+
+# --- 3. Tittle Bumpers, Current-Article Line & 911 Optics Slot (stream.py) ---
+TITTLE_BUMPER_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
+TITTLE_BUMPER_LINES = (
+    "AI-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
+    "Grab the free tools at SunPug.io. Get the zip-file for AI at MikeLev.in. ",
+    "Next generation S E O tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
+)
+CURRENT_ARTICLE_SPOKEN_TEMPLATE = "The story currently playing in the fishtank is titled: {title}. To read all three depths or listen on your phone with the screen off like a podcast, visit {dest}."
+OPTICS_SLOT_CHECK_SAY = "Checking self-hosted, vendor-independent Sun Pug instance for a live 911 L L M Optics spectrometer one-page crawl AI-Readiness demonstration."
+OPTICS_SLOT_FALLBACK_SAY = "911 L L M Optics stacks sixteen wire-truth lenses on any U R L — raw H T T P headers, source H T M L versus hydrated D O M, and R F C 9110 Markdown readiness — sealed in a S H A 256 deed."
+
+# --- 4. Lineage Codas, End-of-Story CTA & Full-Loop Sign-Off (score.py) ---
+GLOBAL_WEEBO_STEM = "shannon-wiener"
+GLOBAL_WEEBO_DURATION = 32.0
+GLOBAL_WEEBO_HEADING = "The 1948 Cybernetic Coda"
+GLOBAL_WEEBO_SAY = (
+    "Gemini: In 1948, James Gleick's odd couple — Claude Shannon juggling on a unicycle at Bell Labs, "
+    "and Norbert Wiener pacing in a three-piece suit at MIT — mapped both halves of that puzzle. "
+    "Building wartime anti-aircraft predictors, Wiener proved that yanking controls on delayed signals "
+    "causes wild overshoot; steady steering requires damped, full-day feedback rather than twitchy triggers. "
+    "Meanwhile, Shannon proved digital bits copy forever with zero generation loss. "
+    "Terrified by free infinite copies, corporate middlemen dragged computing back to 1965 mainframe "
+    "time-sharing and called it the Cloud: scrape the public commons for free, freeze it into locked "
+    "weights, and charge rent per click."
+)
+LINEAGE_WEEBO_CODAS = (
+    {"stem": GLOBAL_WEEBO_STEM, "duration": GLOBAL_WEEBO_DURATION, "heading": GLOBAL_WEEBO_HEADING, "say": GLOBAL_WEEBO_SAY},
+    {
+        "stem": "ada-lovelace-grace-hopper-diptych",
+        "duration": 30.0,
+        "heading": "The Software and Compiler Pioneers",
+        "say": (
+            "Gemini: Long before cloud dashboards hid the machine, two pioneers turned raw hardware into human language. "
+            "In 1843, Ada Lovelace looked past Charles Babbage's brass gears in Note G and saw that stepped punch-card "
+            "algorithms could weave symbolic logic, inventing software itself. A century later, Rear Admiral Grace Hopper "
+            "pulled an actual moth from the Mark Two relay logbook, handed skeptics eleven-point-eight-inch nanosecond wires, "
+            "and built the A-Zero compiler — proving we could program computers in plain words instead of raw octal codes."
+        ),
+    },
+    {
+        "stem": "alan-turing-alonzo-church-diptych",
+        "duration": 30.0,
+        "heading": "The 1936 Computability Twins",
+        "say": (
+            "Gemini: In 1936, Alan Turing and Alonzo Church solved the bedrock riddle of computation from opposite sides. "
+            "At Cambridge, Turing imagined a mechanical head stepping along an explicit paper tape of ones and zeros. "
+            "At Princeton, Church built lambda calculus — pure mathematical functions transforming inputs without hidden side effects. "
+            "The Church-Turing Thesis proved both paths compute the exact same universe — and this sovereign stack marries both: "
+            "Church's pure functional Nix flakes pinning the environment, and Turing's inspectable local state tape recording every step."
+        ),
+    },
+)
+END_OF_STORY_CARD_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
+END_OF_STORY_CTA_SAY = (
+    "Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Dual-Pi Pinball Machine? "
+    "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
+    "and join the Founding 1,000 at MikeLev.in/discord — "
+    "a human operator monitors this fishtank and can break in live."
+)
+LOOP_SIGNOFF_STEM = "sunpug-ermine-diptych"
+LOOP_SIGNOFF_DURATION = 18.0
+LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
+LOOP_SIGNOFF_SAY = (
+    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
+    "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued twenty-seventeen "
+    "closet laptop that escaped Windows Eleven by switching to Nix O S."
+)
+
+# --- 5. Breaking-News Standby & Scheduled Refresh (stream.py) ---
+STANDBY_INTRO_LINE = "Breaking news! A new story was just published, and this episode of Story-Time is wrapping up so the new episode can begin."
+STANDBY_MAINTENANCE_LINE = "Minor maintenance is occurring and this article will continue reading in a moment..."
+STANDBY_LOOP_LINES = (
+    "To catch the brand-new episode from the top, rejoin right now at YouTube.com/MikeLevin/live — that is YouTube dot com slash M I K E L E V I N slash live. "
+    "If you want someone else to hear something genuinely new alongside you, forward that permanent live link right now; if you arrive during the stream rollover, give it a quick refresh and the new broadcast will appear. ",
+    "If you are actually here seeing this live performance wrap up at the moment of first broadcast, you are witnessing primary research before it ever enters an A I training run. ",
+    "None of this is trained into the parametric memory of today's frontier models, meaning this is genuinely new information per Claude Shannon's landmark paper, A Mathematical Theory of Communication, where anything an A I regurgitates purely from frozen weights is zero-bit noise. ",
+    "This live-broadcast and the articles being read here are not that. "
+    "The author is macheteing his way through the Noosphere of things being experimentally done for maybe the first time ever. ",
+    "This is The Signal. "
+    "If this episode earned its keep, drop a five-dollar coin in the tip jar at mikelev.in/tip, validate everything inside your own A I with mikelev.in/brain.zip, grab the free toolkit at SunPug.io, and join the Founding 1,000 at mikelev.in/discord. "
+    "See you in moments at YouTube.com/MikeLevin/live — welcome to The Information. ",
+)
+REBOOT_WARN_TICKER = "SCHEDULED RESET IN 2 MIN | STREAM STAYS CONNECTED | ARCHIVE RESUMES IN 5S"
+REBOOT_ANNOUNCEMENT_TEXT = (
+    "Scheduled fishtank refresh. "
+    "Clearing memory now — stay tuned, the live stream stays connected and Story-Time resumes in just a moment."
+)
+
 WHATS_HAPPENING_BEAT = (
     "Welcome to A.I. Fishtank Story-Time — the 24-hour radio drama that doubles as live A.I. Fishtank Pinball on an unmasked HTTP origin wire. "
     "Pull back the plunger and play right now: paste any mikelev.in link into Claude, Chat G P T, or Perplexity "
