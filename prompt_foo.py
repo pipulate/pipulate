@@ -826,6 +826,32 @@ def find_markdown_delimiter_inversions(prompt_text: str) -> List[Tuple[int, str]
     ]
 
 
+_BARE_HOST_AUTOLINK_PAT = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?::\d{2,5})?(?:[/?#][^\]\s]*)?"
+_SELF_AUTOLINK_RE = re.compile(
+    rf"\[((?:w{{3}}\.[^\]\s]+|{_BARE_HOST_AUTOLINK_PAT}))\]\(https?://\1/?\)|\[(https?://[^\]\s]+)\]\(\2/?\)",
+    re.IGNORECASE,
+)
+_INLINE_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
+
+
+def unwrap_inline_code_autolinks(prompt_text: str) -> Tuple[str, int]:
+    """Unwrap chat-copy self-referential autolinks inside unfenced inline backtick spans in memory."""
+    lines, healed, out = prompt_text.splitlines(keepends=True), 0, []
+    for raw, is_open in zip(lines, _iter_unfenced_prompt_lines(lines)):
+        if not is_open or "`" not in raw or "](" not in raw:
+            out.append(raw)
+            continue
+
+        def _clean(m: re.Match) -> str:
+            nonlocal healed
+            cleaned, n = _SELF_AUTOLINK_RE.subn(lambda am: am.group(1) or am.group(2), m.group(2))
+            healed += n
+            return f"{m.group(1)}{cleaned}{m.group(1)}"
+
+        out.append(_INLINE_CODE_SPAN_RE.sub(_clean, raw))
+    return ("".join(out) if healed else prompt_text), healed
+
+
 _AFTER_CONTEXT_HEAD_RE = re.compile(
     r"^(?:\*\*2:[ \t]*AFTER\*\*|#{2,4}[ \t]*2:[ \t]*AFTER\b)",
     re.IGNORECASE,
@@ -1112,6 +1138,13 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
                     if m_sha := re.match(r"^\[[\w./-]+ ([0-9a-f]{7,12})\]\s", lines[k]):
                         sha = m_sha.group(1)
                         break
+                if not sha:
+                    for k in range(i - 1, max(-1, i - 9), -1):
+                        if is_delim[k] or in_fence[k] != in_fence[i] or lines[k].startswith("diff --git "):
+                            break
+                        if mc := re.match(r"^commit ([0-9a-f]{7,40})\b", lines[k]):
+                            sha = mc.group(1)[:12]
+                            break
                 f_lbl = ", ".join(files[:3]) + (f" (+{len(files) - 3} more)" if len(files) > 3 else "")
                 syms = _extract_diff_symbols(lines[i:j])
                 sym_s = f"; syms: {', '.join(syms)}" if syms else ""
@@ -1254,14 +1287,52 @@ def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_byte
     return "".join(out), len(edits)
 
 
+_FOLDED_DIFF_SHA_RE = re.compile(r"# \[🪶 Folded superseded git diff:[^\n]*? -> commit ([0-9a-f]{7,40})\b")
+
+
+def _extract_transcript_diff_shas(prompt_text: str) -> set:
+    """Return lowercase commit SHAs whose `diff --git` blocks already live in prompt_text."""
+    shas = {m.group(1).lower() for m in _FOLDED_DIFF_SHA_RE.finditer(prompt_text or "")}
+    lines = (prompt_text or "").splitlines()
+    n, i = len(lines), 0
+    while i < n:
+        if lines[i].startswith("diff --git "):
+            for k in range(i - 1, max(-1, i - 9), -1):
+                if lines[k].startswith("diff --git ") or _FENCE_OPEN_RE.match(lines[k]):
+                    break
+                if mc := re.match(r"^commit ([0-9a-f]{7,40})\b", lines[k]):
+                    shas.add(mc.group(1).lower())
+                    break
+            j = i + 1
+            while j < n:
+                sj = lines[j]
+                if sj.startswith(("diff --git ", "@@ ", " ", "+", "-", "\\")) or _DIFF_META_RE.match(sj):
+                    j += 1
+                elif sj == "" and j + 1 < n and lines[j + 1].startswith((" ", "+", "-", "\\", "@@ ", "diff --git ")):
+                    j += 1
+                else:
+                    break
+            for k in range(j, min(n, j + 10)):
+                if lines[k].startswith("diff --git ") or _FENCE_OPEN_RE.match(lines[k]):
+                    break
+                if ms := re.match(r"^\[[\w./-]+ ([0-9a-f]{7,12})\]\s", lines[k]):
+                    shas.add(ms.group(1).lower())
+                    break
+            i = j
+            continue
+        i += 1
+    return shas
+
+
 def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
     """Elide superseded prior-turn AI trains, context pyramids, probe spills, compile logs, scrollback diffs, and payload ledgers."""
-    folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
+    folded_txt, auto_n = unwrap_inline_code_autolinks(prompt_text)
+    folded_txt, ai_n = _fold_ai_train_spans(folded_txt)
     folded_txt, pyr_n = fold_context_pyramids(folded_txt)
     folded_txt, spill_n = fold_superseded_probe_spills(folded_txt)
     folded_txt, clog_n = fold_superseded_compile_logs(folded_txt)
     folded_txt, diff_n, led_n, patch_n = fold_superseded_scrollback(folded_txt)
-    return folded_txt, ai_n + pyr_n + spill_n + clog_n + diff_n + led_n + patch_n
+    return folded_txt, auto_n + ai_n + pyr_n + spill_n + clog_n + diff_n + led_n + patch_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -2951,12 +3022,12 @@ def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
 
 
 def _collect_git_diff_telemetry(
-    repo_root: str, max_bytes: int = 24_000, mounted_rel_paths: Optional[set] = None
+    repo_root: str, max_bytes: int = 24_000, mounted_rel_paths: Optional[set] = None, transcript_diff_shas: Optional[set] = None
 ) -> Tuple[str, str]:
     """Return (heading, diff_body) for non-stats working-tree changes plus last 3 non-foo_files.py commits."""
     mounted = {str(p).replace('\\', '/').removeprefix('./') for p in (mounted_rel_paths or ()) if p}
-    sections: List[str] = []
-    stat_headers: List[str] = []
+    seen_shas = {str(s).strip().lower() for s in (transcript_diff_shas or ()) if len(str(s).strip()) >= 7}
+    sections, patch_sections, stat_headers = [], [], []
     wt_names_res = subprocess.run(
         ['git', 'diff', '--name-only', 'HEAD'], capture_output=True, text=True, cwd=repo_root
     )
@@ -2973,6 +3044,7 @@ def _collect_git_diff_telemetry(
                 ['git', 'diff', '--stat', 'HEAD'], capture_output=True, text=True, cwd=repo_root
             ).stdout.strip()
             sections.append(f"# Working Tree Changes Since HEAD\n{wt_diff}")
+            patch_sections.append(f"# Working Tree Changes Since HEAD\n{wt_diff}")
             stat_headers.append(f"# Working Tree (--stat)\n{wt_stat}")
     shallow_shas = set()
     sh_path_res = subprocess.run(
@@ -3038,54 +3110,43 @@ def _collect_git_diff_telemetry(
             capture_output=True, text=True, cwd=repo_root,
         )
         stat_txt = stat_only.stdout.strip()
+        commit_hdr = stat_txt.splitlines()[0] if stat_txt else f"commit {sha[:7]}"
         if stat_txt:
             stat_headers.append(stat_txt)
         c_files = sha_files.get(sha)
         if c_files is None:
-            nf_res = subprocess.run(
-                ['git', '--no-pager', 'show', '--pretty=format:', '--name-only', sha],
-                capture_output=True, text=True, cwd=repo_root,
-            )
+            nf_res = subprocess.run(['git', '--no-pager', 'show', '--pretty=format:', '--name-only', sha], capture_output=True, text=True, cwd=repo_root)
             c_files = [ln.strip() for ln in nf_res.stdout.splitlines() if ln.strip()]
-        elided = [f for f in c_files if f in mounted]
-        kept = [f for f in c_files if f not in mounted]
-        if not elided:
-            show_res = subprocess.run(
-                ['git', '--no-pager', 'show', '--stat', '--patch', '--format=commit %h (%cs) %s', sha],
-                capture_output=True, text=True, cwd=repo_root,
+        elided, kept = [f for f in c_files if f in mounted], [f for f in c_files if f not in mounted]
+        in_transcript = any(sha.lower().startswith(ts) for ts in seen_shas)
+        if in_transcript or not kept:
+            note_ln = (
+                f"# [🪶 Patch hunks omitted: commit {sha[:7]} already recorded in Prompt transcript]"
+                if in_transcript
+                else f"# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]"
             )
-            if show_res.stdout.strip():
-                sections.append(show_res.stdout.strip())
-        elif not kept:
             if stat_txt:
-                sections.append(f"{stat_txt}\n# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]")
+                sections.append(f"{stat_txt}\n{note_ln}")
+            patch_sections.append(f"{commit_hdr}\n{note_ln}")
         else:
-            patch_res = subprocess.run(
-                ['git', '--no-pager', 'show', '--patch', '--format=', sha, '--', *kept],
-                capture_output=True, text=True, cwd=repo_root,
-            )
-            note_ln = f"# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]"
-            blk = "\n\n".join(x for x in (stat_txt, note_ln, patch_res.stdout.strip()) if x)
-            if blk:
+            p_cmd = ['git', '--no-pager', 'show', '--patch', '--format=', sha, *(['--', *kept] if elided else [])]
+            patch_body = subprocess.run(p_cmd, capture_output=True, text=True, cwd=repo_root).stdout.strip()
+            note_ln = f"# [🪶 Patch hunks omitted for raw-mounted Codebase file(s): {', '.join(elided)}]" if elided else ""
+            if blk := "\n\n".join(x for x in (stat_txt, note_ln, patch_body) if x):
                 sections.append(blk)
+            if p_blk := "\n".join(x for x in (commit_hdr, note_ln, patch_body) if x):
+                patch_sections.append(p_blk)
     raw_diff = "\n\n".join(sections).strip()
     if not raw_diff:
         return "", ""
     has_wt = len(sections) > len(substantive_shas)
-    label = (
-        f"### Working Tree + Last {len(substantive_shas)} Substantive Code Commit(s) (Past foo_files.py-Only Commits)"
-        if has_wt
-        else f"### Last {len(substantive_shas)} Substantive Code Commit(s) (Past foo_files.py-Only Commits)"
-    )
+    label = f"### {'Working Tree + ' if has_wt else ''}Last {len(substantive_shas)} Substantive Code Commit(s) (Past foo_files.py-Only Commits)"
     diff_bytes = len(raw_diff.encode('utf-8'))
     if diff_bytes > max_bytes:
-        stat_block = "\n\n".join(stat_headers).strip()
+        stat_block, patch_raw = "\n\n".join(stat_headers).strip(), "\n\n".join(patch_sections).strip()
         budget = max(2000, max_bytes - len(stat_block.encode('utf-8')) - 200)
-        sliced = raw_diff.encode('utf-8')[:budget].decode('utf-8', errors='ignore').rsplit('\n', 1)[0]
-        raw_diff = (
-            f"{stat_block}\n\n{sliced}\n\n"
-            f"... [Git diff telemetry capped at {max_bytes:,} of {diff_bytes:,} bytes]"
-        )
+        sliced = patch_raw.encode('utf-8')[:budget].decode('utf-8', errors='ignore').rsplit('\n', 1)[0]
+        raw_diff = f"{stat_block}\n\n---\n\n{sliced}\n\n... [Git diff telemetry capped at {max_bytes:,} of {diff_bytes:,} bytes]"
     return label, raw_diff
 
 
@@ -3864,14 +3925,17 @@ def main():
             f"but terminal receipts show {partial_train['applied_blocks']} applied ({miss_n} unapplied{untouched_s}) — check for a skipped patch fence."
         )
     if args.frame == "full" and not args.no_fold_trains:
-        compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
+        compiled_prompt_content, unwrapped_auto_n = unwrap_inline_code_autolinks(prompt_content)
+        compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(compiled_prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
         compiled_prompt_content, folded_spill_n = fold_superseded_probe_spills(compiled_prompt_content)
         compiled_prompt_content, folded_clog_n = fold_superseded_compile_logs(compiled_prompt_content)
         compiled_prompt_content, folded_diff_n, folded_led_n, folded_patch_n = fold_superseded_scrollback(compiled_prompt_content)
-        folded_train_sections = folded_ai_n + folded_pyr_n + folded_spill_n + folded_clog_n + folded_diff_n + folded_led_n + folded_patch_n
+        transcript_shas = _extract_transcript_diff_shas(compiled_prompt_content)
+        folded_train_sections = unwrapped_auto_n + folded_ai_n + folded_pyr_n + folded_spill_n + folded_clog_n + folded_diff_n + folded_led_n + folded_patch_n
     else:
-        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_spill_n, folded_clog_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0, 0, 0
+        compiled_prompt_content, unwrapped_auto_n, folded_ai_n, folded_pyr_n, folded_spill_n, folded_clog_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        transcript_shas = set()
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -4111,7 +4175,7 @@ def main():
             for fp in (rp if os.path.isabs(rp) else os.path.join(REPO_ROOT, rp),)
             if os.path.isfile(fp) and not os.path.relpath(fp, REPO_ROOT).startswith('..')
         }
-        diff_label, raw_diff = _collect_git_diff_telemetry(REPO_ROOT, MAX_DIFF_TELEMETRY_BYTES, mounted_rel)
+        diff_label, raw_diff = _collect_git_diff_telemetry(REPO_ROOT, MAX_DIFF_TELEMETRY_BYTES, mounted_rel, transcript_shas)
         if raw_diff:
             fence = "``" + "`"
             builder.add_auto_context("Recent Git Diff Telemetry", f"{diff_label}\n{fence}diff\n{raw_diff}\n{fence}")
@@ -4125,7 +4189,7 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_spill_n, "probe spill(s)"), (folded_clog_n, "compile log(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
+        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_spill_n, "probe spill(s)"), (folded_clog_n, "compile log(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)"), (unwrapped_auto_n, "inline-code autolink(s)")) if n])
         logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){extras} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
     if user_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
         logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} compiles to {user_prompt_tokens:,} tokens ({raw_prompt_tokens:,} raw, {len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
