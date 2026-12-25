@@ -1394,14 +1394,14 @@ def run_ytvim_demo(
     j_path, sp_dir, rc_path = home_d / "journal" / "journal.txt", home_d / "sunpug", home_d / ".demo_bashrc"
     rc_path.write_text(
         "bind 'set enable-bracketed-paste off' 2>/dev/null || true\n"
-        "export PS1='\\[\\033[1;32m\\](nix) \\w $\\[\\033[0m\\] ' LESS='-R'\n"
+        "export PS1='\\033[1;32m(nix) \\w $\\033[0m ' LESS='-R'\n"
         f"curl() {{ cat {str(install_sh)!r}; }}\n"
         "bash() {\n"
         "  if [ $# -eq 0 ] && [ ! -t 0 ]; then\n"
         "    cat >/dev/null\n"
         '    mkdir -p "$HOME/sunpug/.git" && printf "door=sunpug\\n" > "$HOME/sunpug/.door"\n'
         '    echo "Sunpug -> ~/sunpug   (to remove it later: rm -rf ~/sunpug)"\n'
-        '    echo "✨ Workshop ready at ~/sunpug (disposable cache; journal lives outside)."\n'
+        '    echo "==> Workshop ready at ~/sunpug (disposable cache; journal lives outside)."\n'
         "    return 0\n"
         "  fi\n"
         '  command bash "$@"\n'
@@ -1486,18 +1486,22 @@ def run_ytvim_demo(
         if not local_only:
             speak_on_honeybot("Now watch: delete the sunpug folder and reinstall anytime. Only disposable caches vanish; your journal stays safe.", dry_run=False)
         mk = len(ansi_buf)
-        _type_keys("rm -rf ~/sunpug && test ! -d ~/sunpug && printf 'SUNPUG_%s\\n' GONE\r")
-        rm_logged = _wait_out(b"SUNPUG_GONE", mk, 4.0)
+        _type_keys("rm -rf ~/sunpug\r")
+        _wait_out(prompt_tok, mk, 4.0)
+        rm_logged = (not sp_dir.exists()) and j_path.is_file()
+        mk = len(ansi_buf)
+        _type_keys("ls ~\r")
         _wait_out(prompt_tok, mk, 4.0)
         mk = len(ansi_buf)
         _type_keys("curl -fsSL https://" + "sunpug.io | bash\r")
         _wait_out(prompt_tok, mk, 4.0)
         mk = len(ansi_buf)
-        _type_keys("head -n 11 ~/journal/journal.txt\r")
+        _type_keys("cat ~/journal/journal.txt\r")
         _wait_out(prompt_tok, mk, 4.0)
         if not local_only:
             speak_on_honeybot("Every word survived in tilde slash journal. Returning now to Storytime.", dry_run=False)
-        time.sleep(max(0.1, 1.2 * scale))
+        hold_s = 3.5 if (prime_window and not fast) else (1.2 * scale)
+        time.sleep(max(0.1, hold_s))
         _type_keys("exit\r")
         try:
             proc.wait(timeout=3.0)
