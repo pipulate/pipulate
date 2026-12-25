@@ -281,6 +281,13 @@ def generate_door_discovery_files() -> int:
         written += int(_write_if_changed(door_dir / "sitemap.xml", sitemap_xml))
         written += int(_write_if_changed(door_dir / "llms.txt", llms_txt))
         fav_dst = door_dir / "favicon.ico"
+        if not fav_dst.is_file():
+            try:
+                import brand_matrix
+                if brand_matrix.ensure_door_favicon_ico(door_dir):
+                    written += 1
+            except Exception:
+                pass
         if favicon_src.is_file() and not fav_dst.is_file():
             shutil.copy2(favicon_src, fav_dst)
             written += 1

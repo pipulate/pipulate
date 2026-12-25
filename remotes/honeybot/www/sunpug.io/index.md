@@ -1,7 +1,7 @@
-# SUNPUG.io — The Screaming Frog of the AI Era: Free AI-Readiness Scorecards & Wire Truth
+# SUNPUG.io — More Skills, Less AI: Free AI-Readiness Scorecards & Wire Truth
 
-> **— STOP FLYING BLIND —**
-> **The Screaming Frog of the AI Era — Free AI-Readiness Scorecards & First-Party Wire Truth**
+> **— MORE SKILLS, LESS AI —**
+> **The Local-First Cure for AI Anxiety — Free 911 LLM Optics Scorecards, Screaming-Frog-Class Wire Truth & Durable Plain-Text Skills**
 > - **🎧 Phone Binge · 3-Voice Podcast Loop:** [Listen at /stories/](/stories/) · [Podcast RSS](/stories/podcast.xml)
 > - **📦 Zero-Install Book Archive ("CD-ROM" for Your AI):** [Download /brain.zip](/brain.zip)
 

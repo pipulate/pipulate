@@ -177,6 +177,9 @@ if [ "${1:-}" = "--installer" ]; then
   exit 1
 fi
 if [ "${1:-}" = "--doors" ]; then
+  if [ -x ".venv/bin/python" ]; then
+    .venv/bin/python scripts/articles/generate_llms_txt.py --doors
+  fi
   ssh $TARGET "cd ~/www && mkdir -p $INSTALLER_DOORS"
   for door in $INSTALLER_DOORS; do
     rsync $RSYNC_OPTS "remotes/honeybot/www/$door/" "$TARGET:~/www/$door/"
