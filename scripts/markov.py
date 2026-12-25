@@ -211,8 +211,29 @@ if has_ar:
         ar_m = {(int(d_i), int(p_i)): (int(a_n), int(m_n)) for d_i, p_i, a_n, m_n in conn.execute(ar_q, pids if len(pids) <= 900 else ())}
         c_all = [(d_i, p_i, [dv, pv, int(rn), int(hn), ag_n, md_n]) for d_i, p_i, dv, pv, rn, hn in rr_c for ag_n, md_n in (ar_m.get((int(d_i), int(p_i)), (0, 0)),) if int(rn) >= 2 or (int(rn) >= 1 and ag_n >= 1)]
         conv = [row for _, _, row in sorted(c_all, key=lambda x: (-(x[2][2] * 2 + x[2][4]), -x[2][3], x[0], x[1]))[:10]]
+arch_n14, arch_p14, arch_30n, arch_30p = [0] * 14, [0] * 14, 0, 0
+try:
+    tbls_r = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "daily_metrics" in tbls_r and (conn.execute("SELECT COUNT(*) FROM daily_metrics WHERE metric='archive_dl'").fetchone() or [0])[0] > 0:
+        dm_c = {r[1] for r in conn.execute("PRAGMA table_info(daily_metrics)").fetchall()}
+        p_c = "unique_ips" if "unique_ips" in dm_c else "count"
+        for dy, c_v, p_v in conn.execute(f"SELECT day, SUM(count), SUM({p_c}) FROM daily_metrics WHERE metric='archive_dl' AND day >= ? GROUP BY day", (cut,)):
+            arch_30n += int(c_v or 0); arch_30p += int(p_v or 0)
+            if str(dy) in idx14:
+                arch_n14[idx14[str(dy)]] += int(c_v or 0); arch_p14[idx14[str(dy)]] += int(p_v or 0)
+    elif {"daily_logs", "paths", "ips"} <= tbls_r:
+        z_pids = [int(r[0]) for r in conn.execute("SELECT id FROM paths WHERE value IN ('/brain.zip', '/book.zip')").fetchall()]
+        if z_pids:
+            q_z = f"SELECT l.date, SUM(l.count), COUNT(DISTINCT l.ip_id) FROM daily_logs l JOIN ips i ON l.ip_id = i.id WHERE l.date >= ? AND l.path_id IN ({','.join('?' * len(z_pids))}) AND l.status BETWEEN 200 AND 299 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY l.date"
+            for dy, c_v, p_v in conn.execute(q_z, (cut, *z_pids)):
+                arch_30n += int(c_v or 0); arch_30p += int(p_v or 0)
+                if str(dy) in idx14:
+                    arch_n14[idx14[str(dy)]] += int(c_v or 0); arch_p14[idx14[str(dy)]] += int(p_v or 0)
+except Exception:
+    pass
+archive_dl = {"n14": arch_n14, "p14": arch_p14, "n30": arch_30n, "p30": arch_30p}
 compound_cracks = {"agent_rows": ar_tot, "new_sources": new_src, "multi_day_referrals": multi_ref, "agent_cracks": ag_cracks, "convergent_paths": conv}
-print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "compound_cracks": compound_cracks}))
+print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks}))
 """
 
 
@@ -225,7 +246,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached and "compound_cracks" in cached:
+            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached:
                 return cached
         except Exception:
             pass
@@ -364,6 +385,19 @@ def _print_gsc_portal_subblock(ext: dict, slug_map: dict, top_k: int = 3) -> Non
     for p_s, im_n, cl_n, _, pos_f in (gsc_c.get("pages") or [])[:top_k]:
         kws = ", ".join(_match_path_keywords(p_s, slug_map)) or "non-post surface"
         print(f"  • [gsc-unclicked   | impr={int(im_n):4d}, clk={int(cl_n):2d}, pos={float(pos_f):4.1f}, wire={wh[_norm_site_path(p_s)]:2d}] mikelev.in{p_s} -> ({kws})")
+
+
+def format_archive_dl_line(ext: dict) -> str:
+    adl = (ext or {}).get("archive_dl")
+    if not isinstance(adl, dict):
+        return ""
+    n14 = [int(x or 0) for x in (adl.get("n14") or [0] * 14)]
+    p14 = sum(int(x or 0) for x in (adl.get("p14") or []))
+    st_z = compute_ols_velocity(n14)
+    return (
+        f"  • [brain.zip 14d   | N={int(st_z['total']):3d}, P={p14:2d} IPs (30d N={int(adl.get('n30') or 0):3d})] "
+        f"{(render_sparkline(n14, width=14) or '—'):<14s} {st_z['arrow']} {st_z['slope']:+.2f}/d | river_t+1={_river_next_day(n14):.1f}/d"
+    )
 
 
 def run_gsc_portal_radar(target_spec: str = "1", days: int = 28, top_k: int = 12, offline: bool = False) -> int:
@@ -644,6 +678,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
             print(f"  • (No external human referrals in window; source={ext.get('status', 'offline')})")
         if "mikelev.in" in pub_doms:
             _print_gsc_portal_subblock(ext, slug_map, top_k=min(3, top_k))
+        if z_line := format_archive_dl_line(ext):
+            print(z_line)
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
     yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
     _print_ytlog_section(sec_num=yt_sec, top_k=top_k)
@@ -1177,6 +1213,38 @@ _YTLOG_SKIP_SUBSTR = (
 )
 
 
+def _resolve_ghost_light_floor() -> int:
+    raw = os.environ.get("PIPULATE_YT_CLEAR_MAX", "").strip()
+    if not raw and (CONFIG_DIR / ".env").is_file():
+        for ln in (CONFIG_DIR / ".env").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.strip().startswith("PIPULATE_YT_CLEAR_MAX="):
+                raw = ln.split("=", 1)[1].strip().strip("'\"")
+                break
+    return int(raw) if (raw and raw.lstrip("-").isdigit() and int(raw) >= 0) else 1
+
+
+def _annotate_ghost_light_heartbeat(hb_line: str, house_floor: int | None = None) -> str:
+    if not hb_line or "ghost light" in hb_line:
+        return hb_line
+    floor = _resolve_ghost_light_floor() if house_floor is None else int(house_floor)
+    if floor != 1:
+        return hb_line
+
+    def _tag(v: int) -> str:
+        if v <= 0:
+            return "[🕯️ ghost light unlit: 0 house, 0 external guests]"
+        if v == 1:
+            return "[🕯️ theater ghost light: house stage lamp, 0 external guests]"
+        g = v - 1
+        return f"[{g} external guest{'s' if g != 1 else ''} + 🕯️ 1 house ghost light]"
+
+    if m := re.search(r"💓\s+(\d+)\s+watching", hb_line):
+        return hb_line[:m.end()] + " " + _tag(int(m.group(1))) + hb_line[m.end():]
+    if m2 := re.search(r"\bviewers=(\d+)", hb_line):
+        return hb_line[:m2.end()] + " " + _tag(int(m2.group(1))) + hb_line[m2.end():]
+    return hb_line
+
+
 def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: int = 8) -> dict:
     p = Path(log_path or os.environ.get("PIPULATE_YTLOG_FILE", "/tmp/ytwatch.log")).expanduser()
     if not p.is_file():
@@ -1259,7 +1327,7 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
     span_s = f"{first_ts}..{last_ts[11:]}" if first_ts[:10] == last_ts[:10] else f"{first_ts}..{last_ts}"
     tail_ev = events[-max(1, int(max_events)):] or ([ground_tick] if ground_tick else [])
     return {
-        "status": "ok", "path": str(p), "span": span_s, "heartbeat": hb, "article": cur_art,
+        "status": "ok", "path": str(p), "span": span_s, "heartbeat": _annotate_ghost_light_heartbeat(hb), "article": cur_art,
         "ba_bing": ba_bing, "bing_ba": bing_ba, "double_takes": len(reentry_gaps), "reentry_gaps": reentry_gaps[-5:],
         "max_sawtooth": max_saw, "waves": waves[-6:], "drops": drops[-6:],
         "wire_clicks": wire_n, "chat_cmds": chat_n, "arcade_hits": arcade_n, "rotations": rot_n, "events": tail_ev,
