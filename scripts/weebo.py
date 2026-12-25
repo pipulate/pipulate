@@ -822,7 +822,9 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, dry_ru
             elif kind == "GIF":
                 tail_cmd.extend(["--loop-file=inf", f"--length={dur:.1f}"])
             else:
-                tail_cmd.append(f"--length={dur:.1f}")
+                tail_cmd.extend(["--vid=1", "--loop-file=no", "--loop-playlist=no"])
+                if duration is not None:
+                    tail_cmd.append(f"--length={dur:.2f}")
                 if mute:
                     tail_cmd.append("--mute=yes")
             tail_cmd.append(buf_path)
@@ -831,7 +833,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, dry_ru
             t0 = time.time()
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes)
-            proc.wait(timeout=dur + 2.0)
+            proc.wait(timeout=dur + 5.0)
             if proc.returncode not in (0, None) and (time.time() - t0) < 1.0:
                 err_txt = (proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else "").strip()
                 if alpha_flags:
@@ -915,7 +917,7 @@ def print_weebo_cheatsheet():
 
 _REMOTE_WEEBO_LAUNCHER = r"""
 import os, pathlib, subprocess, sys, time
-target, dur = sys.argv[1], sys.argv[2]
+target, dur, extra_flags = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(0, "/home/mike/www/mikelev.in/scripts")
 import stream
 env = stream._hydrate_honeybot_x11_env()
@@ -939,7 +941,7 @@ for p in sorted(pathlib.Path("/proc").glob("[0-9]*/cmdline")):
     except Exception:
         pass
 log_f = open("/tmp/honeybot_weebo.log", "w", encoding="utf-8")
-proc = subprocess.Popen([py_exe, "/home/mike/www/mikelev.in/scripts/stream.py", "--conjure-media", target, dur], env=env, stdin=subprocess.DEVNULL, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+proc = subprocess.Popen([py_exe, "/home/mike/www/mikelev.in/scripts/stream.py", "--conjure-media", target, dur, *extra_flags], env=env, stdin=subprocess.DEVNULL, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
 win_line = ""
 for _ in range(70):
     time.sleep(0.04)
@@ -953,7 +955,11 @@ if win_line:
 if proc.poll() is None:
     proc.terminate()
 log_f.flush()
-print(f"WEEBO_LAUNCH_ERR: poll={proc.poll()} log={pathlib.Path('/tmp/honeybot_weebo.log').read_text(encoding='utf-8', errors='replace').strip()!r}")
+log_txt = pathlib.Path("/tmp/honeybot_weebo.log").read_text(encoding="utf-8", errors="replace").strip()
+if "WEEBO_SUPPRESSED:" in log_txt:
+    print(log_txt)
+    sys.exit(0)
+print(f"WEEBO_LAUNCH_ERR: poll={proc.poll()} log={log_txt!r}")
 sys.exit(1)
 """
 
@@ -969,6 +975,8 @@ def main():
     parser.add_argument("--matte", action="store_true", help="Composite transparent pixels over #111111 obsidian instead of transparent X11 alpha.")
     parser.add_argument("--mute", action="store_true", help="Mute audio on video clips.")
     parser.add_argument("--remote", action="store_true", help="Deliberately stage to Honeybot and pop on :10.0.")
+    parser.add_argument("--auto-max", action="store_true", help="Mark popup as automatic Skinner trigger (requires >=2 viewers & post-boot grace).")
+    parser.add_argument("--chat-max", action="store_true", help="Mark popup as viewer YouTube chat 'max' trigger.")
     parser.add_argument("--list", action="store_true", help="List available shorthand media assets.")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
     args = parser.parse_args()
@@ -1007,7 +1015,7 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent / "articles"))
         from common import HONEYBOT_SSH_HOST, send_honeybot_live_message
         import re as _re
-        target, dur, _ = resolve_media_target(spec_arg, default_duration=dur_val, enroll=(not args.dry_run))
+        target, dur, kind = resolve_media_target(spec_arg, default_duration=dur_val, enroll=(not args.dry_run))
         remote_target = spec_arg
         local_p = Path(target).resolve() if (target and os.path.isfile(target)) else None
         if local_p is not None:
@@ -1055,16 +1063,22 @@ def main():
             stage_cache_file.write_text(_json.dumps(stage_cache), encoding="utf-8")
         except Exception:
             pass
+        rmt_dur_arg = "0" if (kind == "VIDEO" and dur_val is None) else f"{dur:.2f}"
+        rmt_mode_flag = "--auto-max" if args.auto_max else ("--chat-max" if args.chat_max else "--force-max")
         res = subprocess.run(
-            ["ssh", HONEYBOT_SSH_HOST, "python3", "-", remote_target, f"{dur:.1f}"],
+            ["ssh", HONEYBOT_SSH_HOST, "python3", "-", remote_target, rmt_dur_arg, rmt_mode_flag],
             input=_REMOTE_WEEBO_LAUNCHER,
             capture_output=True,
             text=True,
             check=False,
         )
         out = (res.stdout or "").strip()
+        if res.returncode == 0 and "WEEBO_SUPPRESSED:" in out:
+            print(f"🛡️  {out}")
+            return 0
         if res.returncode == 0 and "LIVE_X11_WINDOW:" in out:
-            print(f"📡 Popped centered Weebo overlay on Honeybot :10.0: [{Path(remote_target).name} ({dur:g}s)]")
+            dur_lbl = f"1x full {dur:.2f}s" if rmt_dur_arg == "0" else f"{dur:g}s"
+            print(f"📡 Popped centered Weebo overlay on Honeybot :10.0: [{Path(remote_target).name} ({dur_lbl})]")
             print(f"   ↳ {out}")
             return 0
         print(f"⚠️ Direct conjure diagnostic: {out} {(res.stderr or '').strip()}", file=sys.stderr)
