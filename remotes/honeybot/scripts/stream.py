@@ -179,25 +179,14 @@ REBOOT_WARN_LEAD_SECONDS = 120.0
 REBOOT_ANNOUNCE_LEAD_SECONDS = 45.0
 PITCH_INTERVAL = 420        # 7-minute Copper grid: hits Markdown -> White Rabbit -> Intermission -> JS Trapdoor -> 911 Optics
 
-# Spoken cleanly (no UPDATING card, no tick.wav) when a new featured Storytime
-# article finishes building on Honeybot. Edit/audition on Prime with `ytoutro`.
-STANDBY_INTRO_LINE = "Breaking news! A new story was just published, and this episode of Story-Time is wrapping up so the new episode can begin."
-
-STANDBY_MAINTENANCE_LINE = (
-    "Minor maintenance is occurring and this article will continue reading in a moment..."
-)
-
-STANDBY_LOOP_LINES = (
-    "To catch the brand-new episode from the top, rejoin right now at YouTube.com/MikeLevin/live — that is YouTube dot com slash M I K E L E V I N slash live. "
-    "If you want someone else to hear something genuinely new alongside you, forward that permanent live link right now; if you arrive during the stream rollover, give it a quick refresh and the new broadcast will appear. ",
-    "If you are actually here seeing this live performance wrap up at the moment of first broadcast, you are witnessing primary research before it ever enters an A I training run. ",
-    "None of this is trained into the parametric memory of today's frontier models, meaning this is genuinely new information per Claude Shannon's landmark paper, A Mathematical Theory of Communication, where anything an A I regurgitates purely from frozen weights is zero-bit noise. ",
-    "This live-broadcast and the articles being read here are not that. "
-    "The author is macheteing his way through the Noosphere of things being experimentally done for maybe the first time ever. ",
-    "This is The Signal. "
-    "If this episode earned its keep, drop a five-dollar coin in the tip jar at mikelev.in/tip, validate everything inside your own A I with mikelev.in/brain.zip, grab the free toolkit at SunPug.io, and join the Founding 1,000 at mikelev.in/discord. "
-    "See you in moments at YouTube.com/MikeLevin/live — welcome to The Information. ",
-)
+# Standby & wrap-up lines live canonically in forest.py (`forest` in Vim).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from forest import STANDBY_INTRO_LINE, STANDBY_LOOP_LINES, STANDBY_MAINTENANCE_LINE
+except ImportError:
+    STANDBY_INTRO_LINE = "Breaking news! A new story was just published, and this episode of Story-Time is wrapping up so the new episode can begin."
+    STANDBY_MAINTENANCE_LINE = "Minor maintenance is occurring and this article will continue reading in a moment..."
+    STANDBY_LOOP_LINES = ()
 
 
 def load_standby_speech(stream_file=None):
@@ -207,9 +196,11 @@ def load_standby_speech(stream_file=None):
     bell without requiring a stream.py process restart.
     """
     import ast
+    _reload_forest_module()
     intro = STANDBY_INTRO_LINE
     loop_lines = STANDBY_LOOP_LINES
-    target = Path(stream_file) if stream_file else Path(__file__).resolve()
+    forest_p = Path(__file__).resolve().parent / "forest.py"
+    target = Path(stream_file) if stream_file else (forest_p if forest_p.is_file() else Path(__file__).resolve())
     try:
         tree = ast.parse(target.read_text(encoding="utf-8"))
         for node in tree.body:
@@ -231,8 +222,10 @@ def load_standby_speech(stream_file=None):
 def load_maintenance_line(stream_file=None):
     """Read STANDBY_MAINTENANCE_LINE fresh from stream.py on disk via AST."""
     import ast
+    _reload_forest_module()
     line = STANDBY_MAINTENANCE_LINE
-    target = Path(stream_file) if stream_file else Path(__file__).resolve()
+    forest_p = Path(__file__).resolve().parent / "forest.py"
+    target = Path(stream_file) if stream_file else (forest_p if forest_p.is_file() else Path(__file__).resolve())
     try:
         tree = ast.parse(target.read_text(encoding="utf-8"))
         for node in tree.body:
@@ -312,6 +305,18 @@ def _reload_forest_module():
             _forest_mod = importlib.reload(_forest_mod)
         STATION_SEGMENTS = getattr(_forest_mod, "STATION_SEGMENTS", [])
         ARCHIVED_STATION_BEADS = getattr(_forest_mod, "ARCHIVED_STATION_BEADS", {})
+        for _k in (
+            "STANDBY_INTRO_LINE", "STANDBY_MAINTENANCE_LINE", "STANDBY_LOOP_LINES",
+            "MIKE_TURN_CUE_TEXT", "SHIPMUNK_TURN_CUE_TEXT",
+            "TITTLE_BUMPER_LABEL", "TITTLE_BUMPER_LINES",
+            "YOUTUBE_LIVE_BUMPER_LABEL", "YOUTUBE_LIVE_ATTRACT_LINE",
+            "PODCAST_BRIDGE_LABEL", "PODCAST_BRIDGE_LINE",
+            "REBOOT_WARN_TICKER", "REBOOT_ANNOUNCEMENT_TEXT",
+        ):
+            if hasattr(_forest_mod, _k):
+                globals()[_k] = getattr(_forest_mod, _k)
+        if "_build_tittle_bumper_cards" in globals():
+            globals()["TITTLE_BUMPER_CARDS"] = _build_tittle_bumper_cards()
     except Exception:
         pass
     return _forest_mod
@@ -383,8 +388,8 @@ NORMA_TTS_SAMPLE_RATE = int(os.environ.get("HONEYBOT_NORMA_TTS_RATE", "16000"))
 HUMAN_TTS_SAMPLE_RATE = int(os.environ.get("HONEYBOT_HUMAN_TTS_RATE", "17600"))
 MIKE_TTS_SAMPLE_RATE = int(os.environ.get("HONEYBOT_MIKE_TTS_RATE", "19200"))
 CHIPMUNK_TTS_SAMPLE_RATE = int(os.environ.get("HONEYBOT_CHIPMUNK_TTS_RATE", "22050"))
-MIKE_TURN_CUE_TEXT = "Mike E, the Apprentice."
-SHIPMUNK_TURN_CUE_TEXT = "Shipmunk O'Theseus!"
+MIKE_TURN_CUE_TEXT = getattr(_forest_mod, "MIKE_TURN_CUE_TEXT", "Mike E, the Apprentice.")
+SHIPMUNK_TURN_CUE_TEXT = getattr(_forest_mod, "SHIPMUNK_TURN_CUE_TEXT", "Shipmunk O'Theseus!")
 CAST_VOICE_URLS = {
     "en_US-amy-low.onnx": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/low",
     "en_US-ryan-low.onnx": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/low",
@@ -2877,29 +2882,25 @@ def _media_overlay_active() -> bool:
 _active_article_meta = {}
 
 
-TITTLE_BUMPER_LABEL = "SUNPUG.IO &\nMIKELEV.IN"
-YOUTUBE_LIVE_BUMPER_LABEL = "YouTube.com /\nMikeLevin / live"
-YOUTUBE_LIVE_ATTRACT_LINE = (
-    "Play A.I. Fishtank Pinball live on YouTube! "
-    "Bounce Claude, Chat G P T, Perplexity, or cloaked Grok off our web-log bumpers, "
-    "claim the daily Ready Player One leaderboard, and build your own Dual-Pi Pinball Machine at SunPug.io."
-)
+TITTLE_BUMPER_LABEL = getattr(_forest_mod, "TITTLE_BUMPER_LABEL", "SUNPUG.IO &\nMIKELEV.IN")
+YOUTUBE_LIVE_BUMPER_LABEL = getattr(_forest_mod, "YOUTUBE_LIVE_BUMPER_LABEL", "YouTube.com /\nMikeLevin / live")
+YOUTUBE_LIVE_ATTRACT_LINE = getattr(_forest_mod, "YOUTUBE_LIVE_ATTRACT_LINE", "")
 MIN_TITTLE_BUMPER_GAP_SEC = 30.0
-TITTLE_BUMPER_LINES = (
-    "AI-Readiness tools at SunPug.io. Long-form articles and the AI-ready zip-file at MikeLev.in. ",
-    "Grab the free tools at SunPug.io. Get the zip-file for AI at MikeLev.in. ",
-    "Next generation S E O tools at SunPug.io. Deep-dive essays at MikeLev.in. ",
-)
+TITTLE_BUMPER_LINES = getattr(_forest_mod, "TITTLE_BUMPER_LINES", ("AI-Readiness tools at SunPug.io.",))
 PODCAST_BRIDGE_LABEL = getattr(_forest_mod, "PODCAST_BRIDGE_LABEL", "MIKELEV.IN\nPODCAST")
-PODCAST_BRIDGE_LINE = getattr(_forest_mod, "PODCAST_BRIDGE_LINE", "Every story plays on demand at MikeLev.in — lock your phone screen like a podcast or grab MikeLev.in slash brain dot zip.")
-TITTLE_BUMPER_CARDS = (
-    (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
-    (PODCAST_BRIDGE_LABEL, PODCAST_BRIDGE_LINE),
-    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[0]),
-    (YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE),
-    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[1]),
-    (TITTLE_BUMPER_LABEL, TITTLE_BUMPER_LINES[2]),
-)
+PODCAST_BRIDGE_LINE = getattr(_forest_mod, "PODCAST_BRIDGE_LINE", "")
+
+
+def _build_tittle_bumper_cards() -> tuple:
+    lines = tuple(TITTLE_BUMPER_LINES or ("AI-Readiness tools at SunPug.io.",))
+    cards = [(YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE), (PODCAST_BRIDGE_LABEL, PODCAST_BRIDGE_LINE), (TITTLE_BUMPER_LABEL, lines[0])]
+    if len(lines) > 1:
+        cards.append((YOUTUBE_LIVE_BUMPER_LABEL, YOUTUBE_LIVE_ATTRACT_LINE))
+        cards.extend((TITTLE_BUMPER_LABEL, ln) for ln in lines[1:])
+    return tuple(cards)
+
+
+TITTLE_BUMPER_CARDS = _build_tittle_bumper_cards()
 _last_tittle_bumper_mono = 0.0
 _cues_since_tittle_bumper = 99
 _tittle_bumper_rot = 0
@@ -3056,8 +3057,8 @@ def resolve_current_article_info():
         m_aid = re.match(r"^#(\d+)", _active_stage_article)
         jb_idx = int(m_aid.group(1)) if m_aid else 0
     dest = f"Mike L E V dot eye N slash {jb_idx}" if jb_idx > 0 else "Mike L E V dot eye N slash latest"
-    spoken_line = f"The story currently playing in the fishtank is titled: {title}. To read all three depths or listen on your phone with the screen off like a podcast, visit {dest}."
-    return spoken_line, image_path
+    tmpl = getattr(_forest_mod, "CURRENT_ARTICLE_SPOKEN_TEMPLATE", "The story currently playing in the fishtank is titled: {title}. To read all three depths or listen on your phone with the screen off like a podcast, visit {dest}.")
+    return tmpl.format(title=title, dest=dest), image_path
 
 
 def resolve_current_article_line(enqueue_media=False):
@@ -3069,83 +3070,17 @@ def resolve_current_article_line(enqueue_media=False):
 
 
 def build_hud_circle_specs(mode: str = "OVERTURE", title: str = "") -> list:
-    """Build the clockwise Around-the-HUDs visual + 3-voice cast tour for Overture and Intermission."""
+    """Build the clockwise Around-the-HUDs visual + 3-voice cast tour from forest.py."""
+    _reload_forest_module()
     clean_mode = (mode or "OVERTURE").strip().upper()
     clean_title = (title or "our latest technical journal entry").strip()
-    closing_line = (
-        f"Pull back the plunger — curtain up on Act One of: {clean_title}."
-        if clean_mode == "OVERTURE"
-        else (
-            f"That concludes our midpoint intermission for: {clean_title}. "
-            "Ready to defeat the Final Boss and snap two Raspberry Pis inline as your own Pinball Machine? Start at Sun Pug dot eye oh, and join us at Mike L E V dot eye N slash discord."
-        )
-    )
-    return [
-        narrator._make_spec(
-            "norma",
-            "Welcome inside A.I. Fishtank Story-Time — and live A.I. Fishtank Pinball! Swimming across the top glass is our unfiltered Engine X webserver: paste any Mike L E V dot eye N link into Claude, Chat G P T, or Perplexity to ring our bumpers-bells here live — the exact edge visibility enterprises unlock with chained D N S, Orange two Orange and other C D N streams like it that give you back the insights of old-fashioned first-person data web log-files -- establishing one hundred percent cause-and-effect again. That means you publish something. You see the AI bots ingest it. Then you see the referrals it creates. This is the way it's supposed to be and is far better than the increasingly broken JavaScript beacon third-party dashboards like Google and Adobe Analytics that are less useful every day because most AI bots don't fire those browser-dependent beacons.",
-            "narrator",
-            "inactive",
-            "inactive",
-            hud_focus="logs",
-        ),
-        narrator._make_spec(
-            "norma",
-            "In the lower-left heads-up display is the JavaScript D O M Hydration Trapdoor, catching crawlers like G P T Bot, O A I SearchBot, and Meta executing client-side JavaScript.",
-            "narrator",
-            "inactive",
-            "inactive",
-            hud_focus="js",
-        ),
-        narrator._make_spec(
-            "norma",
-            "In the lower-right heads-up display is Who Accepts Markdown, tracking R F C 91 10 Accept text slash markdown negotiations paired with R F C 91 11 Vary Accept edge caching.",
-            "narrator",
-            "inactive",
-            "inactive",
-            hud_focus="md",
-        ),
-        narrator._make_spec(
-            "norma",
-            "Flanking the center billboard are our two Storytime players. I am Norma Centroid, reading stage directions and every section headline. On stage left is Mike E, the Apprentice.",
-            "narrator",
-            "curtain",
-            "curtain",
-            hud_focus="cast",
-        ),
-        narrator._make_spec(
-            "mike",
-            "Measuring wire truth on bare metal, one verified git diff at a time.",
-            "left",
-            "active",
-            "inactive",
-            hud_focus="cast",
-        ),
-        narrator._make_spec(
-            "norma",
-            "And on stage right is Shipmunk O'Theseus, our A I collaborator.",
-            "narrator",
-            "inactive",
-            "curtain",
-            hud_focus="cast",
-        ),
-        narrator._make_spec(
-            "shipmunk",
-            "Context verified! High-bandwidth reasoning through a deterministic airlock!",
-            "right",
-            "inactive",
-            "active",
-            hud_focus="cast",
-        ),
-        narrator._make_spec(
-            "norma",
-            closing_line,
-            "narrator",
-            "inactive",
-            "inactive",
-            hud_focus="",
-        ),
-    ]
+    ov_tmpl = getattr(_forest_mod, "OVERTURE_CLOSING_TEMPLATE", "Pull back the plunger — curtain up on Act One of: {title}.")
+    im_tmpl = getattr(_forest_mod, "INTERMISSION_CLOSING_TEMPLATE", "That concludes our midpoint intermission for: {title}.")
+    closing_line = (ov_tmpl if clean_mode == "OVERTURE" else im_tmpl).format(title=clean_title)
+    stops = getattr(_forest_mod, "HUD_CIRCLE_TOUR_STOPS", ())
+    specs = [narrator._make_spec(v, txt, spk, l_st, r_st, hud_focus=foc) for v, txt, spk, l_st, r_st, foc in stops]
+    specs.append(narrator._make_spec("norma", closing_line, "narrator", "inactive", "inactive", hud_focus=""))
+    return specs
 
 
 def run_hud_circle_tour(mode: str, content, env, profile_dir) -> None:
@@ -3212,8 +3147,9 @@ def run_optics_station_slot(content, env, profile_dir) -> None:
     max_hold = float(cfg.get("timeout", 180.0))
     slot_p = Path(OPTICS_SLOT_PATH)
     ensure_storytime_bgm_alive()
+    _reload_forest_module()
     _conjure_detached_alice(passes=120, duration=max(90.0, handshake_wait + claim_grace + 20.0))
-    narrator.say("Checking self-hosted, vendor-independent Sun Pug instance for a live 911 L L M Optics spectrometer one-page crawl AI-Readiness demonstration.")
+    narrator.say(getattr(_forest_mod, "OPTICS_SLOT_CHECK_SAY", "Checking self-hosted, vendor-independent Sun Pug instance for a live 911 L L M Optics spectrometer one-page crawl AI-Readiness demonstration."))
     wait_for_voice_or_live_interrupt(env, profile_dir)
     if has_pending_update():
         return
@@ -3270,9 +3206,7 @@ def run_optics_station_slot(content, env, profile_dir) -> None:
         else:
             dismiss_reboot_cover_alice()
             conjure_patronus("optics_triptych", duration=24.0)
-            narrator.say(
-                "911 L L M Optics stacks sixteen wire-truth lenses on any U R L — raw H T T P headers, source H T M L versus hydrated D O M, and R F C 9110 Markdown readiness — sealed in a S H A 256 deed."
-            )
+            narrator.say(getattr(_forest_mod, "OPTICS_SLOT_FALLBACK_SAY", "911 L L M Optics stacks sixteen wire-truth lenses on any U R L — sealed in a S H A 256 deed."))
             wait_for_voice_or_live_interrupt(env, profile_dir)
         ensure_storytime_bgm_alive()
     finally:
@@ -3854,9 +3788,10 @@ def run_station_break(env, profile_dir, is_end_of_loop: bool = False) -> bool:
     return used_optics
 
 
-REBOOT_ANNOUNCEMENT_TEXT = (
-    "Scheduled fishtank refresh. "
-    "Clearing memory now — stay tuned, the live stream stays connected and Story-Time resumes in just a moment."
+REBOOT_ANNOUNCEMENT_TEXT = getattr(
+    _forest_mod,
+    "REBOOT_ANNOUNCEMENT_TEXT",
+    "Scheduled fishtank refresh. Clearing memory now — stay tuned, the live stream stays connected and Story-Time resumes in just a moment.",
 )
 _process_boot_ts = time.time()
 _reboot_warned = False
@@ -3870,9 +3805,11 @@ def maybe_warn_scheduled_reboot(remaining_sec: float, ticker_path: str = "/tmp/h
         return False
     _reboot_warned = True
     try:
+        _reload_forest_module()
         p = Path(ticker_path)
         tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-        tmp.write_text("SCHEDULED RESET IN 2 MIN | STREAM STAYS CONNECTED | ARCHIVE RESUMES IN 5S\n", encoding="utf-8")
+        warn_tk = getattr(_forest_mod, "REBOOT_WARN_TICKER", "SCHEDULED RESET IN 2 MIN | STREAM STAYS CONNECTED | ARCHIVE RESUMES IN 5S").strip()
+        tmp.write_text(f"{warn_tk}\n", encoding="utf-8")
         os.replace(tmp, p)
     except Exception:
         pass
