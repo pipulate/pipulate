@@ -930,6 +930,102 @@ _AI_PATCHES_HEAD_RE = re.compile(
 )
 _PATCH_TARGET_RE = re.compile(r"^[ \t]*(?:File|Target):[ \t]*`?([^`\s*]+)`?[ \t]*$", re.IGNORECASE)
 _PATCH_BLOCK_OPEN_RE = re.compile(r"^[ \t]*[\[{]{3,5}(?:SEARCH|WRITE_FILE)[\]}]{3,5}[ \t]*$", re.IGNORECASE)
+_DIFF_CHANGED_SYM_RE = re.compile(
+    r"^[+-](?![+-]{2})[ \t]*(?:(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_]\w*)|([A-Z_][A-Z0-9_]{2,})[ \t]*=)"
+)
+_DIFF_HUNK_SYM_RE = re.compile(
+    r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[ \t]*(?:(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_]\w*)|([A-Z_][A-Z0-9_]{2,})[ \t]*=)"
+)
+_COMPILE_LOG_START_RE = re.compile(
+    r"^[ \t]*(?:⚠️  TINY PROMPT ALERT \(|📊 Stats block |🗺️  Codex Mapping Coverage:|✅ Topological Integrity Verified:|⚠️  TOPOLOGICAL INTEGRITY ALERT \()"
+)
+_COMPILE_LOG_END_RE = re.compile(
+    r"^[ \t]*(?:📦 Canonical QA archive written to |🗂️  Rotated archive snapshot:\s*(\S+)|Output written to '|Markdown output copied to clipboard|✨ Markdown output routed to SSH Bridge|🧱 LOCAL-LANE EGRESS FENCE:)"
+)
+_COMPILE_LOG_FINAL_RE = re.compile(
+    r"^[ \t]*(?:Markdown output copied to clipboard|✨ Markdown output routed to SSH Bridge|🧱 LOCAL-LANE EGRESS FENCE:)"
+)
+_SHELL_PROMPT_LINE_RE = re.compile(
+    r"^[ \t]*(?:[A-Za-z0-9_.-]*\([^)\n]{1,24}\)[ \t]+[^$\n]{0,48}\$|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[^$\n]{0,48}\$|bash-[0-9.]+\$)(?:[ \t]|$)"
+)
+_COMPILE_ALERT_RE = re.compile(
+    r"⚠️  (TINY PROMPT ALERT|MULTI-STANZA CONTEXT|TOPOLOGICAL INTEGRITY ALERT|MARKDOWN DELIMITER INVERSION|PARTIAL PATCH TRAIN)\b|⛔ (RUFF DID NOT RUN|Refused probe)"
+)
+
+
+def _extract_diff_symbols(diff_lines: List[str], limit: int = 5) -> List[str]:
+    """Extract up to `limit` modified or enclosing code symbol names from a git diff."""
+    changed, enclosing = [], []
+    for raw in diff_lines:
+        s = raw.rstrip("\r\n")
+        if mc := _DIFF_CHANGED_SYM_RE.match(s):
+            sym = mc.group(1) or mc.group(2)
+            if sym and sym not in changed:
+                changed.append(sym)
+        elif mh := _DIFF_HUNK_SYM_RE.match(s):
+            sym = mh.group(1) or mh.group(2)
+            if sym and sym not in enclosing:
+                enclosing.append(sym)
+    return list(dict.fromkeys([*changed, *enclosing]))[:limit]
+
+
+def fold_superseded_compile_logs(prompt_text: str) -> Tuple[str, int]:
+    """Collapse all except the newest fenced `prompt_foo.py` compile log to 1-line deed + alert receipts."""
+    lines = prompt_text.splitlines(keepends=True)
+    n, is_delim, in_fence = len(lines), [False] * len(lines), [False] * len(lines)
+    in_f, f_ch, f_len = False, "", 0
+    for idx, raw in enumerate(lines):
+        s = raw.rstrip("\r\n")
+        if not in_f:
+            if (m := _FENCE_OPEN_RE.match(s)) and (m.group(1)[0] != "`" or "`" not in m.group(2)):
+                is_delim[idx], in_f, f_ch, f_len = True, True, m.group(1)[0], len(m.group(1))
+        elif re.match(rf"^[ \t]{{0,3}}{re.escape(f_ch)}{{{f_len},}}[ \t]*$", s):
+            is_delim[idx], in_f, f_ch, f_len = True, False, "", 0
+        else:
+            in_fence[idx] = True
+    spans, i = [], 0
+    while i < n:
+        if in_fence[i] and not is_delim[i] and _COMPILE_LOG_START_RE.match(lines[i]):
+            j, end_j, blocked, deed, size_s, alerts = i, -1, False, "", "", []
+            while j < n and in_fence[j] and not is_delim[j]:
+                s = lines[j].rstrip("\r\n")
+                if j > i and (_SHELL_PROMPT_LINE_RE.match(s) or s.startswith("diff --git ") or _COMPILE_LOG_START_RE.match(s)):
+                    break
+                if "🛑 PAYLOAD BLOCKED:" in s or ("🛑 Profile " in s and "Nothing emitted." in s):
+                    blocked = True
+                    break
+                if ma := _COMPILE_ALERT_RE.search(s):
+                    al = ma.group(1) or ma.group(2) or ""
+                    if al and al not in alerts:
+                        alerts.append(al)
+                if ms := re.search(r"Assembled payload \(pre-scrub\):\s*([\d,]+)\s*tokens\s*\|\s*([\d,]+)\s*bytes", s):
+                    size_s = f"{ms.group(1)} tok | {ms.group(2)} B"
+                if md := re.search(r"Rotated archive snapshot:\s*(\S+)", s):
+                    deed = md.group(1)
+                elif not deed and (mh := re.search(r"Canonical QA archive written to \S+\s*\((sha256=[0-9a-f]+)", s)):
+                    deed = mh.group(1)
+                if _COMPILE_LOG_END_RE.match(s):
+                    end_j = j + 1
+                    while end_j < n and in_fence[end_j] and not is_delim[end_j] and lines[end_j].startswith("   "):
+                        end_j += 1
+                    if _COMPILE_LOG_FINAL_RE.match(s):
+                        break
+                j += 1
+            if not blocked and end_j > i and (end_j - i) >= 4:
+                meta = "; ".join(x for x in (size_s, (f"alerts: {', '.join(alerts)}" if alerts else "")) if x)
+                spans.append((i, end_j, f"# [🪶 Folded superseded compile log{f' -> {deed}' if deed else ''}{f' ({meta})' if meta else ''}; full log in disk prompt.md]\n"))
+                i = end_j
+                continue
+        i += 1
+    if len(spans) <= 1:
+        return prompt_text, 0
+    out, pos = [], 0
+    for s_idx, e_idx, repl in spans[:-1]:
+        out.extend(lines[pos:s_idx])
+        out.append(repl)
+        pos = e_idx
+    out.extend(lines[pos:])
+    return "".join(out), len(spans) - 1
 
 
 def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
@@ -1017,7 +1113,9 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
                         sha = m_sha.group(1)
                         break
                 f_lbl = ", ".join(files[:3]) + (f" (+{len(files) - 3} more)" if len(files) > 3 else "")
-                diff_spans.append((i, j, f"# [🪶 Folded superseded git diff: {f_lbl}{f' -> commit {sha}' if sha else ''} ({j - i} lines); live file & git telemetry mounted]\n"))
+                syms = _extract_diff_symbols(lines[i:j])
+                sym_s = f"; syms: {', '.join(syms)}" if syms else ""
+                diff_spans.append((i, j, f"# [🪶 Folded superseded git diff: {f_lbl}{f' -> commit {sha}' if sha else ''} ({j - i} lines{sym_s}); full diff in disk prompt.md]\n"))
                 i = j
                 continue
         i += 1
@@ -1157,12 +1255,13 @@ def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_byte
 
 
 def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
-    """Elide superseded prior-turn AI trains, context pyramids, probe spills, scrollback diffs, and payload ledgers."""
+    """Elide superseded prior-turn AI trains, context pyramids, probe spills, compile logs, scrollback diffs, and payload ledgers."""
     folded_txt, ai_n = _fold_ai_train_spans(prompt_text)
     folded_txt, pyr_n = fold_context_pyramids(folded_txt)
     folded_txt, spill_n = fold_superseded_probe_spills(folded_txt)
+    folded_txt, clog_n = fold_superseded_compile_logs(folded_txt)
     folded_txt, diff_n, led_n, patch_n = fold_superseded_scrollback(folded_txt)
-    return folded_txt, ai_n + pyr_n + spill_n + diff_n + led_n + patch_n
+    return folded_txt, ai_n + pyr_n + spill_n + clog_n + diff_n + led_n + patch_n
 
 
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
@@ -3768,10 +3867,11 @@ def main():
         compiled_prompt_content, folded_ai_n = _fold_ai_train_spans(prompt_content)
         compiled_prompt_content, folded_pyr_n = fold_context_pyramids(compiled_prompt_content)
         compiled_prompt_content, folded_spill_n = fold_superseded_probe_spills(compiled_prompt_content)
+        compiled_prompt_content, folded_clog_n = fold_superseded_compile_logs(compiled_prompt_content)
         compiled_prompt_content, folded_diff_n, folded_led_n, folded_patch_n = fold_superseded_scrollback(compiled_prompt_content)
-        folded_train_sections = folded_ai_n + folded_pyr_n + folded_spill_n + folded_diff_n + folded_led_n + folded_patch_n
+        folded_train_sections = folded_ai_n + folded_pyr_n + folded_spill_n + folded_clog_n + folded_diff_n + folded_led_n + folded_patch_n
     else:
-        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_spill_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0, 0
+        compiled_prompt_content, folded_ai_n, folded_pyr_n, folded_spill_n, folded_clog_n, folded_diff_n, folded_led_n, folded_patch_n, folded_train_sections = prompt_content, 0, 0, 0, 0, 0, 0, 0, 0
     tool_roster_content = generate_tool_roster()
     builder = PromptBuilder(
         processed_files_data,
@@ -4025,7 +4125,7 @@ def main():
     # 4. Emit per-item / total sizing warnings into Processing Log, then converge final output
     user_prompt_tokens = count_tokens(compiled_prompt_content)
     if folded_train_sections:
-        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_spill_n, "probe spill(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
+        extras = "".join([f" + {n} {lbl}" for n, lbl in ((folded_patch_n, "(3) PATCHES section(s)"), (folded_pyr_n, "context pyramid(s)"), (folded_spill_n, "probe spill(s)"), (folded_clog_n, "compile log(s)"), (folded_diff_n, "scrollback diff(s)"), (folded_led_n, "payload ledger(s)")) if n])
         logger.print(f"🪶 Folded {folded_ai_n} superseded AI train section(s){extras} in {prompt_source} (-{max(0, raw_prompt_tokens - user_prompt_tokens):,} tok; disk file untouched).")
     if user_prompt_tokens >= PROMPT_TOKEN_WARN_THRESHOLD:
         logger.print(f"⚠️  HEAVYWEIGHT PROMPT (>={PROMPT_TOKEN_WARN_THRESHOLD:,} tok): {prompt_source} compiles to {user_prompt_tokens:,} tokens ({raw_prompt_tokens:,} raw, {len(prompt_content.encode('utf-8')):,} bytes) — check for terminal diff/scrollback spills.")
