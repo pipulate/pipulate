@@ -91,6 +91,7 @@ STAGE_AUDIO_BRIDGE_FILE = "/tmp/pipulate_ytstage_audio.json"
 OPTICS_SLOT_FILE = "/tmp/honeybot_optics_slot.json"
 YTBREAKS_TMUX_SESSION = "ytbreaks"
 YTBREAKS_LOG_FILE = "/tmp/ytbreaks.log"
+YTBREAKS_MANUAL_STOP_FILE = "/tmp/ytbreaks.manual_stop"
 PAID_DEED_WINDOW_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
 STAGE_ROTATION_FILE = Path.home() / ".config" / "pipulate" / "stage_rotation.json"
 STAGE_DEMO_ROTATION = ("optics", "vim")
@@ -205,6 +206,7 @@ def _manage_ytbreaks_daemon(action: str, dry_run: bool = False) -> int:
                     print(f"   {ln}")
         return 0
     if action == "watch-stop":
+        Path(YTBREAKS_MANUAL_STOP_FILE).write_text(f"{time.time():.0f}\n", encoding="utf-8")
         if is_running:
             subprocess.run(["tmux", "kill-session", "-t", YTBREAKS_TMUX_SESSION], check=False)
             print(f"🛑 Stopped background tmux session '{YTBREAKS_TMUX_SESSION}'.")
@@ -224,15 +226,19 @@ def _manage_ytbreaks_daemon(action: str, dry_run: bool = False) -> int:
         finally:
             subprocess.run(["tmux", "unbind-key", "-n", "q"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         return 0
-    if action == "ensure-daemon" and is_running:
-        return 0
+    stop_latch = Path(YTBREAKS_MANUAL_STOP_FILE)
+    if action == "ensure-daemon":
+        if is_running or stop_latch.is_file():
+            return 0
+    else:
+        stop_latch.unlink(missing_ok=True)
     if is_running:
         subprocess.run(["tmux", "kill-session", "-t", YTBREAKS_TMUX_SESSION], check=False)
     py_bin = repo_root / ".venv" / "bin" / "python"
     if not py_bin.is_file():
         py_bin = Path(sys.executable)
     script_path = Path(__file__).resolve()
-    cmd_str = f"PYTHONUNBUFFERED=1 {py_bin} {script_path} app watch-breaks 2>&1 | tee -a {log_path}"
+    cmd_str = f"while :; do PYTHONUNBUFFERED=1 {py_bin} {script_path} app watch-breaks 2>&1 | tee -a {log_path}; sleep 3; done"
     res = subprocess.run(
         ["tmux", "new-session", "-d", "-s", YTBREAKS_TMUX_SESSION, "-c", str(repo_root), cmd_str],
         check=False,
@@ -936,7 +942,8 @@ def run_ytapp(
             "if spid.isdigit() and pathlib.Path(f'/proc/{spid}').exists():\n"
             "    print(f'STREAM_PID={spid}')\n"
             f"p = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
-            "if p.is_file():\n"
+            f"wb = pathlib.Path({WEEBO_STAGE_PAUSE_FILE!r})\n"
+            "if p.is_file() and not wb.is_file():\n"
             "    d = json.loads(p.read_text(encoding='utf-8'))\n"
             "    if d.get('state') == 'waiting' and (time.time() - float(d.get('requested_at', 0))) < 45:\n"
             "        d['state'] = 'claimed'\n"
@@ -1064,7 +1071,7 @@ def run_ytapp(
         print(
             f"🎬 [DRY RUN] ytapp action={action} | local=127.0.0.1:{target_port} -> "
             f"{HONEYBOT_HOST}:{stage_url} | sentinel_pause={freeze_hud} | "
-            f"pause_audio={pause_audio} | say={bool(say_text)}"
+            f"pause_audio={pause_audio} | wait={wait_for_deed} | say={bool(say_text)}"
         )
         return 0
 
@@ -1258,14 +1265,45 @@ def run_ytvim_demo(
     if not local_only:
         sz_f = "/tmp/ytvim.size"
         r_prep = (
-            f"import os, pathlib, subprocess, time\n{REMOTE_PAUSE_SNIPPET}\nenv = os.environ.copy()\n"
+            f"import os, pathlib, shutil, subprocess, time\n{REMOTE_PAUSE_SNIPPET}\nenv = os.environ.copy()\n"
             'env["PATH"] = "/etc/profiles/per-user/mike/bin:/home/mike/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin:" + env.get("PATH", "")\n'
-            f'env["DISPLAY"] = ":10.0"\n_pause_honeybot_stage(pause_audio={pause_audio!r})\n'
+            'for p in sorted(pathlib.Path("/proc").glob("[0-9]*/cmdline")):\n'
+            '    try:\n'
+            '        rcmd = p.read_bytes().replace(b"\\x00", b" ").decode("utf-8", "ignore")\n'
+            '        if any(t in rcmd for t in ("stream.py", "logs.py", "obs", "xfce4-session")):\n'
+            '            for it in (p.parent / "environ").read_bytes().split(b"\\x00"):\n'
+            '                if b"=" in it:\n'
+            '                    k, v = it.decode("utf-8", "ignore").split("=", 1)\n'
+            '                    if k in ("XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "PIPEWIRE_RUNTIME_DIR") and v:\n'
+            '                        env[k] = v\n'
+            '            if env.get("XAUTHORITY"):\n'
+            '                break\n'
+            '    except Exception:\n'
+            '        continue\n'
+            'env["DISPLAY"] = ":10.0"\n'
+            'env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")\n'
+            'xa = pathlib.Path.home() / ".Xauthority"\n'
+            'if not env.get("XAUTHORITY") and xa.is_file():\n'
+            '    env["XAUTHORITY"] = str(xa)\n'
+            f'_pause_honeybot_stage(pause_audio={pause_audio!r})\n'
+            'if shutil.which("xdotool", path=env["PATH"]):\n'
+            '    subprocess.run(["xdotool", "mousemove", "1916", "540"], env=env, check=False)\n'
             'subprocess.run(["pkill", "-f", "HONEYBOT_LIVE_VIM"], check=False)\n'
+            f'for fp in ({VIM_ANSI_FIFO!r}, {sz_f!r}):\n'
+            '    pathlib.Path(fp).unlink(missing_ok=True)\n'
             f"pathlib.Path({VIM_ANSI_FIFO!r}).write_text('\\033[2J\\033[H', encoding='utf-8')\n"
-            f"proc = subprocess.Popen(['alacritty', '--title', 'HONEYBOT_LIVE_VIM', '-o', 'window.startup_mode=\"Fullscreen\"', '-o', 'font.size=18.0', '-e', 'bash', '-c', 'sleep 0.45; stty size > {sz_f} 2>/dev/null || true; tail -f -c +1 {VIM_ANSI_FIFO}'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+            f"proc = subprocess.Popen(['alacritty', '--title', 'HONEYBOT_LIVE_VIM', '-o', 'window.startup_mode=\"Fullscreen\"', '-o', 'font.size=18.0', '-e', 'bash', '-c', 'sleep 0.35; stty size > {sz_f} 2>/dev/null || true; tail -f -c +1 {VIM_ANSI_FIFO}'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
             'pathlib.Path("/tmp/honeybot_weebo_active").write_text(str(proc.pid), encoding="utf-8")\n'
-            'time.sleep(0.7); subprocess.run(["wmctrl", "-r", "HONEYBOT_LIVE_VIM", "-b", "add,fullscreen,above"], env=env, check=False); time.sleep(0.25)\n'
+            'for _ in range(30):\n'
+            '    time.sleep(0.15)\n'
+            '    wres = subprocess.run(["wmctrl", "-l"], env=env, capture_output=True, text=True, check=False)\n'
+            '    wids = [ln.split()[0] for ln in (wres.stdout or "").splitlines() if "HONEYBOT_LIVE_VIM" in ln]\n'
+            '    if wids:\n'
+            '        subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=env, check=False)\n'
+            '        subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=env, check=False)\n'
+            '        break\n'
+            'subprocess.run(["pkill", "-f", "[f]alling_alice_overlay"], check=False)\n'
+            'time.sleep(0.25)\n'
             f"print(pathlib.Path({sz_f!r}).read_text(encoding='utf-8').strip() if pathlib.Path({sz_f!r}).is_file() else '30 100')\n"
         )
         prep = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, "python3", "-"], input=r_prep, capture_output=True, text=True, check=False)
@@ -1275,13 +1313,15 @@ def run_ytvim_demo(
         if len(sp_sz) == 2 and all(x.isdigit() for x in sp_sz):
             rows, cols = max(20, int(sp_sz[0])), max(72, int(sp_sz[1]))
         ssh_pipe = subprocess.Popen(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, f"cat >> {VIM_ANSI_FIFO}"], stdin=subprocess.PIPE)
+        print(f"🎬 Honeybot Live Vim Demo ON-AIR (:10.0, {rows}x{cols})...", flush=True)
     scale, own_tmp = (0.04 if fast else 1.0), (demo_home is None)
-    home_d = Path(tempfile.mkdtemp(prefix="sunpug_vim_home_")) if own_tmp else Path(demo_home).expanduser()
+    home_d = (Path(tempfile.mkdtemp(prefix="sunpug_vim_home_")) if own_tmp else Path(demo_home).expanduser()).resolve()
     shutil.rmtree(home_d, ignore_errors=True)
     home_d.mkdir(mode=0o700, parents=True, exist_ok=True)
     j_path, sp_dir, rc_path = home_d / "journal" / "journal.txt", home_d / "sunpug", home_d / ".demo_bashrc"
     rc_path.write_text(
-        'export PS1="\\[\\033[1;32m\\](nix) \\w $\\[\\033[0m\\] " LESS="-R"\n'
+        "bind 'set enable-bracketed-paste off' 2>/dev/null || true\n"
+        "export PS1='\\[\\033[1;32m\\](nix) \\w $\\[\\033[0m\\] ' LESS='-R'\n"
         f"curl() {{ cat {str(install_sh)!r}; }}\n"
         "bash() {\n"
         "  if [ $# -eq 0 ] && [ ! -t 0 ]; then\n"
@@ -1307,7 +1347,7 @@ def run_ytvim_demo(
     c_env.update({"HOME": str(home_d), "TERM": "xterm-256color", "LESS": "-R", "PIPULATE_ROOT": str(repo_root), "XDG_STATE_HOME": str(home_d / ".state"), "XDG_DATA_HOME": str(home_d / ".data")})
     proc = subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc_path), "-i"], cwd=str(home_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, preexec_fn=_pty_child_setup, close_fds=True)
     os.close(slave_fd)
-    ansi_buf, cast_events, t0, prompt_tok = bytearray(), [], time.monotonic(), b"$\x1b[0m "
+    ansi_buf, cast_events, t0, prompt_tok = bytearray(), [], time.monotonic(), b"(nix) ~ $"
     def _drain() -> None:
         while True:
             try:
@@ -1380,7 +1420,9 @@ def run_ytvim_demo(
         mk = len(ansi_buf)
         _type_keys("head -n 11 ~/journal/journal.txt\r")
         _wait_out(prompt_tok, mk, 4.0)
-        time.sleep(max(0.1, 1.5 * scale))
+        if not local_only:
+            speak_on_honeybot("Every word survived in tilde slash journal. Returning now to Storytime.", dry_run=False)
+        time.sleep(max(0.1, 1.2 * scale))
         _type_keys("exit\r")
         try:
             proc.wait(timeout=3.0)
@@ -1414,7 +1456,11 @@ def run_ytvim_demo(
         hdr = json.dumps({"version": 2, "width": cols, "height": rows, "timestamp": int(time.time()), "title": "Sun Pug: It's Time to Vim"})
         cp.write_text("\n".join([hdr, *(json.dumps(ev) for ev in cast_events)]) + "\n", encoding="utf-8")
         cast_str = str(cp)
-    return {"ok": ("It's time to Vim!" in j_txt and rm_logged and sp_reborn), "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
+    j_flat = " ".join(j_txt.split())
+    ok_val = ("It's time to Vim!" in j_flat) and rm_logged and sp_reborn
+    if not local_only and not dry_run:
+        print(f"✅ Honeybot Live Vim Demo complete (ok={ok_val}, ansi_bytes={len(ansi_buf):,}).", flush=True)
+    return {"ok": ok_val, "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
 def run_ytvim(
@@ -1565,19 +1611,27 @@ def main() -> int:
     action = "start"
     subpath = "/"
     say_parts: list[str] = []
+    vim_demo_alias = False
+    one_shot_optics = False
     if parsed.args and parsed.args[0].strip().lower() == "say":
         action = "say"
         say_parts = list(parsed.args[1:])
     else:
         for token in parsed.args:
             low = token.strip().lower()
-            if low in (
+            if low == "vim-demo":
+                vim_demo_alias = True
+                action = "demo"
+            elif low == "optics-demo":
+                one_shot_optics = True
+                subpath = "/optics_workflow?demo=1"
+            elif low in (
                 "start", "stop", "status", "demo", "kill", "heal-worktree", "sync",
                 "watch-breaks", "watch", "daemon", "watch-daemon", "watch-start",
                 "restart-daemon", "ensure-daemon", "watch-stop", "watch-status", "watch-log",
             ):
                 action = "stop" if low == "kill" else ("watch-breaks" if low == "watch" else low)
-            elif low in ("optics", "optics-demo", "911"):
+            elif low in ("optics", "911"):
                 subpath = "/optics_workflow?demo=1"
             elif token.startswith("/"):
                 subpath = token.strip()
@@ -1585,17 +1639,22 @@ def main() -> int:
     say_text = parsed.say or (" ".join(say_parts).strip() if say_parts else "")
     if parsed.optics_demo:
         subpath = "/optics_workflow?demo=1"
+    if parsed.mode == "app" and (action == "demo" or one_shot_optics):
+        action = "start"
+        subpath = "/optics_workflow?demo=1"
+        one_shot_optics = True
 
-    if parsed.mode == "app":
+    if parsed.mode == "app" and not vim_demo_alias:
+        do_wait = bool(parsed.wait or one_shot_optics)
         return run_ytapp(
             action=action,
             subpath=subpath,
             say_text=say_text,
-            outro_text=parsed.outro,
+            outro_text=parsed.outro or (DEFAULT_OPTICS_OUTRO_TEXT if one_shot_optics else ""),
             dry_run=parsed.dry_run,
             freeze_hud=not parsed.no_freeze,
             pause_audio=not parsed.keep_audio,
-            wait_for_deed=parsed.wait,
+            wait_for_deed=do_wait,
             wait_timeout=parsed.wait_timeout,
             mute_stage=parsed.mute_stage,
             watch_once=parsed.once,
