@@ -357,6 +357,7 @@ _CHAT_BARE_DOMAIN_RE = re.compile(
     r"^(?:https?://)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+)(?:/\S*)?[!?.\s]*$"
 )
 _pending_optics_prompts: dict[str, float] = {}
+_CHAT_JOURNAL_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?journal[!?.\s]*$", re.IGNORECASE)
 _CHAT_MENU_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?menu[!?.\s]*$", re.IGNORECASE)
 _CHAT_RESTART_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:restart|rewind|replay|beginning)[!?.\s]*$", re.IGNORECASE)
 _CHAT_STORY_NUM_RE = re.compile(r"^[!/]?(?:(?:story|play|jukebox)\s+)?#?([1-9]\d{0,4})$", re.IGNORECASE)
@@ -365,7 +366,7 @@ _CHAT_TAG_RE = re.compile(r"^[!/]?tag(?:\s*[:=]?\s*|\s+)([A-Za-z0-9]{2,3})[!?.\s
 ARCADE_LEDGER_FILE = CONFIG_DIR / "arcade_leaderboard.json"
 HONEYBOT_LEADERBOARD_FILE = "/tmp/honeybot_leaderboard.json"
 ARCADE_BLOCKED_TAGS = frozenset({"ASS", "CUM", "DIK", "FAG", "FCK", "FUC", "FUK", "KKK", "NIG", "PIS", "SEX", "SHT", "TIT", "WTF"})
-ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "menu": 25, "restart": 25, "teapot": 418}
+ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "journal": 150, "menu": 25, "restart": 25, "teapot": 418}
 _last_chat_cmd_ts = 0.0
 _last_chat_cmd_by_kind: dict[str, float] = {}
 
@@ -465,6 +466,8 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
         return ("optics", m_dom.group(1))
     if len(s) > 24:
         return None
+    if _CHAT_JOURNAL_RE.match(s):
+        return ("journal", None)
     if _CHAT_MENU_RE.match(s):
         return ("menu", None)
     if _CHAT_RESTART_RE.match(s):
@@ -525,6 +528,12 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         return False
     if kind == "optics":
         remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead optics >/dev/null 2>&1" if arg else ""
+    elif kind == "journal":
+        slot_json = json.dumps({"state": "waiting", "demo": "vim", "source": "chat", "dj_tag": str(dj_tag or ""), "requested_at": round(now_ts, 3)})
+        remote_cmd = (
+            f"printf '%s\\n' {shlex.quote(slot_json)} > /tmp/honeybot_optics_slot.json.tmp && "
+            "mv /tmp/honeybot_optics_slot.json.tmp /tmp/honeybot_optics_slot.json"
+        )
     elif kind == "menu":
         remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead menu >/dev/null 2>&1"
     elif kind == "restart":
@@ -576,7 +585,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         )
     _last_chat_cmd_ts = now_ts
     _last_chat_cmd_by_kind[cd_key] = now_ts
-    if kind == "optics":
+    if kind in ("optics", "journal"):
         ytstage_p = Path(__file__).resolve().parents[1] / "ytstage.py"
         if ytstage_p.is_file():
             subprocess.Popen(
@@ -584,10 +593,10 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-    if kind == "teapot":
+    if kind in ("teapot", "journal"):
         _play_honeybot_stream_chime("up", enabled=True)
     if remote_cmd:
-        subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", HONEYBOT_SSH_HOST, remote_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen([*_hb_ssh_args(4), remote_cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(f"[{_ytlog_ts()}] 🎛️ [CHAT TRIGGER] Actuated allowlisted command: {kind} {arg or ''}".rstrip(), flush=True)
     return True
 
@@ -1863,6 +1872,12 @@ t0 = time.perf_counter()
 dur = max(1.2, min(25.0, float(sys.argv[1])))
 b64_arg = sys.argv[2] if len(sys.argv) > 2 else ""
 chime_on = (sys.argv[3] == "1") if len(sys.argv) > 3 else False
+wb_p = pathlib.Path("/tmp/honeybot_weebo_active")
+if (len(sys.argv) <= 4 or sys.argv[4] != "0") and wb_p.is_file():
+    wp = wb_p.read_text(encoding="utf-8", errors="ignore").strip()
+    if wp.isdigit() and pathlib.Path(f"/proc/{wp}").exists():
+        print(f"ULL_GREET_DEFERRED stage_pid={wp}")
+        sys.exit(0)
 msg = base64.b64decode(b64_arg.encode("ascii")).decode("utf-8") if b64_arg else "SHALL WE PLAY A GAME?"
 env, py_exe = os.environ.copy(), ""
 for needle in (b"stream.py", b"obs"):
@@ -2103,7 +2118,7 @@ def _build_yt_chat_pulses(msg: dict, channel_author: str = "", parsed_cmd=None, 
     pulses = [("yt_chat", "", msg_ts, atag)]
     if parsed_cmd:
         kind, arg = parsed_cmd
-        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("rewind" if kind == "restart" else "")))
+        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("vim" if kind == "journal" else ("rewind" if kind == "restart" else ""))))
         pulses.append((f"yt_cmd:{kind}", cmd_dim, msg_ts, atag))
     return pulses
 
@@ -2163,7 +2178,8 @@ def trigger_ull_greeting(message=None, duration=9.5, poll_ms=0.0, trigger="manua
         _ensure_honeybot_chime_wavs()
     msg_b64 = base64.b64encode(msg.encode("utf-8")).decode("ascii")
     t0 = time.perf_counter()
-    res = subprocess.run([*_hb_ssh_args(4), "python3", "-", f"{float(duration):.2f}", msg_b64, "1" if stream_chime else "0"], input=_HONEYBOT_ULL_GREET_HELPER, capture_output=True, text=True, timeout=6, check=False)
+    guard_stage = "0" if (force and trigger == "manual") else "1"
+    res = subprocess.run([*_hb_ssh_args(4), "python3", "-", f"{float(duration):.2f}", msg_b64, "1" if stream_chime else "0", guard_stage], input=_HONEYBOT_ULL_GREET_HELPER, capture_output=True, text=True, timeout=6, check=False)
     prime_x11_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     out_s = (res.stdout or "").strip()
     fired_ok = (res.returncode == 0) and ("ULL_GREET_OK" in out_s)
