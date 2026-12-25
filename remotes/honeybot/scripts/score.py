@@ -124,11 +124,11 @@ LINEAGE_WEEBO_CODAS = (
         ),
     },
 )
-LOOP_SIGNOFF_STEM = "SUNPUG-dot-io-Entertaining-Ermine-Productions-diptych"
+LOOP_SIGNOFF_STEM = "sunpug-ermine-diptych"
 LOOP_SIGNOFF_DURATION = 18.0
 LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
 LOOP_SIGNOFF_SAY = (
-    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — web development that resists obsolescence — "
+    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
     "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued twenty-seventeen "
     "closet laptop that escaped Windows Eleven by switching to Nix O S."
 )
