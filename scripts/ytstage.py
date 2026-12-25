@@ -290,7 +290,7 @@ def _manage_ytbreaks_daemon(action: str, dry_run: bool = False) -> int:
 
 REMOTE_PAUSE_SNIPPET = """
 def _pause_honeybot_stage(pause_audio=True):
-    import json, os, pathlib, signal
+    import json, os, pathlib, signal, time
     paused = []
     try:
         pathlib.Path("/tmp/honeybot_weebo_active").write_text(str(os.getpid()), encoding="utf-8")
@@ -298,12 +298,54 @@ def _pause_honeybot_stage(pause_audio=True):
         pass
     my_pid, parent_pid = os.getpid(), os.getppid()
     lock_p = pathlib.Path("/tmp/honeybot-stream.py.lock")
-    if lock_p.is_file():
-        raw_lp = lock_p.read_text(encoding="utf-8", errors="ignore").strip()
-        if raw_lp.isdigit() and int(raw_lp) not in (my_pid, parent_pid):
+    raw_lp = lock_p.read_text(encoding="utf-8", errors="ignore").strip() if lock_p.is_file() else ""
+    if raw_lp.isdigit() and int(raw_lp) not in (my_pid, parent_pid):
+        try:
+            os.kill(int(raw_lp), signal.SIGSTOP)
+            paused.append(int(raw_lp))
+        except Exception:
+            pass
+    ppid_map, cmd_map, comm_map = dict(), dict(), dict()
+    for p in sorted(pathlib.Path("/proc").glob("[0-9]*/cmdline")):
+        try:
+            pid = int(p.parent.name)
+            cmd_map[pid] = p.read_bytes().replace(b"\\x00", b" ").decode("utf-8", errors="ignore")
+            comm_map[pid] = (p.parent / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            st = (p.parent / "stat").read_text(encoding="utf-8", errors="ignore")
+            ppid_map[pid] = int(st.rsplit(")", 1)[1].split()[1])
+        except Exception:
+            continue
+    protected = set((1, my_pid, parent_pid))
+    if raw_lp.isdigit():
+        protected.add(int(raw_lp))
+    for pid, cmd in list(cmd_map.items()):
+        is_core = (
+            ("scripts/stream.py" in cmd and "--bead" not in cmd)
+            or any(k in cmd for k in ("scripts/logs.py", "access.log", "xfce4-session", "xfwm4"))
+            or comm_map.get(pid) in ("obs", ".obs-wrapped")
+        )
+        if is_core or pid in paused:
+            cur = pid
+            while cur and cur not in protected:
+                protected.add(cur)
+                cur = ppid_map.get(cur, 0)
+    overlay_pids = [
+        pid for pid, cmd in cmd_map.items()
+        if pid not in protected and (
+            "alacritty" in comm_map.get(pid, "")
+            or any(k in cmd for k in ("alacritty", "ascii_displays", "patronus_visual_shield", "conjure_window", "honeybot_ull_greet", "falling_alice_overlay", "honeybot_report_"))
+        )
+    ]
+    for pid in overlay_pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    if overlay_pids:
+        time.sleep(0.15)
+        for pid in overlay_pids:
             try:
-                os.kill(int(raw_lp), signal.SIGSTOP)
-                paused.append(int(raw_lp))
+                os.kill(pid, signal.SIGKILL)
             except Exception:
                 pass
     bgm_running = False
@@ -968,9 +1010,17 @@ def run_ytapp(
             "    print(f'STREAM_PID={spid}')\n"
             f"p = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
             f"wb = pathlib.Path({WEEBO_STAGE_PAUSE_FILE!r})\n"
+            "if wb.is_file():\n"
+            "    wp = wb.read_text(encoding='utf-8', errors='ignore').strip()\n"
+            "    if not wp.isdigit() or not pathlib.Path(f'/proc/{wp}').exists():\n"
+            "        wb.unlink(missing_ok=True)\n"
             "if p.is_file() and not wb.is_file():\n"
-            "    d = json.loads(p.read_text(encoding='utf-8'))\n"
-            "    if d.get('state') == 'waiting' and (time.time() - float(d.get('requested_at', 0))) < 45:\n"
+            "    try:\n"
+            "        d = json.loads(p.read_text(encoding='utf-8'))\n"
+            "    except Exception:\n"
+            "        d = {}\n"
+            "    ttl = 180 if d.get('source') == 'chat' else 45\n"
+            "    if d.get('state') == 'waiting' and (time.time() - float(d.get('requested_at', 0))) < ttl:\n"
             "        d['state'] = 'claimed'\n"
             "        p.write_text(json.dumps(d), encoding='utf-8')\n"
             "        if d.get('paid') or str(d.get('tier', '')).lower() == 'paid' or float(d.get('amount_usd') or 0) >= 250:\n"
@@ -1018,6 +1068,12 @@ def run_ytapp(
                         if cur_spid:
                             last_stream_pid = cur_spid
                 if "CLAIMED" in chk_out:
+                    if "DEMO_MODE=vim" in chk_out:
+                        print("🎹 [STAGE TRIGGER] Claimed 'journal' / Vim slot -> launching 1-file-4-life demo on Honeybot :10.0...", flush=True)
+                        vres = run_ytvim_demo(dry_run=False, local_only=False, fast=False, pause_audio=pause_audio)
+                        if watch_once:
+                            return 0 if vres.get("ok") else 1
+                        continue
                     target_port = _resolve_target_port()
                     subprocess.run(
                         [
@@ -1152,7 +1208,8 @@ def run_ytapp(
             f"sp = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
             "if sp.is_file():\n"
             "    try:\n"
-            "        sp.write_text(json.dumps({'state': 'done'}), encoding='utf-8')\n"
+            "        if json.loads(sp.read_text(encoding='utf-8')).get('state') != 'waiting':\n"
+            "            sp.write_text(json.dumps({'state': 'done'}), encoding='utf-8')\n"
             "    except Exception:\n"
             "        pass\n"
             f"subprocess.run(['pkill', '-f', {STAGE_PROFILE_PGREP!r}], check=False)\n"
@@ -1669,7 +1726,8 @@ def run_ytvim(
             f"sp = pathlib.Path({OPTICS_SLOT_FILE!r})\n"
             "if sp.is_file():\n"
             "    try:\n"
-            "        sp.write_text(json.dumps({'state': 'done'}), encoding='utf-8')\n"
+            "        if json.loads(sp.read_text(encoding='utf-8')).get('state') != 'waiting':\n"
+            "            sp.write_text(json.dumps({'state': 'done'}), encoding='utf-8')\n"
             "    except Exception:\n"
             "        pass\n"
             "subprocess.run(['pkill', '-f', 'HONEYBOT_LIVE_VIM'], check=False)\n"
