@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import os
 import pty
+import re
 import shutil
 import struct
 import subprocess
@@ -96,6 +97,13 @@ PAID_DEED_WINDOW_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "8640
 STAGE_ROTATION_FILE = Path.home() / ".config" / "pipulate" / "stage_rotation.json"
 STAGE_DEMO_ROTATION = ("optics", "vim")
 STAGE_RECEIPTS_FILE = Path("/tmp/pipulate_stage_receipts.json")
+_ANSI_QUERY_RE = re.compile(
+    rb"\x1b(?:\[[>=]?0?c|\[\??[56]n|\[>0?q|\[\?u|\[1[468]t|\[\??\d+\$p"
+    rb"|\](?:4;\d+|1[012]);\?(?:\x07|\x1b\\)|P[+$]q[\s\S]*?\x1b\\)"
+)
+_INCOMPLETE_ESC_RE = re.compile(
+    rb"(?:\x1b\][^\x07\x1b]{0,48}\x1b?|\x1bP[^\x1b]{0,48}\x1b?|\x1b(?:\[[0-?]*[ -/]*)?)$"
+)
 
 
 def _record_stage_receipt(kind: str, surface: str, ok: bool, detail: str = "") -> None:
@@ -1334,7 +1342,7 @@ def run_ytvim_demo(
         p_fifo.write_text("\033[2J\033[H", encoding="utf-8")
         prime_fh = open(p_fifo, "ab", buffering=0)
         if shutil.which("alacritty") and disp:
-            prime_proc = subprocess.Popen(["alacritty", "--title", "PIPULATE_PRIME_VIM_STAGE", "-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0", "-e", "bash", "-c", f"tail -f -c +1 {p_fifo}"], env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            prime_proc = subprocess.Popen(["alacritty", "--title", "PIPULATE_PRIME_VIM_STAGE", "-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0", "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & exec tail -f -c +1 {p_fifo}"], env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     if not local_only:
         sz_f = "/tmp/ytvim.size"
         r_prep = (
@@ -1362,10 +1370,10 @@ def run_ytvim_demo(
             'if shutil.which("xdotool", path=env["PATH"]):\n'
             '    subprocess.run(["xdotool", "mousemove", "1916", "540"], env=env, check=False)\n'
             'subprocess.run(["pkill", "-f", "HONEYBOT_LIVE_VIM"], check=False)\n'
-            f'for fp in ({VIM_ANSI_FIFO!r}, {sz_f!r}):\n'
+            f'for fp in ({VIM_ANSI_FIFO!r}, {sz_f!r}, "{sz_f}.tmp"):\n'
             '    pathlib.Path(fp).unlink(missing_ok=True)\n'
             f"pathlib.Path({VIM_ANSI_FIFO!r}).write_text('\\033[2J\\033[H', encoding='utf-8')\n"
-            f"proc = subprocess.Popen(['alacritty', '--title', 'HONEYBOT_LIVE_VIM', '-o', 'window.startup_mode=\"Fullscreen\"', '-o', 'font.size=18.0', '-e', 'bash', '-c', 'sleep 0.35; stty size > {sz_f} 2>/dev/null || true; tail -f -c +1 {VIM_ANSI_FIFO}'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+            f"proc = subprocess.Popen(['alacritty', '--title', 'HONEYBOT_LIVE_VIM', '-o', 'window.startup_mode=\"Fullscreen\"', '-o', 'font.size=18.0', '-e', 'bash', '-c', 'stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & sleep 0.45; stty size </dev/tty > {sz_f}.tmp 2>/dev/null && mv {sz_f}.tmp {sz_f} || true; exec tail -f -c +1 {VIM_ANSI_FIFO}'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
             'pathlib.Path("/tmp/honeybot_weebo_active").write_text(str(proc.pid), encoding="utf-8")\n'
             'for _ in range(30):\n'
             '    time.sleep(0.15)\n'
@@ -1376,15 +1384,18 @@ def run_ytvim_demo(
             '        subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=env, check=False)\n'
             '        break\n'
             'subprocess.run(["pkill", "-f", "[f]alling_alice_overlay"], check=False)\n'
-            'time.sleep(0.25)\n'
-            f"print(pathlib.Path({sz_f!r}).read_text(encoding='utf-8').strip() if pathlib.Path({sz_f!r}).is_file() else '30 100')\n"
+            'for _ in range(20):\n'
+            f'    if pathlib.Path({sz_f!r}).is_file() and pathlib.Path({sz_f!r}).read_text(encoding="utf-8").strip():\n'
+            '        break\n'
+            '    time.sleep(0.1)\n'
+            f"print(pathlib.Path({sz_f!r}).read_text(encoding='utf-8').strip() if pathlib.Path({sz_f!r}).is_file() else '25 105')\n"
         )
         prep = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, "python3", "-"], input=r_prep, capture_output=True, text=True, check=False)
         if prep.returncode != 0:
             return {"ok": False, "error": "honeybot_stage_failed", "journal_text": "", "ansi_bytes": 0, "cast_file": ""}
         sp_sz = (prep.stdout or "").strip().splitlines()[-1].split() if (prep.stdout or "").strip() else []
         if len(sp_sz) == 2 and all(x.isdigit() for x in sp_sz):
-            rows, cols = max(20, int(sp_sz[0])), max(72, int(sp_sz[1]))
+            rows, cols = max(16, int(sp_sz[0])), max(60, int(sp_sz[1]))
         ssh_pipe = subprocess.Popen(["ssh", "-o", "BatchMode=yes", HONEYBOT_HOST, f"cat >> {VIM_ANSI_FIFO}"], stdin=subprocess.PIPE)
         print(f"🎬 Honeybot Live Vim Demo ON-AIR (:10.0, {rows}x{cols})...", flush=True)
     scale, own_tmp = (0.04 if fast else 1.0), (demo_home is None)
@@ -1421,22 +1432,43 @@ def run_ytvim_demo(
     proc = subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc_path), "-i"], cwd=str(home_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, preexec_fn=_pty_child_setup, close_fds=True)
     os.close(slave_fd)
     ansi_buf, cast_events, t0, prompt_tok = bytearray(), [], time.monotonic(), b"(nix) ~ $"
+    def _emit_clean(raw_b: bytes) -> None:
+        clean_b = _ANSI_QUERY_RE.sub(b"", raw_b)
+        if not clean_b:
+            return
+        if cast_out is not None:
+            cast_events.append([round(time.monotonic() - t0, 4), "o", clean_b.decode("utf-8", errors="replace")])
+        if prime_fh is not None:
+            prime_fh.write(clean_b)
+        if ssh_pipe and ssh_pipe.stdin:
+            ssh_pipe.stdin.write(clean_b)
+            ssh_pipe.stdin.flush()
+
     def _drain() -> None:
+        pend = bytearray()
         while True:
             try:
                 chunk = os.read(master_fd, 4096)
                 if not chunk:
                     break
                 ansi_buf.extend(chunk)
-                if cast_out is not None:
-                    cast_events.append([round(time.monotonic() - t0, 4), "o", chunk.decode("utf-8", errors="replace")])
-                if prime_fh is not None:
-                    prime_fh.write(chunk)
-                if ssh_pipe and ssh_pipe.stdin:
-                    ssh_pipe.stdin.write(chunk)
-                    ssh_pipe.stdin.flush()
+                pend.extend(chunk)
+                m_inc = _INCOMPLETE_ESC_RE.search(pend)
+                if m_inc and (len(pend) - m_inc.start()) <= 56:
+                    ready = bytes(pend[: m_inc.start()])
+                    del pend[: m_inc.start()]
+                else:
+                    ready = bytes(pend)
+                    pend.clear()
+                if ready:
+                    _emit_clean(ready)
             except OSError:
                 break
+        if pend:
+            try:
+                _emit_clean(bytes(pend))
+            except OSError:
+                pass
     rd_th = threading.Thread(target=_drain, daemon=True)
     rd_th.start()
     def _wait_out(needle: bytes, offset: int, limit_s: float = 4.0) -> bool:
@@ -1543,7 +1575,7 @@ def run_ytvim_demo(
         cast_str = str(cp)
     j_flat = " ".join(j_txt.split())
     ok_val = ("It's time to Vim!" in j_flat) and rm_logged and sp_reborn
-    _record_stage_receipt("vim", surface, ok_val, f"ansi={len(ansi_buf)}")
+    _record_stage_receipt("vim", surface, ok_val, f"size={rows}x{cols},ansi={len(ansi_buf)}")
     if not local_only and not dry_run:
         print(f"✅ Honeybot Live Vim Demo complete (ok={ok_val}, ansi_bytes={len(ansi_buf):,}).", flush=True)
     return {"ok": ok_val, "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
@@ -1624,6 +1656,7 @@ env["DISPLAY"] = ":10.0"
 _pause_honeybot_stage(pause_audio={pause_audio!r})
 subprocess.run(["pkill", "-f", "HONEYBOT_LIVE_VIM"], check=False)
 p = pathlib.Path({VIM_ANSI_FIFO!r})
+p.unlink(missing_ok=True)
 p.write_text("\\033[2J\\033[H🔴 LIVE TERMINAL / NEOVIM STREAM FROM PIPULATE PRIME...\\r\\n", encoding="utf-8")
 proc = subprocess.Popen(
     [
@@ -1631,7 +1664,7 @@ proc = subprocess.Popen(
         "--title", "HONEYBOT_LIVE_VIM",
         "-o", "window.startup_mode=\\"Fullscreen\\"",
         "-o", "font.size=16.0",
-        "-e", "bash", "-c", "tput civis 2>/dev/null || true; tail -f -c +1 {VIM_ANSI_FIFO}"
+        "-e", "bash", "-c", "stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & tput civis 2>/dev/null || true; exec tail -f -c +1 {VIM_ANSI_FIFO}"
     ],
     env=env,
     stdout=subprocess.DEVNULL,
