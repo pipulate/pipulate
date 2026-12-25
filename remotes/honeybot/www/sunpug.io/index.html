@@ -3,9 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SUNPUG.io &mdash; The Screaming Frog of the AI Era: Free AI-Readiness Scorecards &amp; Wire Truth</title>
-<meta name="description" content="Stop flying blind as Google Analytics, Search Console, and Adobe Analytics miss AI agents. Run free 911 LLM Optics AI-Readiness scorecards, RFC 9110 Markdown checks, and lock-screen 3-voice audio stories.">
+<title>SUNPUG.io &mdash; More Skills, Less AI: Free AI-Readiness Scorecards &amp; Wire Truth</title>
+<meta name="description" content="Escape AI anxiety and blind JS dashboards. Own durable local-first skills, run free 911 LLM Optics AI-Readiness scorecards, and inspect first: curl -fsSL https://sunpug.io | less">
+<meta name="theme-color" id="meta-theme-color" content="#0b1320">
 <link rel="canonical" href="https://sunpug.io/">
+<link id="favicon-light" rel="icon" type="image/png" sizes="64x64" href="/favicon-light.png" media="(prefers-color-scheme: light)">
+<link id="favicon-dark" rel="icon" type="image/png" sizes="64x64" href="/favicon-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SUNPUG.io">
+<meta property="og:title" content="SUNPUG.io &mdash; More Skills, Less AI: Free AI-Readiness Scorecards &amp; Wire Truth">
+<meta property="og:description" content="Own durable local-first skills and inspect first: curl -fsSL https://sunpug.io | less. Free 911 LLM Optics AI-Readiness scorecards and RFC 9110 Edge-Markdown checks.">
+<meta property="og:url" content="https://sunpug.io/">
+<meta property="og:image" content="https://sunpug.io/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SUNPUG.io — More Skills, Less AI (curl -fsSL https://sunpug.io | less)">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SUNPUG.io &mdash; More Skills, Less AI">
+<meta name="twitter:description" content="Own durable local-first skills and inspect first: curl -fsSL https://sunpug.io | less">
+<meta name="twitter:image" content="https://sunpug.io/og-image.jpg">
+<script>
+(function() {
+  try {
+    var saved = localStorage.getItem('theme');
+    var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var t = (saved === 'dark' || saved === 'light') ? saved : (sysDark ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+})();
+</script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -35,14 +63,38 @@
 }
 </script>
 <style>
-  body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 18px/1.5 Georgia, serif; }
-  .eyebrow { margin: 0 0 0.25rem; font: 700 0.85rem/1.3 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #d95f0e; }
-  h1 { margin-top: 0; margin-bottom: 0.35rem; }
-  .subhead { margin: 0 0 1.25rem; font: 600 1.2rem/1.35 system-ui, sans-serif; color: #222; }
-  pre  { position: relative; padding: 1rem 4.5rem 1rem 1rem; background: #f4f4f4; overflow-x: auto; border-radius: 4px; }
-  .copy-btn { position: absolute; top: 0.55rem; right: 0.55rem; padding: 0.2rem 0.55rem; font: 13px/1.2 system-ui, sans-serif; cursor: pointer; border: 1px solid #bbb; border-radius: 4px; background: #fff; color: #222; }
-  blockquote { margin: 1.5rem 0; padding-left: 1rem; border-left: 3px solid #ccc; color: #444; }
-  .sp-binge-strip { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; margin: 0.9rem 0 1.2rem; padding: 0.7rem 0.9rem; border-radius: 10px; background: #0d1117; color: #e6edf3; font: 14px/1.35 system-ui, sans-serif; }
+  :root { color-scheme: light; --bg: #ffffff; --fg: #0f172a; --sub: #1e293b; --muted: #475569; --accent: #ea580c; --link: #0b5cab; --pre-bg: #f1f5f9; --pre-bd: #cbd5e1; --code-bg: #f1f5f9; --btn-bg: #ffffff; --btn-fg: #0f172a; --btn-bd: #cbd5e1; --bq-bd: #cbd5e1; }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) { color-scheme: dark; --bg: #0b1320; --fg: #e6edf3; --sub: #cbd5e1; --muted: #94a3b8; --accent: #f97316; --link: #7dd3fc; --pre-bg: #111c2d; --pre-bd: #24344d; --code-bg: #152238; --btn-bg: #162235; --btn-fg: #e6edf3; --btn-bd: #334155; --bq-bd: #334155; }
+    html:not([data-theme="light"]) .brand-logo-light { display: none; }
+    html:not([data-theme="light"]) .brand-logo-dark { display: block; }
+  }
+  html[data-theme="dark"] { color-scheme: dark; --bg: #0b1320; --fg: #e6edf3; --sub: #cbd5e1; --muted: #94a3b8; --accent: #f97316; --link: #7dd3fc; --pre-bg: #111c2d; --pre-bd: #24344d; --code-bg: #152238; --btn-bg: #162235; --btn-fg: #e6edf3; --btn-bd: #334155; --bq-bd: #334155; }
+  body { max-width: 42rem; margin: 2.2rem auto 3rem; padding: 0 1rem; font: 18px/1.55 Georgia, serif; background: var(--bg); color: var(--fg); transition: background-color 0.18s ease, color 0.18s ease; }
+  a { color: var(--link); }
+  code { padding: 0.1rem 0.32rem; border-radius: 4px; background: var(--code-bg); font-size: 0.9em; }
+  pre code { padding: 0; background: transparent; }
+  .theme-toggle { position: fixed; top: 0.85rem; right: 0.95rem; z-index: 20; width: 2.35rem; height: 2.35rem; border-radius: 999px; border: 1px solid var(--btn-bd); background: var(--btn-bg); color: var(--btn-fg); font: 700 1.15rem/1 system-ui, sans-serif; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.16); }
+  .theme-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .brand-hero { text-align: center; margin: 0 0 1.15rem; }
+  .brand-logo-wrap { display: flex; justify-content: center; margin: 0 auto 0.55rem; }
+  .brand-logo { width: min(330px, 82vw); height: auto; border-radius: 16px; display: block; }
+  .brand-logo-dark { display: none; }
+  html[data-theme="dark"] .brand-logo-light { display: none; }
+  html[data-theme="dark"] .brand-logo-dark { display: block; }
+  .brand-hero[data-has-logo="true"] .brand-fallback { display: none; }
+  .brand-hero[data-has-logo="false"] .brand-logo-wrap { display: none; }
+  .brand-fallback { padding: 1.1rem 0 0.5rem; }
+  .brand-wordmark { font: 900 2.5rem/1.05 system-ui, sans-serif; letter-spacing: -0.02em; }
+  .brand-tld { color: var(--accent); }
+  .brand-cta-inline { display: inline-block; margin-top: 0.35rem; font-size: 0.88rem; }
+  .eyebrow { margin: 0.35rem 0 0.2rem; font: 800 0.88rem/1.3 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+  .subhead { margin: 0.2rem auto 1.15rem; max-width: 36rem; font: 600 1.12rem/1.38 system-ui, sans-serif; color: var(--sub); text-align: center; }
+  pre { position: relative; padding: 1rem 4.5rem 1rem 1rem; background: var(--pre-bg); border: 1px solid var(--pre-bd); overflow-x: auto; border-radius: 6px; }
+  .copy-btn { position: absolute; top: 0.55rem; right: 0.55rem; padding: 0.2rem 0.55rem; font: 13px/1.2 system-ui, sans-serif; cursor: pointer; border: 1px solid var(--btn-bd); border-radius: 4px; background: var(--btn-bg); color: var(--btn-fg); }
+  blockquote { margin: 1.5rem 0; padding-left: 1rem; border-left: 3px solid var(--bq-bd); color: var(--muted); }
+  .sp-binge-strip { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; margin: 0.9rem 0 1.2rem; padding: 0.7rem 0.9rem; border-radius: 10px; background: #0d1117; border: 1px solid #24344d; color: #e6edf3; font: 14px/1.35 system-ui, sans-serif; }
   .sp-binge-btn { padding: 0.42rem 0.9rem; border-radius: 999px; border: 1px solid #f59e0b; background: #f59e0b; color: #0b0f17; font-weight: 800; font-size: 0.85rem; cursor: pointer; }
   .sp-zip-link { padding: 0.38rem 0.82rem; border-radius: 999px; border: 1px solid rgba(52,211,153,0.65); background: rgba(16,185,129,0.18); color: #34d399; font-weight: 700; font-size: 0.82rem; text-decoration: none; }
   .sp-dock { width: 100%; margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px solid rgba(255,255,255,0.12); }
@@ -50,9 +102,20 @@
 </style>
 </head>
 <body>
-<p class="eyebrow" data-tagline-slot="1">&mdash; Stop Flying Blind &mdash;</p>
-<h1>SUNPUG.io</h1>
-<p class="subhead">The Screaming Frog of the AI Era &mdash; Free AI-Readiness Scorecards &amp; First-Party Wire Truth</p>
+<button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle Dark Mode" title="Toggle Light / Dark Mode">&#9681;</button>
+<header class="brand-hero" data-has-logo="true">
+  <div class="brand-logo-wrap">
+    <img class="brand-logo brand-logo-light" src="/logo-light.jpg" width="330" height="330" alt="SUNPUG.io — More Skills, Less AI (curl -fsSL https://sunpug.io | less)">
+    <img class="brand-logo brand-logo-dark" src="/logo-dark.jpg" width="330" height="330" alt="SUNPUG.io — More Skills, Less AI (curl -fsSL https://sunpug.io | less)">
+  </div>
+  <div class="brand-fallback">
+    <div class="brand-wordmark">SUNPUG<span class="brand-tld">.io</span></div>
+    <p class="eyebrow" data-tagline-slot="1">&mdash; More Skills, Less AI &mdash;</p>
+    <code class="brand-cta-inline">curl -fsSL https&#58;//sunpug.io | less</code>
+  </div>
+  <h1 class="sr-only">SUNPUG.io &mdash; More Skills, Less AI</h1>
+  <p class="subhead">The Local-First Cure for AI Anxiety &mdash; Free 911 LLM Optics Scorecards, Screaming-Frog-Class Wire Truth &amp; Durable Plain-Text Skills</p>
+</header>
 <div class="sp-binge-strip">
   <button type="button" id="sp-binge-btn" class="sp-binge-btn">🎧 Phone Binge · 3-Voice Podcast Loop</button>
   <a class="sp-zip-link" href="/brain.zip" download="brain.zip">📦 brain.zip (&ldquo;CD-ROM&rdquo; for Your AI)</a>
@@ -123,6 +186,27 @@
       } else { au.paused ? au.play() : au.pause(); }
     });
     dock.querySelectorAll('[data-sp-step]').forEach(function(sb){ sb.addEventListener('click', function(){ loadIdx(idx + Number(sb.getAttribute('data-sp-step')), true); }); });
+  }
+})();
+(function() {
+  var toggle = document.getElementById('theme-toggle'), favL = document.getElementById('favicon-light'), favD = document.getElementById('favicon-dark'), metaTc = document.getElementById('meta-theme-color');
+  function syncThemeChrome(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    if (metaTc) metaTc.setAttribute('content', t === 'dark' ? '#0b1320' : '#ffffff');
+    if (favL && favD) { favD.media = (t === 'dark') ? 'all' : 'not all'; favL.media = (t === 'light') ? 'all' : 'not all'; }
+  }
+  syncThemeChrome(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+  if (toggle) {
+    toggle.addEventListener('click', function() {
+      var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      syncThemeChrome(next);
+      try { localStorage.setItem('theme', next); } catch (e) {}
+    });
+  }
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(ev) {
+      try { if (!localStorage.getItem('theme')) syncThemeChrome(ev.matches ? 'dark' : 'light'); } catch (e) {}
+    });
   }
 })();
 document.querySelectorAll('pre').forEach(function(pre) {
