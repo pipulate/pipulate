@@ -95,6 +95,19 @@ YTBREAKS_MANUAL_STOP_FILE = "/tmp/ytbreaks.manual_stop"
 PAID_DEED_WINDOW_SEC = int(os.environ.get("PIPULATE_PAID_DEED_WINDOW_SEC", "86400"))
 STAGE_ROTATION_FILE = Path.home() / ".config" / "pipulate" / "stage_rotation.json"
 STAGE_DEMO_ROTATION = ("optics", "vim")
+STAGE_RECEIPTS_FILE = Path("/tmp/pipulate_stage_receipts.json")
+
+
+def _record_stage_receipt(kind: str, surface: str, ok: bool, detail: str = "") -> None:
+    try:
+        data = json.loads(STAGE_RECEIPTS_FILE.read_text(encoding="utf-8")) if STAGE_RECEIPTS_FILE.is_file() else {}
+    except Exception:
+        data = {}
+    data[f"{kind}:{surface}"] = {"ok": bool(ok), "ts": round(time.time(), 3), "iso": time.strftime("%Y-%m-%d %H:%M:%S"), "detail": detail}
+    try:
+        STAGE_RECEIPTS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _next_stage_break_demo(rotation_path: Path = STAGE_ROTATION_FILE) -> str:
@@ -906,6 +919,9 @@ def run_ytapp(
     mute_stage: bool = False,
     watch_once: bool = False,
     keep_tunnel: bool = False,
+    prime_local: bool = False,
+    port_override: int | None = None,
+    display_override: str = "",
 ) -> int:
     if action == "say":
         return speak_on_honeybot(say_text, dry_run=dry_run)
@@ -1064,6 +1080,10 @@ def run_ytapp(
             return 0
 
     clean_path = "/" + (subpath or "").lstrip("/")
+    if prime_local:
+        t_port = port_override if port_override is not None else LOCAL_PORT
+        disp = display_override or os.environ.get("DISPLAY", ":0")
+        return _run_prime_local_app(clean_path, t_port, disp, wait_for_deed, wait_timeout, dry_run)
     stage_url = f"http://127.0.0.1:{REMOTE_TUNNEL_PORT}{clean_path}"
 
     if dry_run:
@@ -1224,6 +1244,7 @@ def run_ytapp(
                     print("⚠️ Timed out waiting for fresh optics_deed.zip; releasing stage cleanly.")
             finally:
                 run_ytapp("stop", dry_run=False, keep_tunnel=keep_tunnel)
+                _record_stage_receipt("optics", "honeybot", bool(deed_sealed), f"port={target_port}")
                 sw = _finalize_stage_deed_zip(
                     deed_sealed, paid_exempt=("paid=1" in clean_path), target_port=target_port
                 )
@@ -1237,6 +1258,47 @@ def run_ytapp(
             print("   • Speak live stage commentary : ytapp say \"Watch Ghost Driver audit RFC 9110!\"")
             print("   • Return stream to Observatory: ytapp stop")
     return res.returncode
+
+
+def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: bool, wait_timeout: int, dry_run: bool) -> int:
+    url = f"http://127.0.0.1:{port}{clean_path}"
+    if dry_run:
+        print(f"🎬 [DRY RUN] ytapp prime-local | url={url} | display={disp} | wait={wait_for_deed}")
+        return 0
+    if not _ensure_local_server(port, auto_start=True):
+        print(f"⚠️ Local Pipulate server unavailable on http://127.0.0.1:{port}.")
+        return 1
+    prof = Path("/tmp/pipulate_prime_stage_profile")
+    shutil.rmtree(prof, ignore_errors=True)
+    (prof / "chrome").mkdir(parents=True, exist_ok=True)
+    (prof / "user.js").write_text(DARK_FIREFOX_PREFS, encoding="utf-8")
+    b_cmd = (
+        ["firefox", "--profile", str(prof), "--no-remote", "--new-instance", "--width", "1280", "--height", "860", url]
+        if shutil.which("firefox")
+        else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
+    )
+    start_ts, deed_sealed = time.time(), None
+    proc = subprocess.Popen(b_cmd, env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"🎬 Pipulate Prime Local Viewport ON ({disp}) -> {url}")
+    if not wait_for_deed:
+        return 0
+    watch_roots = [Path(__file__).resolve().parents[1] / "browser_cache", STAGE_DIR / "browser_cache"]
+    try:
+        while time.time() < start_ts + wait_timeout and not deed_sealed:
+            for root in watch_roots:
+                for zp in (root.rglob("optics_deed.zip") if root.is_dir() else ()):
+                    if zp.stat().st_mtime > start_ts and zp.stat().st_size > 0:
+                        deed_sealed = zp
+                        break
+            if not deed_sealed:
+                time.sleep(1.0)
+        if deed_sealed:
+            time.sleep(3.5)
+    finally:
+        proc.terminate()
+        _finalize_stage_deed_zip(deed_sealed, paid_exempt=False, target_port=port)
+    _record_stage_receipt("optics", "prime", bool(deed_sealed), f"port={port}")
+    return 0 if deed_sealed else 1
 
 
 def _pty_child_setup() -> None:
