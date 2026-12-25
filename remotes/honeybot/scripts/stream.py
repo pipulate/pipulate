@@ -1803,18 +1803,53 @@ POST_WEEBO_BUFFER_SEC = 1.0
 _CACHED_SCREEN_GEOM = None
 
 
-def _is_max_popup_suppressed(media_spec) -> bool:
-    """True when media_spec is a Max Headroom popup and either /tmp/honeybot_no_max is set or the No-Max Zone is active."""
+def _read_honeybot_live_viewers(viewers_path: str = "/tmp/honeybot_viewers.json", max_age: float = 180.0) -> int:
+    """Return live concurrent viewer count synced by ytwatch, or 0 when stale/absent."""
+    try:
+        import json as _vjson
+        p = Path(viewers_path)
+        if not p.is_file():
+            return 0
+        d = _vjson.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        if not isinstance(d, dict) or not d.get("running"):
+            return 0
+        ts = float(d.get("updated_at") or 0.0)
+        return 0 if (ts > 0 and (time.time() - ts) > max_age) else max(0, int(d.get("viewers") or 0))
+    except Exception:
+        return 0
+
+
+def _is_max_popup_suppressed(media_spec, trigger_mode: str = "auto") -> bool:
+    """Guard automatic/inline Max Headroom popups (viewers>=2, 180s daemon boot grace, No-Max Zone); honor chat & force."""
     raw = str(media_spec.get("path") or media_spec.get("url") or media_spec.get("key") or "") if isinstance(media_spec, dict) else str(media_spec or "")
     low = Path(raw.split(":", 1)[0]).name.lower() if raw else ""
     if "max" not in low and "headroom" not in low:
         return False
-    if Path(NO_MAX_TOGGLE_FILE).exists():
+    mode = (trigger_mode or "auto").strip().lower()
+    if mode == "force":
+        return False
+    if Path(NO_MAX_TOGGLE_FILE).exists() or Path(OPTICS_SLOT_PATH).exists():
         return True
-    if _in_no_max_zone or (time.time() - _show_boot_ts) < NO_MAX_BOOT_GRACE_SEC:
+    if mode == "chat":
+        return False
+    if _read_honeybot_live_viewers() < 2:
         return True
-    if narrator._stage_dialogue_role in ("prologue", "narrator") and narrator.exclusive_mode.is_set():
-        return True
+    if _is_singleton_owner:
+        if _in_no_max_zone or (time.time() - _show_boot_ts) < NO_MAX_BOOT_GRACE_SEC:
+            return True
+        if narrator._stage_dialogue_role in ("prologue", "narrator") and narrator.exclusive_mode.is_set():
+            return True
+    else:
+        try:
+            import json as _sjson
+            lp = Path(STREAM_LOCK_PATH).read_text(encoding="utf-8", errors="ignore").strip() if os.path.isfile(STREAM_LOCK_PATH) else ""
+            if lp.isdigit() and Path(f"/proc/{lp}").exists() and (time.time() - os.stat(f"/proc/{lp}").st_mtime) < NO_MAX_BOOT_GRACE_SEC:
+                return True
+            st_p = Path(STAGE_STATE_PATH)
+            if st_p.is_file() and (_sjson.loads(st_p.read_text(encoding="utf-8", errors="ignore")).get("hud_focus") or "").strip():
+                return True
+        except Exception:
+            pass
     return False
 
 
@@ -2504,25 +2539,32 @@ def _is_nonblocking_media_overlay(media_spec) -> bool:
     return ext not in (".mp4", ".webm", ".mkv", ".mov")
 
 
-def conjure_media(media_spec, duration=15.0, mute=False, _direct=False):
+def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_mode="auto"):
     """Pop up an image or video over the Honeybot :10.0 stream using mpv, feh, or Firefox fallback."""
-    if _is_max_popup_suppressed(media_spec):
+    if _is_max_popup_suppressed(media_spec, trigger_mode=trigger_mode):
+        print(f"WEEBO_SUPPRESSED: max_guard ({trigger_mode})", flush=True)
         return
+    explicit_dur = float(duration) if (duration is not None and float(duration) > 0) else None
     if isinstance(media_spec, dict):
         raw_target = str(media_spec.get("path") or media_spec.get("url") or media_spec.get("key") or "").strip()
-        duration = float(media_spec.get("duration", duration))
+        if media_spec.get("duration") is not None and float(media_spec["duration"]) > 0:
+            explicit_dur = float(media_spec["duration"])
         mute = bool(media_spec.get("mute", mute))
     else:
         raw_str = str(media_spec or "").strip()
         if ":" in raw_str and not raw_str.startswith(("http://", "https://", "file://")):
             head, tail = raw_str.rsplit(":", 1)
             try:
-                duration = float(tail.strip())
+                parsed_d = float(tail.strip())
+                if parsed_d > 0:
+                    explicit_dur = parsed_d
                 raw_target = head.strip()
             except ValueError:
                 raw_target = raw_str
         else:
             raw_target = raw_str
+    env = _hydrate_honeybot_x11_env()
+    os.environ["PATH"] = env["PATH"]
     target = _resolve_honeybot_media_target(raw_target)
     if not target:
         return
@@ -2531,23 +2573,25 @@ def conjure_media(media_spec, duration=15.0, mute=False, _direct=False):
     ext = os.path.splitext(target.split("?", 1)[0])[1].lower()
     is_video = ext in (".mp4", ".webm", ".mkv", ".mov", ".gif")
     should_pause_audio = not (not is_video or ext == ".gif")
-    if is_video and ext != ".gif" and os.path.isfile(target):
-        _, _, vdur = _probe_video_metadata_honeybot(target)
-        if vdur > 0 and (abs(duration - 15.0) < 0.01 or abs(duration - 8.0) < 0.01):
-            duration = max(1.0, min(600.0, vdur))
-    duration = max(1.0, min(600.0, float(duration)))
+    play_to_eof = bool(is_video and ext != ".gif" and explicit_dur is None)
+    if is_video and ext != ".gif":
+        _, _, vdur = _probe_video_metadata_honeybot(target) if os.path.isfile(target) else (0, 0, 0.0)
+        duration = (max(1.0, min(600.0, vdur)) if vdur > 0 else 45.0) if play_to_eof else max(1.0, min(600.0, float(explicit_dur)))
+    else:
+        duration = max(1.0, min(600.0, float(explicit_dur if explicit_dur is not None else 8.0)))
     if not _direct:
         try:
             self_path = Path(__file__).resolve()
             if self_path.is_file() and "--conjure-media" in self_path.read_text(encoding="utf-8", errors="ignore"):
-                sub_cmd = [sys.executable, str(self_path), "--conjure-media", str(target), f"{duration:.1f}"]
+                dur_cli = "0" if play_to_eof else f"{duration:.2f}"
+                mode_cli = "--force-max" if trigger_mode == "force" else ("--chat-max" if trigger_mode == "chat" else "--auto-max")
+                sub_cmd = [sys.executable, str(self_path), "--conjure-media", str(target), dur_cli, mode_cli]
                 if mute:
                     sub_cmd.append("--mute")
-                subprocess.run(sub_cmd, timeout=duration + 5.0, check=False)
+                subprocess.run(sub_cmd, timeout=duration + 8.0, check=False)
                 return
         except Exception:
             pass
-    env = _hydrate_honeybot_x11_env()
     scr_w, scr_h, scr_ox, scr_oy = _get_honeybot_screen_dimensions(env)
     eff_max_w = min(1360, max(256, int(scr_w * 0.85)))
     eff_max_h = min(816, max(256, int(scr_h * 0.85)))
@@ -2592,10 +2636,13 @@ def conjure_media(media_spec, duration=15.0, mute=False, _direct=False):
             if ext == ".gif":
                 base_vcmd.extend(["--loop-file=inf", f"--length={duration:.1f}"])
             else:
-                base_vcmd.append(f"--length={duration:.1f}")
+                base_vcmd.extend(["--vid=1", "--loop-file=no", "--loop-playlist=no"])
+                if not play_to_eof:
+                    base_vcmd.append(f"--length={duration:.2f}")
                 if mute:
                     base_vcmd.append("--mute=yes")
             scale_arg = [f"--vf=scale={win_w}:{win_h}"] if (win_w, win_h) != (img_w, img_h) else []
+            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
             t0 = time.time()
             proc = subprocess.Popen(
                 [*base_vcmd, "--vo=x11", "--hwdec=no", *scale_arg, target],
@@ -2612,9 +2659,8 @@ def conjure_media(media_spec, duration=15.0, mute=False, _direct=False):
                     stderr=err_dest,
                 )
                 wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
-            paused_pids = _pause_honeybot_stage_for_weebo()
             _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
-            proc.wait(timeout=duration + 3.0)
+            proc.wait(timeout=duration + 5.0)
         elif shutil.which("mpv"):
             base_cmd = [
                 "mpv",
@@ -3478,10 +3524,11 @@ def run_live_message(msg, env, profile_dir):
             subprocess.run(["pkill", "-f", MEDIA_OVERLAY_MARKER], check=False)
         except Exception:
             pass
+        raw_lng = msg.get("linger")
         threading.Thread(
             target=conjure_media,
             args=(msg.get("media"),),
-            kwargs={"duration": float(msg.get("linger", 8.0))},
+            kwargs={"duration": float(raw_lng) if raw_lng not in (None, 8.0) else None, "trigger_mode": "force"},
             daemon=True,
         ).start()
         return
@@ -4430,9 +4477,11 @@ def trigger_station_bead_live(target_spec="pirates", out_path="/home/mike/www/mi
 if __name__ == "__main__":
     register_signal_handlers()
     if len(sys.argv) >= 3 and sys.argv[1] == "--conjure-media":
-        dur_arg = float(sys.argv[3]) if len(sys.argv) >= 4 else 8.0
+        raw_dur = float(sys.argv[3]) if len(sys.argv) >= 4 else 0.0
+        dur_arg = raw_dur if raw_dur > 0 else None
         mute_arg = "--mute" in sys.argv[4:]
-        conjure_media(sys.argv[2], duration=dur_arg, mute=mute_arg, _direct=True)
+        trig_arg = "auto" if "--auto-max" in sys.argv[4:] else ("chat" if "--chat-max" in sys.argv[4:] else ("force" if "--force-max" in sys.argv[4:] else "auto"))
+        conjure_media(sys.argv[2], duration=dur_arg, mute=mute_arg, _direct=True, trigger_mode=trig_arg)
         sys.exit(0)
     if len(sys.argv) >= 2 and sys.argv[1] in ("--patronus", "--art"):
         art_arg = resolve_patronus_key(sys.argv[2] if len(sys.argv) >= 3 else "mechanical_man")
