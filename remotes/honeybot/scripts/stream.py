@@ -120,7 +120,7 @@ def _reap_orphaned_tts_and_overlays():
                 cue_f.unlink(missing_ok=True)
         except OSError:
             pass
-    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", "/tmp/honeybot_rickroll.json"):
+    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", "/tmp/honeybot_rickroll.json", "/tmp/honeybot_spotlight_say.json"):
         try:
             Path(sentinel).unlink(missing_ok=True)
         except OSError:
@@ -3674,6 +3674,64 @@ def _should_hard_interrupt_update() -> bool:
     return _announced_featured_sig is None or cur_sig == _announced_featured_sig
 
 
+SPOTLIGHT_SAY_PATH = "/tmp/honeybot_spotlight_say.json"
+SPOTLIGHT_SAY_MAX_AGE_SEC = 24.0
+SPOTLIGHT_SAY_MIN_REM_SEC = 6.0
+_in_spotlight_say = False
+
+
+def check_spotlight_say_trigger(trig_path: str = SPOTLIGHT_SAY_PATH, now_ts: float = None):
+    """Atomically consume /tmp/honeybot_spotlight_say.json when fresh enough for a breath-boundary callout."""
+    import json as _sjson
+    p = Path(trig_path)
+    if not p.is_file():
+        return None
+    raw = p.read_text(encoding="utf-8", errors="ignore").strip()
+    p.unlink(missing_ok=True)
+    try:
+        evt = _sjson.loads(raw) if raw else None
+        if not isinstance(evt, dict) or not str(evt.get("say") or "").strip():
+            return None
+        now = time.time() if now_ts is None else float(now_ts)
+        ts = float(evt.get("ts") or 0.0)
+        if ts > 0.0 and (now - ts) > SPOTLIGHT_SAY_MAX_AGE_SEC:
+            return None
+        kind, exp = str(evt.get("kind") or "engage").strip().lower(), float(evt.get("expires_at") or 0.0)
+        if kind != "resume" and exp > 0.0 and (exp - now) < SPOTLIGHT_SAY_MIN_REM_SEC:
+            return None
+        rem_sec = max(5, int(round((exp - now) if exp > now else 20.0)))
+        return {**evt, "rem_sec": rem_sec, "say": str(evt["say"]).replace("{rem}", str(rem_sec))}
+    except Exception:
+        return None
+
+
+def run_spotlight_say(evt: dict, env, profile_dir) -> bool:
+    """Speak a short breath-boundary Pinball Spotlight callout synchronized with #ticker_bar."""
+    global _in_spotlight_say
+    if not isinstance(evt, dict) or _in_spotlight_say or _in_live_message or _shutting_down.is_set():
+        return False
+    say_txt = str(evt.get("say") or "").strip()
+    if not say_txt:
+        return False
+    _in_spotlight_say = True
+    try:
+        spec = narrator._make_spec("norma", say_txt, "transient", "inactive", "inactive")
+        raw_batch = narrator.prep_specs_raw([spec])
+        with station_ticker_override(str(evt.get("ticker") or "")):
+            if has_pending_update() or has_restart_pending() or _shutting_down.is_set():
+                for r_path, _, _ in (raw_batch or ()):
+                    narrator._cleanup_item(("RAW", r_path))
+                return False
+            if raw_batch is not None:
+                narrator.play_specs_raw(raw_batch)
+            else:
+                narrator.enqueue_specs([spec])
+            wait_for_voice_or_live_interrupt(env, profile_dir)
+        return True
+    finally:
+        _in_spotlight_say = False
+
+
 def wait_for_voice_or_live_interrupt(env, profile_dir):
     """Wait for the active voice queue to drain while polling for a live operator break-in."""
     global _pending_wrapup_tk
@@ -3694,13 +3752,30 @@ def wait_for_voice_or_live_interrupt(env, profile_dir):
                     soft_flushed = True
                     if not _pending_wrapup_tk:
                         _pending_wrapup_tk = push_station_ticker("NEW STORY PUBLISHED! | WRAPPING UP CURRENT LINE | YOUTUBE.COM/MIKELEVIN/LIVE")
+        drained = False
         with narrator.queue.all_tasks_done:
             if narrator.queue.unfinished_tasks == 0:
                 if _pending_wrapup_tk:
                     pop_station_ticker(_pending_wrapup_tk)
                     _pending_wrapup_tk = ""
-                return
-            narrator.queue.all_tasks_done.wait(timeout=0.15)
+                drained = True
+            else:
+                narrator.queue.all_tasks_done.wait(timeout=0.15)
+        if drained:
+            if (
+                not _in_live_message
+                and not _in_spotlight_say
+                and not narrator.exclusive_mode.is_set()
+                and not has_pending_update()
+                and not has_restart_pending()
+                and not _shutting_down.is_set()
+                and not Path(WEEBO_STAGE_PAUSE_FILE).exists()
+            ):
+                spot_evt = check_spotlight_say_trigger()
+                if spot_evt:
+                    run_spotlight_say(spot_evt, env, profile_dir)
+                    continue
+            return
 
 
 def _run_new_story_wrapup(env, profile_dir, new_sig=None) -> str:
