@@ -2,13 +2,16 @@
 """Alacritty block-letter Pinball Level-Unlock Checklist overlay & turn-state ledger."""
 
 import argparse
+import array
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 
 TURN_STATE_PATH = "/tmp/honeybot_pinball_turn.json"
@@ -38,6 +41,16 @@ QUEST_SFX_CANDIDATES = {
     "ding": ("ding.wav", "pinball_flipper.wav"),
     "flipper": ("pinball_flipper.wav", "ding.wav"),
 }
+SPARK_CHARS = "·▁▂▃▄▅▆▇█"
+FREESOUND_INGEST_SPECS = (
+    ("quest_1_show_up.wav", "33308__", 3.20, -17.5, "1. SHOW UP: ascending sawtooth sweep"),
+    ("quest_2_ai_bumper.wav", "171052__", 2.10, -16.5, "2. AI BUMPER: Cyclone double grind-bell"),
+    ("quest_3_brain_zip.wav", "72571__", 3.10, -17.0, "3. BRAIN.ZIP: Aztec steady point-rack bell"),
+    ("quest_4_pop_max.wav", "172265__", 2.75, -16.5, "4. POP MAX: Nip-It low clunks & bells"),
+    ("quest_5_tip_coin.wav", "840401__", 8.90, -16.0, "5. TIP COIN: two bells -> jackpot cascade"),
+    ("pinball_bumper.wav", "171054__", 1.75, -17.5, "HUD ambient: Bordertown fast bumper chunk"),
+    ("pinball_reel.wav", "171053__", 1.00, -17.5, "HUD ambient: Bordertown 1s score-reel zip"),
+)
 _CLI_PIPE_UA_RE = re.compile(r"^(?:curl|Wget|fetch\s+libfetch|sunpug-installer)/", re.IGNORECASE)
 BOX_OPEN = ("███████", "█     █", "█     █", "█     █", "███████")
 BOX_DONE = ("███████", "█ ███ █", "█ ███ █", "█ ███ █", "███████")
@@ -222,6 +235,89 @@ def resolve_card_sfx(slot: str = "quest_1_show_up") -> str | None:
     return next((str(d / n) for n in names for d in dirs if (d / n).is_file()), None)
 
 
+def decode_audio_pcm(src_path: Path, rate: int = 22050, channels: int = 2):
+    res = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src_path), "-vn", "-ac", str(channels), "-ar", str(rate), "-f", "s16le", "-"], capture_output=True, check=False)
+    buf = res.stdout[: len(res.stdout) - (len(res.stdout) % (2 * channels))] if res.returncode == 0 else b""
+    arr = array.array("h")
+    arr.frombytes(buf)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr
+
+
+def audio_sparkline_metrics(arr, rate: int = 22050, channels: int = 2, bins: int = 32) -> dict:
+    nf = len(arr) // max(1, channels)
+    if nf <= 0:
+        return {"dur": 0.0, "peak_db": -96.0, "rms_db": -96.0, "onset_ms": 0, "spark": "·" * bins}
+    win, thr, onset_ms = max(1, int(rate * 0.01) * channels), int(32768 * (10.0 ** (-38.0 / 20.0))), 0
+    for off in range(0, len(arr), win):
+        if max((abs(x) for x in arr[off : off + win : channels]), default=0) >= thr:
+            onset_ms = round((off // channels) * 1000.0 / rate)
+            break
+    samp = arr[:: max(1, len(arr) // 24000)]
+    pk = max((abs(x) for x in samp), default=1) / 32768.0
+    act = [float(x) * float(x) for x in samp if abs(x) >= thr // 2] or [1.0]
+    rms = math.sqrt(sum(act) / len(act)) / 32768.0
+    spark = []
+    for b_i in range(bins):
+        s0, s1 = (b_i * len(arr)) // bins, ((b_i + 1) * len(arr)) // bins
+        sl = arr[s0 : s1 : max(1, (s1 - s0) // 512)]
+        db = 20.0 * math.log10(max(1e-5, (math.sqrt(sum(float(x) * float(x) for x in sl) / len(sl)) / 32768.0) if sl else 1e-5))
+        spark.append(SPARK_CHARS[max(0, min(len(SPARK_CHARS) - 1, int(((db + 48.0) / 44.0) * (len(SPARK_CHARS) - 1))))])
+    return {"dur": round(nf / float(rate), 2), "peak_db": round(20.0 * math.log10(max(1e-5, pk)), 1), "rms_db": round(20.0 * math.log10(max(1e-5, rms)), 1), "onset_ms": onset_ms, "spark": "".join(spark)}
+
+
+def ingest_freesound_downloads(downloads_dir: Path, out_dir: Path | None = None) -> list[dict]:
+    dl, dst = Path(downloads_dir).expanduser(), Path(out_dir or (Path.home() / ".local" / "share" / "pipulate" / "sounds")).expanduser()
+    dst.mkdir(parents=True, exist_ok=True)
+    rate, ch, thr, win, pad_f, results = 22050, 2, int(32768 * (10.0 ** (-42.0 / 20.0))), int(22050 * 0.01) * 2, int(22050 * 0.015) * 2, []
+    for out_name, prefix, max_dur, target_rms_db, role in FREESOUND_INGEST_SPECS:
+        src = next((p for p in sorted(dl.iterdir()) if p.is_file() and p.name.startswith(prefix)), None) if dl.is_dir() else None
+        arr = decode_audio_pcm(src, rate=rate, channels=ch) if src else []
+        if not arr:
+            continue
+        i0, i1 = 0, len(arr)
+        while i0 + win < i1 and max(abs(x) for x in arr[i0 : i0 + win : ch]) < thr:
+            i0 += win
+        while i1 - win > i0 and max(abs(x) for x in arr[i1 - win : i1 : ch]) < thr:
+            i1 -= win
+        i0, i1, cap = max(0, i0 - pad_f), min(len(arr), i1 + pad_f * 2), int(max_dur * rate) * ch
+        truncated = (i1 - i0) > cap
+        trimmed = arr[i0 : i0 + cap] if truncated else arr[i0:i1]
+        gain = max(0.15, min(5.0, 10.0 ** ((target_rms_db - audio_sparkline_metrics(trimmed, rate=rate, channels=ch)["rms_db"]) / 20.0)))
+        lim, knee, lut = 0.84, 0.62, [0] * 65536
+        for raw_i in range(-32768, 32768):
+            v, av = (raw_i / 32768.0) * gain, abs((raw_i / 32768.0) * gain)
+            yv = av if av <= knee else (knee + (lim - knee) * math.tanh((av - knee) / (lim - knee)))
+            lut[raw_i + 32768] = max(-32767, min(32767, int(math.copysign(yv, v) * 32767.0)))
+        out_arr = array.array("h", (lut[x + 32768] for x in trimmed))
+        if truncated and len(out_arr) >= ch * 64:
+            fade_f = min(len(out_arr) // (ch * 4), int(0.24 * rate))
+            base_idx = len(out_arr) - (fade_f * ch)
+            for f_i in range(fade_f):
+                mul, idx = (fade_f - f_i) / float(fade_f), base_idx + f_i * ch
+                out_arr[idx], out_arr[idx + 1] = int(out_arr[idx] * mul), int(out_arr[idx + 1] * mul)
+        if sys.byteorder != "little":
+            out_arr.byteswap()
+        out_p, tmp_p = dst / out_name, (dst / out_name).with_suffix(".tmp.wav")
+        with wave.open(str(tmp_p), "wb") as wf:
+            wf.setnchannels(ch)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            wf.writeframes(out_arr.tobytes())
+        os.replace(tmp_p, out_p)
+        if sys.byteorder != "little":
+            out_arr.byteswap()
+        results.append({"slot": out_name, "source": src.name, "role": role, **audio_sparkline_metrics(out_arr, rate=rate, channels=ch)})
+    return results
+
+
+def summarize_sound_bank(sounds_dir: Path | None = None) -> list[str]:
+    d = Path(sounds_dir or (Path.home() / ".local" / "share" / "pipulate" / "sounds")).expanduser()
+    return [f"{n:<22} {m['dur']:>4.2f}s pk={m['peak_db']:>5.1f}dB rms={m['rms_db']:>5.1f}dB on={m['onset_ms']:>3d}ms |{m['spark']}| {r}"
+            for n, _, _, _, r in FREESOUND_INGEST_SPECS if (d / n).is_file() for m in (audio_sparkline_metrics(decode_audio_pcm(d / n)),)]
+
+
 def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0, sfx_slot: str = "flipper", cols: int = 104, rows: int = 33, dry_run: bool = False) -> dict:
     st = init_or_load_turn(state_path=state_path)
     env, scr_w, scr_h = dict(os.environ), 1280, 720
@@ -253,7 +349,7 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     wid, win_w, win_h = "", cols * 9, rows * 19
     if shutil.which("wmctrl", path=p_env):
-        for _ in range(25):
+        for _ in range(60):
             rw = subprocess.run(["wmctrl", "-lG"], env=env, capture_output=True, text=True, check=False)
             hit = next((ln.split() for ln in (rw.stdout or "").splitlines() if "honeybot_pinball_card" in ln), None)
             if hit:
@@ -263,14 +359,17 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
                 break
             if proc.poll() is not None:
                 break
-            time.sleep(0.02)
+            time.sleep(0.03)
     px, py = max(0, (scr_w - win_w) // 2), max(28, (scr_h - win_h) // 2)
     if wid and shutil.which("wmctrl", path=p_env):
         subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above,skip_taskbar,skip_pager"], env=env, check=False)
         subprocess.run(["wmctrl", "-i", "-r", wid, "-e", f"0,{px},{py},-1,-1"], env=env, check=False)
     if wid and shutil.which("xdotool", path=p_env):
         subprocess.run(["xdotool", "windowraise", wid], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    return {"ok": True, "pid": proc.pid, "wid": wid, "pos": [px, py], "sfx": sfx, "points": st["points"]}
+    above_ok = bool(wid and shutil.which("xprop", path=p_env) and "_NET_WM_STATE_ABOVE" in (subprocess.run(["xprop", "-id", wid, "_NET_WM_STATE"], env=env, capture_output=True, text=True, check=False).stdout or ""))
+    rec = {"ok": bool(wid and proc.poll() is None), "pid": proc.pid, "wid": wid, "above": above_ok, "pos": [px, py], "size": [win_w, win_h], "sfx": sfx, "points": st["points"], "ts": int(time.time())}
+    Path("/tmp/honeybot_pinball_card_last.json").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    return rec
 
 
 def main() -> int:
@@ -285,8 +384,17 @@ def main() -> int:
     ap.add_argument("--pop", type=float, nargs="?", const=10.0)
     ap.add_argument("--pop-if-new", action="store_true")
     ap.add_argument("--sfx", default="")
+    ap.add_argument("--ingest-downloads", metavar="DIR", default="")
+    ap.add_argument("--sparklines", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    if args.ingest_downloads:
+        ingest_freesound_downloads(Path(args.ingest_downloads))
+        print("\n".join(summarize_sound_bank()))
+        return 0
+    if args.sparklines:
+        print("\n".join(summarize_sound_bank()))
+        return 0
     if args.relax:
         st = relax_turn_spotlight(args.state)
         if not args.dry_run:
