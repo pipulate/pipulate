@@ -17,6 +17,7 @@ from pathlib import Path
 TURN_STATE_PATH = "/tmp/honeybot_pinball_turn.json"
 WEEBO_ACTIVE_PATH = "/tmp/honeybot_weebo_active"
 OPTICS_SLOT_PATH = "/tmp/honeybot_optics_slot.json"
+DEFAULT_SPOTLIGHT_BURST_SEC = 28.0
 QUEST_DEFS = (
     ("ball_in_play", "1. SHOW UP", 100, "Showing up is half the battle — your ball is live on the table!"),
     ("ai_bumper", "2. AI BUMPER", 250, "Paste a MikeLev.in link in Claude/ChatGPT — spotlights your hits!"),
@@ -108,7 +109,7 @@ def save_turn_state(state: dict, state_path: str = TURN_STATE_PATH) -> dict:
     return state
 
 
-def init_or_load_turn(state_path: str = TURN_STATE_PATH, player_tag: str = "YOU", reset: bool = False, spotlight_sec: float = 180.0) -> dict:
+def init_or_load_turn(state_path: str = TURN_STATE_PATH, player_tag: str = "YOU", reset: bool = False, spotlight_sec: float = 0.0) -> dict:
     p = Path(state_path)
     now = round(time.time(), 3)
     if not reset and p.is_file():
@@ -122,12 +123,13 @@ def init_or_load_turn(state_path: str = TURN_STATE_PATH, player_tag: str = "YOU"
         except Exception:
             pass
     unl = {"ball_in_play": now}
+    spot_until = round(now + float(spotlight_sec), 3) if float(spotlight_sec or 0.0) > 0 else 0.0
     st = {"turn_id": f"turn-{int(now)}", "player_tag": (player_tag or "YOU")[:6].upper(), "started_at": now, "updated_at": now,
-          "unlocked": unl, "points": compute_quest_points(unl), "actor_hashes": [], "spotlight_until": round(now + spotlight_sec, 3), "last_quest": "ball_in_play"}
+          "unlocked": unl, "points": compute_quest_points(unl), "actor_hashes": [], "spotlight_until": spot_until, "relaxed": False, "last_quest": "ball_in_play"}
     return save_turn_state(st, state_path=state_path)
 
 
-def unlock_quest(quest_key: str, actor_hash: str = "", player_tag: str = "", spotlight_sec: float = 180.0, state_path: str = TURN_STATE_PATH) -> tuple[bool, dict]:
+def unlock_quest(quest_key: str, actor_hash: str = "", player_tag: str = "", spotlight_sec: float | None = None, state_path: str = TURN_STATE_PATH) -> tuple[bool, dict]:
     st = init_or_load_turn(state_path=state_path, player_tag=player_tag or "YOU")
     now, valid = round(time.time(), 3), {k for k, _, _, _ in QUEST_DEFS}
     newly = bool(quest_key in valid and quest_key not in st["unlocked"])
@@ -137,14 +139,16 @@ def unlock_quest(quest_key: str, actor_hash: str = "", player_tag: str = "", spo
         st["actor_hashes"] = ([*st.get("actor_hashes", []), str(actor_hash)])[-8:]
     if player_tag:
         st["player_tag"] = player_tag[:6].upper()
-    st["points"], st["updated_at"] = compute_quest_points(st["unlocked"]), now
-    st["spotlight_until"] = max(float(st.get("spotlight_until") or 0.0), round(now + float(spotlight_sec), 3))
+    eff_spot = (DEFAULT_SPOTLIGHT_BURST_SEC if (actor_hash or quest_key in ("ai_bumper", "loot_or_binge", "drop_coin")) else 0.0) if spotlight_sec is None else float(spotlight_sec)
+    st["points"], st["updated_at"], st["relaxed"] = compute_quest_points(st["unlocked"]), now, False
+    if eff_spot > 0:
+        st["spotlight_until"] = max(float(st.get("spotlight_until") or 0.0), round(now + eff_spot, 3))
     return newly, save_turn_state(st, state_path=state_path)
 
 
-def relax_turn_spotlight(state_path: str = TURN_STATE_PATH) -> dict:
-    st = init_or_load_turn(state_path=state_path, spotlight_sec=0.0)
-    st["spotlight_until"], st["updated_at"] = 0.0, round(time.time(), 3)
+def relax_turn_spotlight(state_path: str = TURN_STATE_PATH, reset: bool = False) -> dict:
+    st = init_or_load_turn(state_path=state_path, reset=reset, spotlight_sec=0.0)
+    st["spotlight_until"], st["relaxed"], st["updated_at"] = 0.0, True, round(time.time(), 3)
     return save_turn_state(st, state_path=state_path)
 
 
@@ -170,9 +174,10 @@ def classify_pinball_wire_event(
             return "ai_bumper", False
         if term_src in ("src=rfc9110", "src=install") or term_badge == "🔍 CURL:AIRLOCK":
             return "ai_bumper", True
-    ref_l = (referrer_str or "").strip().lower()
-    has_ref = ref_l.startswith(("https://", "http://"))
-    if not is_bot and ("src=youtube" in p or "youtube.com" in ref_l or "youtu.be" in ref_l or (base_p.rstrip("/") in ("/live", "/discord", "/patronage") and ("src=" in p or has_ref))):
+    ref_l, p_l = (referrer_str or "").strip().lower(), p.lower()
+    is_yt_prov = ("src=youtube" in p_l) or ("youtube.com" in ref_l) or ("youtu.be" in ref_l)
+    has_tag = bool(re.search(r"(?:^|[?&])tag=[a-z0-9]{2,6}(?:$|[&#])", p_l))
+    if not is_bot and (is_yt_prov or has_tag):
         return None, True
     return None, False
 
@@ -326,7 +331,25 @@ def summarize_raw_audio_dir(raw_dir: Path) -> list[str]:
             for p in files for m in (audio_sparkline_metrics(decode_audio_pcm(p)),)]
 
 
-def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0, sfx_slot: str = "flipper", cols: int = 104, rows: int = 30, dry_run: bool = False) -> dict:
+def _active_stage_blocker(env: dict | None = None) -> str:
+    run_env = dict(os.environ if env is None else env)
+    if os.path.exists(WEEBO_ACTIVE_PATH):
+        wp = Path(WEEBO_ACTIVE_PATH).read_text(encoding="utf-8", errors="ignore").strip()
+        if (wp.isdigit() and Path(f"/proc/{wp}").exists()) or (not wp.isdigit() and (time.time() - os.stat(WEEBO_ACTIVE_PATH).st_mtime) < 20.0):
+            return "weebo_active"
+    if os.path.exists(OPTICS_SLOT_PATH) and (time.time() - os.stat(OPTICS_SLOT_PATH).st_mtime) < 180.0:
+        try:
+            sl_st = str((json.loads(Path(OPTICS_SLOT_PATH).read_text(encoding="utf-8")) or {}).get("state") or "").lower()
+            if sl_st not in ("", "done", "idle", "error"):
+                return "optics_or_vim_slot"
+        except Exception:
+            pass
+    if subprocess.run(["pgrep", "-f", "[h]oneybot_ull_greet"], env=run_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
+        return "ull_greet_active"
+    return ""
+
+
+def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0, sfx_slot: str = "flipper", cols: int = 104, rows: int = 30, wait_clear: float = 16.0, dry_run: bool = False) -> dict:
     st = init_or_load_turn(state_path=state_path)
     env, scr_w, scr_h = dict(os.environ), 1280, 720
     try:
@@ -336,15 +359,25 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
         scr_w, scr_h, _, _ = _st._get_honeybot_screen_dimensions(env)
     except Exception:
         env.setdefault("DISPLAY", ":10.0")
-    px0, py0, sfx = max(24, (scr_w - cols * 10) // 2), max(16, (scr_h - rows * 20) // 2), resolve_card_sfx(sfx_slot)
-    if dry_run:
-        return {"ok": True, "dry_run": True, "cols": cols, "rows": rows, "pos": [px0, py0], "sfx": sfx, "points": st["points"]}
-    if os.path.exists(WEEBO_ACTIVE_PATH) and (time.time() - os.stat(WEEBO_ACTIVE_PATH).st_mtime) < 45.0:
-        return {"ok": False, "deferred": "weebo_active"}
-    if os.path.exists(OPTICS_SLOT_PATH) and (time.time() - os.stat(OPTICS_SLOT_PATH).st_mtime) < 180.0:
-        return {"ok": False, "deferred": "optics_or_vim_slot"}
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     p_env = env.get("PATH")
+    px0, py0, sfx = max(24, (scr_w - cols * 10) // 2), max(16, (scr_h - rows * 20) // 2), resolve_card_sfx(sfx_slot)
+    if dry_run:
+        return {"ok": True, "dry_run": True, "cols": cols, "rows": rows, "pos": [px0, py0], "sfx": sfx, "points": st["points"], "wait_clear": wait_clear}
+    t_w0, deadline, had_blk = time.monotonic(), time.monotonic() + max(0.0, float(wait_clear)), False
+    while True:
+        blk = _active_stage_blocker(env)
+        if not blk:
+            break
+        if blk == "optics_or_vim_slot" or time.monotonic() >= deadline:
+            return {"ok": False, "deferred": blk, "waited_sec": round(time.monotonic() - t_w0, 2)}
+        had_blk = True
+        time.sleep(0.25)
+    if had_blk:
+        time.sleep(0.45)
+        st = init_or_load_turn(state_path=state_path)
+        if st.get("relaxed"):
+            return {"ok": False, "deferred": "turn_relaxed_during_wait", "waited_sec": round(time.monotonic() - t_w0, 2)}
     alac = shutil.which("alacritty", path=p_env)
     if not alac:
         return {"ok": False, "error": "no_alacritty"}
@@ -392,6 +425,7 @@ def main() -> int:
     ap.add_argument("--hold", type=float, default=0.0)
     ap.add_argument("--pop", type=float, nargs="?", const=10.0)
     ap.add_argument("--pop-if-new", action="store_true")
+    ap.add_argument("--wait-clear", type=float, default=16.0)
     ap.add_argument("--sfx", default="")
     ap.add_argument("--ingest-downloads", metavar="DIR", default="")
     ap.add_argument("--sparklines", action="store_true")
@@ -409,7 +443,7 @@ def main() -> int:
         print("\n".join(summarize_sound_bank()))
         return 0
     if args.relax:
-        st = relax_turn_spotlight(args.state)
+        st = relax_turn_spotlight(args.state, reset=args.reset)
         if not args.dry_run:
             subprocess.run(["pkill", "-f", "alacritty.*honeybot_pinball_card"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         print(json.dumps({"ok": True, "relaxed": True, "points": st["points"]}))
@@ -427,7 +461,7 @@ def main() -> int:
         if args.pop_if_new and not newly:
             print(json.dumps({"ok": True, "popped": False, "points": st["points"]}))
             return 0
-        print(json.dumps(pop_alacritty_card(args.state, duration=args.pop, sfx_slot=sfx, dry_run=args.dry_run)))
+        print(json.dumps(pop_alacritty_card(args.state, duration=args.pop, sfx_slot=sfx, wait_clear=args.wait_clear, dry_run=args.dry_run)))
         return 0
     if args.plain:
         print(render_pinball_card_plain(st))
