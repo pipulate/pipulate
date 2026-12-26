@@ -1292,12 +1292,12 @@ def fold_superseded_probe_spills(prompt_text: str, max_lines: int = 45, max_byte
     return "".join(out), len(edits)
 
 
-_FOLDED_DIFF_SHA_RE = re.compile(r"# \[🪶 Folded superseded git diff:[^\n]*? -> commit ([0-9a-f]{7,40})\b")
+# Only live (unfolded) diff --git blocks in prompt_text suppress Recent Git Diff Telemetry hunks.
 
 
 def _extract_transcript_diff_shas(prompt_text: str) -> set:
-    """Return lowercase commit SHAs whose `diff --git` blocks already live in prompt_text."""
-    shas = {m.group(1).lower() for m in _FOLDED_DIFF_SHA_RE.finditer(prompt_text or "")}
+    """Return lowercase commit SHAs whose unfolded `diff --git` blocks live in prompt_text."""
+    shas: set = set()
     lines = (prompt_text or "").splitlines()
     n, i = len(lines), 0
     while i < n:
