@@ -26,7 +26,9 @@ YT_VIEWER_CLEAR_MAX = int(os.environ.get("PIPULATE_YT_CLEAR_MAX", "1"))
 YT_VIEWER_ALERT_DWELL = int(os.environ.get("PIPULATE_YT_VIEWER_DWELL", "60"))
 YT_VIEWER_ALERT_COOLDOWN = int(os.environ.get("PIPULATE_YT_VIEWER_COOLDOWN", "300"))
 YT_VIEWER_FAST_POLL = int(os.environ.get("PIPULATE_YT_FAST_POLL", "5"))
-YT_WEEBO_CLOBBER_GUARD = int(os.environ.get("PIPULATE_YT_WEEBO_GUARD", "120"))
+YT_WEEBO_CLOBBER_GUARD = int(os.environ.get("PIPULATE_YT_WEEBO_GUARD", "240"))
+YT_PINBALL_ARRIVE_DELAY_SEC = int(os.environ.get("PIPULATE_YT_PINBALL_DELAY", "75"))
+YT_MAX_ARRIVE_DELAY_SEC = int(os.environ.get("PIPULATE_YT_MAX_DELAY", "240"))
 DISCORD_INVITE_CODE = os.environ.get("PIPULATE_DISCORD_INVITE", "YVsBnxuHBt")
 DISCORD_FOUNDING_GOAL = int(os.environ.get("PIPULATE_DISCORD_GOAL", "1000"))
 DEFAULT_TARGETS = {"1": {"path": str(Path.home() / "repos" / "trimnoir" / "_posts")}}
@@ -507,6 +509,17 @@ def sync_honeybot_pinball_turn(
     delayed_sec = 0.0
     if ev == "ground":
         rmt_cmd = f"{pc_rmt} --relax >/dev/null 2>&1"
+    elif ev == "reset":
+        rmt_cmd = f"{pc_rmt} --reset{tag_flag} >/dev/null 2>&1"
+    elif ev == "arrive_pop":
+        fresh_chk = 'python3 -c \'import json; d=json.load(open("/tmp/honeybot_pinball_turn.json")); raise SystemExit(0 if len(d.get("unlocked") or {})<=1 and not d.get("relaxed") else 1)\' 2>/dev/null'
+        delayed_sec = 0.8 if greet_fired else 0.0
+        wait_cap = 22 if greet_fired else 16
+        rmt_cmd = (
+            f"({fresh_chk} && sleep {delayed_sec:g} && {pc_rmt} --pop 9.5 --wait-clear {wait_cap} --sfx quest_1_show_up) >/dev/null 2>&1 &"
+            if greet_fired
+            else f"{fresh_chk} && {pc_rmt} --pop 9.5 --wait-clear {wait_cap} --sfx quest_1_show_up >/dev/null 2>&1"
+        )
     elif ev == "arrive":
         wait_stage = bool(greet_fired or (not pop_card))
         delayed_sec = 2.0 if not pop_card else (0.8 if greet_fired else 0.0)
@@ -1923,9 +1936,9 @@ def manage_ytpin(arg="status", target_key="1", dry_run=False, posts_dir=None) ->
 
 YT_ULL_GREET_COOLDOWN = int(os.environ.get("PIPULATE_YT_GREET_COOLDOWN", "25"))
 DEFAULT_ULL_GREET_MESSAGE = (
-    "> +1 VIEWER DETECTED. SHALL WE PLAY A GAME?\n"
-    "Grab mikelev.in/brain.zip -> drop it into your AI.\n"
-    "► Lead on, adventurer. Your quest awaits!"
+    "> BY THE WAY... SHALL WE PLAY A GAME?\n"
+    "Grab mikelev.in/brain.zip -> drop it into your AI,\n"
+    "► or type PINBALL, MENU, or 911 in chat anytime."
 )
 _last_ull_greet_ts = 0.0
 
@@ -2257,7 +2270,79 @@ def trigger_ull_greeting(message=None, duration=9.5, poll_ms=0.0, trigger="manua
     return {"fired": fired_ok, "chime": chime_ok, "wid": wid_s, "pos": pos_s, "poll_ms": float(poll_ms or 0.0), "ssh_ms": ssh_ms, "x11_ms": x11_ms, "total_ms": chain_ms, "rc": res.returncode}
 
 
-def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None):
+_armed_pinball_due_ts: float | None = None
+_armed_weebo_due_ts: float | None = None
+
+
+def arm_pinball_welcome_timer(cur_viewers: int, delay_sec: float = YT_PINBALL_ARRIVE_DELAY_SEC, now_ts: float | None = None) -> float:
+    """Hold the WOPR -> Pinball Goal Board welcome for 75s so newcomers settle in un-ambushed."""
+    global _armed_pinball_due_ts
+    if int(cur_viewers or 0) < 2:
+        return 0.0
+    _armed_pinball_due_ts = float(time.time() if now_ts is None else now_ts) + max(1.0, float(delay_sec))
+    print(f"[{_ytlog_ts()}] 🕹️ [PINBALL ARMED] Holding welcome board for {int(round(delay_sec))}s (fires if >=2 viewers stay)...", flush=True)
+    return _armed_pinball_due_ts
+
+
+def poll_armed_pinball_welcome(cur_viewers: int, clear_max: int = YT_VIEWER_CLEAR_MAX, is_live: bool = True, now_ts: float | None = None, greet_fn=None, pop_fn=None) -> str:
+    """Disarm pending 75s Pinball welcome if viewers drop <2; fire WOPR -> WOMP board once invested."""
+    global _armed_pinball_due_ts
+    if _armed_pinball_due_ts is None or _armed_pinball_due_ts <= 0.0:
+        return "idle"
+    min_v = max(2, int(clear_max) + 1) if int(clear_max) >= 0 else 2
+    if (not is_live) or int(cur_viewers or 0) < min_v:
+        _armed_pinball_due_ts = 0.0
+        print(f"[{_ytlog_ts()}] 🛑 [PINBALL DISARMED] Viewers dropped to {int(cur_viewers or 0)} (<{min_v}) before {YT_PINBALL_ARRIVE_DELAY_SEC}s welcome.", flush=True)
+        return "disarmed"
+    if float(time.time() if now_ts is None else now_ts) < _armed_pinball_due_ts:
+        return "armed"
+    _armed_pinball_due_ts = 0.0
+    greet_res = (greet_fn or trigger_ull_greeting)(trigger="invested_75s", chime=False)
+    (pop_fn or sync_honeybot_pinball_turn)("arrive_pop", pop_card=True, greet_fired=bool((greet_res or {}).get("fired")))
+    print(f"[{_ytlog_ts()}] 🕹️ [PINBALL 75S WELCOME] >={min_v} viewers invested ({int(cur_viewers)} watching) — inviting to Pinball!", flush=True)
+    return "fired"
+
+
+def arm_skinner_headroom_timer(cur_viewers: int, delay_sec: float = YT_MAX_ARRIVE_DELAY_SEC, weebo_spec=None, now_ts: float | None = None, roll_override: int | None = None) -> float:
+    """Roll VR-12 on <=1 -> >=2 arrival and arm a 4-minute sustained->=2 timer instead of ambushing at 0s."""
+    global _armed_weebo_due_ts
+    if int(cur_viewers or 0) < 2:
+        return 0.0
+    mode, odds, _ = parse_ytmax_mode(weebo_spec)
+    if mode == "off":
+        return 0.0
+    eff_now = float(time.time() if now_ts is None else now_ts)
+    if mode == "skinner" and odds > 1:
+        roll = int(roll_override) if roll_override is not None else (secrets.randbelow(odds) + 1)
+        if roll != 1:
+            print(f"[{_ytlog_ts()}] 🎲 [SKINNER VR-{odds}] Roll {roll}/{odds} — holding Max Headroom in reserve.", flush=True)
+            return 0.0
+        _armed_weebo_due_ts = eff_now + max(1.0, float(delay_sec))
+        print(f"[{_ytlog_ts()}] 🎰 [SKINNER JACKPOT 1/{odds} ARMED] Holding Max Headroom for {int(round(delay_sec))}s (fires if >=2 viewers stay)...", flush=True)
+        return _armed_weebo_due_ts
+    _armed_weebo_due_ts = eff_now + max(1.0, float(delay_sec))
+    print(f"[{_ytlog_ts()}] 🎭 [MAX ARMED] Holding Max Headroom for {int(round(delay_sec))}s (fires if >=2 viewers stay)...", flush=True)
+    return _armed_weebo_due_ts
+
+
+def poll_armed_skinner_headroom(cur_viewers: int, clear_max: int = YT_VIEWER_CLEAR_MAX, is_live: bool = True, now_ts: float | None = None, fire_fn=None) -> str:
+    """Disarm pending Max timer if viewers drop <2; fire once the 4-minute >=2 dwell completes."""
+    global _armed_weebo_due_ts
+    if _armed_weebo_due_ts is None or _armed_weebo_due_ts <= 0.0:
+        return "idle"
+    min_v = max(2, int(clear_max) + 1) if int(clear_max) >= 0 else 2
+    if (not is_live) or int(cur_viewers or 0) < min_v:
+        _armed_weebo_due_ts = 0.0
+        print(f"[{_ytlog_ts()}] 🛑 [SKINNER DISARMED] Viewers dropped to {int(cur_viewers or 0)} (<{min_v}) before 4m Max timer.", flush=True)
+        return "disarmed"
+    if float(time.time() if now_ts is None else now_ts) < _armed_weebo_due_ts:
+        return "armed"
+    _armed_weebo_due_ts = 0.0
+    print(f"[{_ytlog_ts()}] 🎰 [SKINNER 4M PAYOUT] >={min_v} viewers sustained ({int(cur_viewers)} watching) — summoning Max Headroom!", flush=True)
+    return "fired" if bool((fire_fn or _trigger_ytwatch_weebo)(cur_viewers=cur_viewers, skip_roll=True)) else "cooldown"
+
+
+def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None, skip_roll: bool = False):
     """Fire an undampened non-blocking centered Weebo popup on Honeybot :10.0 when >=2 viewers are watching."""
     global _last_weebo_trigger_ts
     import subprocess
@@ -2268,19 +2353,12 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None):
     mode, odds, cfg_spec = parse_ytmax_mode(weebo_spec)
     if mode == "off":
         return False
-    if mode == "skinner" and odds > 1:
-        import secrets
+    if not skip_roll and mode == "skinner" and odds > 1:
         roll = secrets.randbelow(odds) + 1
         if roll != 1:
-            print(
-                f"[{_ytlog_ts()}] 🎲 [SKINNER VR-{odds}] Roll {roll}/{odds} — holding Max Headroom in reserve.",
-                flush=True,
-            )
+            print(f"[{_ytlog_ts()}] 🎲 [SKINNER VR-{odds}] Roll {roll}/{odds} — holding Max Headroom in reserve.", flush=True)
             return
-        print(
-            f"[{_ytlog_ts()}] 🎰 [SKINNER JACKPOT 1/{odds}] Variable-ratio payout hit — summoning Max Headroom!",
-            flush=True,
-        )
+        print(f"[{_ytlog_ts()}] 🎰 [SKINNER JACKPOT 1/{odds}] Variable-ratio payout hit — summoning Max Headroom!", flush=True)
     now_ts = time.time()
     if _last_weebo_trigger_ts == 0.0:
         _last_weebo_trigger_ts = float(_load_ytwatch_state().get("last_weebo_trigger") or 0.0)
