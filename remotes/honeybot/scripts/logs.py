@@ -50,6 +50,38 @@ STAGE_STATE_TTL_SECONDS = 900.0
 PINBALL_TURN_PATH = "/tmp/honeybot_pinball_turn.json"
 PINBALL_SPOTLIGHT_SEC = 28.0
 PINBALL_IDLE_RESET_SEC = 600.0
+SPOTLIGHT_SAY_PATH = "/tmp/honeybot_spotlight_say.json"
+SPOTLIGHT_SAY_COOLDOWN_SEC = 22.0
+_SPOTLIGHT_RAG_VOICES = {"OPENAI": "Chat G P T", "ANTHROPIC": "Claude", "PERPLEXITY": "Perplexity"}
+_SPOTLIGHT_QUEST_VOICES = {
+    "ai_bumper": "Quest two, A I Bumper",
+    "loot_or_binge": "Quest three, Brain dot zip",
+    "chat_magic": "Quest four, Chat Control",
+    "drop_coin": "Quest five, Tip Coin",
+}
+
+
+def build_spotlight_tts_payload(
+    kind: str, quest_key: str = "", newly: bool = False, points: int = 100,
+    rag_label: str = "", muted_hits: int = 0, expires_at: float = 0.0,
+    ticker_card: str = "", now_ts: float = None,
+) -> dict:
+    """Build a breath-boundary Norma TTS + #ticker_bar Spotlight payload for stream.py."""
+    ts = round(time.time() if now_ts is None else float(now_ts), 3)
+    if kind == "resume":
+        tail = f" after muting {int(muted_hits)} bot hits" if int(muted_hits or 0) > 0 else ""
+        return {"kind": "resume", "ts": ts, "expires_at": round(ts + 14.0, 3), "ticker": ticker_card or "FULL WIRE LIVE", "say": f"Full wire live — global fishtank resumed{tail}."}
+    rag_v = _SPOTLIGHT_RAG_VOICES.get(str(rag_label or "").upper(), "")
+    q_v = f"{rag_v} A I Bumper" if (quest_key == "ai_bumper" and rag_v) else _SPOTLIGHT_QUEST_VOICES.get(quest_key, "")
+    say_s = (
+        f"Pinball Spotlight! {q_v} unlocked — {int(points)} points! Filtering to your live wire for {{rem}} seconds."
+        if (newly and q_v)
+        else (f"Pinball Spotlight on! {q_v} hit — filtering the fishtank to your live wire for {{rem}} seconds." if q_v else "Pinball Spotlight on! Filtering the fishtank to your live wire for {rem} seconds.")
+    )
+    eff_exp = float(expires_at) if float(expires_at or 0.0) > ts else (ts + PINBALL_SPOTLIGHT_SEC)
+    return {"kind": "unlock" if (newly and q_v) else "engage", "ts": ts, "expires_at": round(eff_exp, 3), "ticker": ticker_card or "SPOTLIGHT ON | YOUR WIRE LIVE", "say": say_s}
+
+
 try:
     import pinball_card as _pinball_card
     from pinball_card import classify_pinball_wire_event, should_display_in_spotlight
@@ -2533,7 +2565,39 @@ class SonarApp(App):
                 if hits > 1: rich_text = Text("\n") + rich_text
                 self.call_from_thread(self.write_log, rich_text)
 
-    def _sync_spotlight_hud(self, turn_st: dict = None, trigger_lbl: str = "", flash_card: str = "") -> None:
+    def _queue_spotlight_tts(self, payload: dict, trig_path: str = SPOTLIGHT_SAY_PATH) -> bool:
+        """Atomically drop /tmp/honeybot_spotlight_say.json with anti-spam & orphan-resume guards."""
+        import json as _sjson
+        if not isinstance(payload, dict) or not payload.get("say"):
+            return False
+        now_ts, kind = float(payload.get("ts") or time.time()), str(payload.get("kind") or "engage")
+        if kind == "resume":
+            if os.path.exists(trig_path):
+                try:
+                    os.unlink(trig_path)
+                except OSError:
+                    pass
+                self._spotlight_tts_engaged = False
+                return False
+            if not getattr(self, "_spotlight_tts_engaged", False):
+                return False
+            self._spotlight_tts_engaged = False
+        else:
+            min_gap = 6.0 if kind == "unlock" else SPOTLIGHT_SAY_COOLDOWN_SEC
+            last_ts = float(getattr(self, "_last_spotlight_tts_ts", 0.0))
+            if last_ts > 0.0 and (now_ts - last_ts) < min_gap:
+                return False
+            self._last_spotlight_tts_ts, self._spotlight_tts_engaged = now_ts, True
+        try:
+            tmp = f"{trig_path}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(_sjson.dumps(payload) + "\n")
+            os.replace(tmp, trig_path)
+            return True
+        except OSError:
+            return False
+
+    def _sync_spotlight_hud(self, turn_st: dict = None, trigger_lbl: str = "", flash_card: str = "", tts_evt: dict = None) -> None:
         now_ts = time.time()
         viewers_ok = (getattr(self, "live_viewers", None) or 0) >= 2
         st = turn_st if isinstance(turn_st, dict) else (self._get_pinball_turn_state() if viewers_ok else {})
@@ -2549,10 +2613,14 @@ class SonarApp(App):
             self.refresh_arcade_bar()
             if not getattr(self, "_spotlight_banner_shown", False):
                 self._spotlight_banner_shown = True
-                self._set_pinball_ticker_flash(flash_card or "SPOTLIGHT ON | YOUR WIRE LIVE", hold_sec=9.2)
+                tk_c = flash_card or "SPOTLIGHT ON | YOUR WIRE LIVE"
+                self._set_pinball_ticker_flash(tk_c, hold_sec=9.2)
+                self._queue_spotlight_tts(tts_evt or build_spotlight_tts_payload("engage", quest_key=str(st.get("last_quest") or ""), points=int(st.get("points") or 100), expires_at=float(st.get("spotlight_until") or 0.0), ticker_card=tk_c, now_ts=now_ts))
                 self.write_log(Text(f"\n🎯 [PINBALL SPOTLIGHT · {int(PINBALL_SPOTLIGHT_SEC)}s] Filtering stream to YOUR hits & correlated AI bumpers...", style="bold #ffd700"))
             elif flash_card:
                 self._set_pinball_ticker_flash(flash_card, hold_sec=9.0)
+                if tts_evt:
+                    self._queue_spotlight_tts(tts_evt)
         elif getattr(self, "_spotlight_banner_shown", False):
             self._spotlight_banner_shown = False
             muted = int(getattr(self, "_spotlight_muted_hits", 0))
@@ -2562,6 +2630,15 @@ class SonarApp(App):
             self._arcade_sticky_note = f"LAST PLAY: {ev_s}" + (f" · hid {muted} bot hits" if muted > 0 else "")
             self.refresh_arcade_bar()
             self._set_pinball_ticker_flash("FULL WIRE LIVE", hold_sec=4.6)
+            if viewers_ok:
+                self._queue_spotlight_tts(build_spotlight_tts_payload("resume", muted_hits=muted, ticker_card="FULL WIRE LIVE", now_ts=now_ts))
+            else:
+                self._spotlight_tts_engaged = False
+                if os.path.exists(SPOTLIGHT_SAY_PATH):
+                    try:
+                        os.unlink(SPOTLIGHT_SAY_PATH)
+                    except OSError:
+                        pass
             self.write_log(Text(f"\n🌊 [FISHTANK FULL STREAM] Spotlight burst complete ({f'hid {muted} background hits' if muted else '0 background hits muted'}) — global wire resumed.", style="dim #38bdf8"))
 
     def _handle_pinball_turn_hit(self, data: dict) -> tuple:
@@ -2586,7 +2663,7 @@ class SonarApp(App):
         actor_h, turn_st = self.compute_ip_actor_hash(ip_s), self._get_pinball_turn_state()
         if turn_st and (ts - float(turn_st.get("updated_at") or 0.0)) > PINBALL_IDLE_RESET_SEC:
             turn_st = _pinball_card.init_or_load_turn(reset=True, spotlight_sec=0.0)
-        trig_lbl, flash_c = "", ""
+        trig_lbl, flash_c, tts_evt = "", "", None
         if q_key or enroll:
             m_t = re.search(r"(?:^|[?&])tag=([A-Za-z0-9]{2,6})", clean_p)
             newly, turn_st = _pinball_card.unlock_quest(
@@ -2599,6 +2676,14 @@ class SonarApp(App):
             trig_lbl = f"{who} {'unlocked' if newly else 'hit'} {q_titles.get(q_key, '1. SHOW UP')} ({pts} PTS)"
             if newly and q_key in q_titles:
                 flash_c = f"QUEST UNLOCKED | {q_titles[q_key]}"
+            if newly or not getattr(self, "_spotlight_banner_shown", False):
+                tts_evt = build_spotlight_tts_payload(
+                    "unlock" if (newly and q_key in q_titles) else "engage",
+                    quest_key=(q_key or ""), newly=bool(newly), points=pts, rag_label=(rag_lbl or ""),
+                    expires_at=float(turn_st.get("spotlight_until") or 0.0),
+                    ticker_card=(f"{flash_c} | SPOTLIGHT ON" if flash_c else "SPOTLIGHT ON | YOUR WIRE LIVE"),
+                    now_ts=ts,
+                )
             if newly and (ts - getattr(self, "_last_pinball_pop_ts", 0.0)) >= 8.0:
                 self._last_pinball_pop_ts = ts
                 sfx_arg = "none" if (v_tip or v_rag or term_s) else q_key
@@ -2608,7 +2693,7 @@ class SonarApp(App):
         if not show_line:
             self._spotlight_muted_hits = int(getattr(self, "_spotlight_muted_hits", 0)) + 1
         if trig_lbl or getattr(self, "_spotlight_banner_shown", False) or _pinball_card.is_spotlight_active(turn_st, now_ts=ts):
-            self.call_from_thread(self._sync_spotlight_hud, turn_st, trig_lbl, flash_c)
+            self.call_from_thread(self._sync_spotlight_hud, turn_st, trig_lbl, flash_c, tts_evt)
         return show_line, is_player_hit
 
     def write_log(self, text):
