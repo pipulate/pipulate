@@ -170,8 +170,9 @@ def classify_pinball_wire_event(
             return "ai_bumper", False
         if term_src in ("src=rfc9110", "src=install") or term_badge == "🔍 CURL:AIRLOCK":
             return "ai_bumper", True
-    ref_l = (referrer_str or "").lower()
-    if not is_bot and ("src=youtube" in p or "youtube.com" in ref_l or "youtu.be" in ref_l or base_p.rstrip("/") in ("/live", "/discord", "/patronage")):
+    ref_l = (referrer_str or "").strip().lower()
+    has_ref = ref_l.startswith(("https://", "http://"))
+    if not is_bot and ("src=youtube" in p or "youtube.com" in ref_l or "youtu.be" in ref_l or (base_p.rstrip("/") in ("/live", "/discord", "/patronage") and ("src=" in p or has_ref))):
         return None, True
     return None, False
 
@@ -318,7 +319,14 @@ def summarize_sound_bank(sounds_dir: Path | None = None) -> list[str]:
             for n, _, _, _, r in FREESOUND_INGEST_SPECS if (d / n).is_file() for m in (audio_sparkline_metrics(decode_audio_pcm(d / n)),)]
 
 
-def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0, sfx_slot: str = "flipper", cols: int = 104, rows: int = 33, dry_run: bool = False) -> dict:
+def summarize_raw_audio_dir(raw_dir: Path) -> list[str]:
+    d, exts = Path(raw_dir).expanduser(), {".wav", ".m4a", ".mp3", ".ogg", ".flac", ".aiff", ".aif"}
+    files = sorted((p for p in d.iterdir() if p.is_file() and p.suffix.lower() in exts), key=lambda x: x.name) if d.is_dir() else []
+    return [f"{p.name[:38]:<38} {m['dur']:>4.2f}s pk={m['peak_db']:>5.1f}dB rms={m['rms_db']:>5.1f}dB on={m['onset_ms']:>3d}ms |{m['spark']}|"
+            for p in files for m in (audio_sparkline_metrics(decode_audio_pcm(p)),)]
+
+
+def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0, sfx_slot: str = "flipper", cols: int = 104, rows: int = 30, dry_run: bool = False) -> dict:
     st = init_or_load_turn(state_path=state_path)
     env, scr_w, scr_h = dict(os.environ), 1280, 720
     try:
@@ -345,7 +353,7 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
         subprocess.Popen(["aplay", "-q", "-D", "default", sfx], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     cmd = [alac, "--title", "honeybot_pinball_card", "--class", "honeybot_pinball_card", "-o", 'window.decorations="None"',
            "-o", "window.opacity=0.96", "-o", 'colors.primary.background="#070d14"', "-o", f"window.dimensions={{columns={cols}, lines={rows}}}",
-           "-o", f"window.position={{x={px0}, y={py0}}}", "-o", "font.size=14.0", "-e", sys.executable, str(Path(__file__).resolve()), "--hold", f"{duration:.1f}", "--state", state_path]
+           "-o", f"window.position={{x={px0}, y={py0}}}", "-o", "font.size=11.5", "-e", sys.executable, str(Path(__file__).resolve()), "--hold", f"{duration:.1f}", "--state", state_path]
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     wid, win_w, win_h = "", cols * 9, rows * 19
     if shutil.which("wmctrl", path=p_env):
@@ -360,14 +368,15 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
             if proc.poll() is not None:
                 break
             time.sleep(0.03)
-    px, py = max(0, (scr_w - win_w) // 2), max(28, (scr_h - win_h) // 2)
+    px, py = max(0, (scr_w - win_w) // 2), max(12, (scr_h - win_h) // 2)
     if wid and shutil.which("wmctrl", path=p_env):
         subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above,skip_taskbar,skip_pager"], env=env, check=False)
         subprocess.run(["wmctrl", "-i", "-r", wid, "-e", f"0,{px},{py},-1,-1"], env=env, check=False)
     if wid and shutil.which("xdotool", path=p_env):
         subprocess.run(["xdotool", "windowraise", wid], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     above_ok = bool(wid and shutil.which("xprop", path=p_env) and "_NET_WM_STATE_ABOVE" in (subprocess.run(["xprop", "-id", wid, "_NET_WM_STATE"], env=env, capture_output=True, text=True, check=False).stdout or ""))
-    rec = {"ok": bool(wid and proc.poll() is None), "pid": proc.pid, "wid": wid, "above": above_ok, "pos": [px, py], "size": [win_w, win_h], "sfx": sfx, "points": st["points"], "ts": int(time.time())}
+    fits_720p = bool((px + win_w) <= scr_w and (py + win_h) <= scr_h)
+    rec = {"ok": bool(wid and proc.poll() is None), "pid": proc.pid, "wid": wid, "above": above_ok, "fits_screen": fits_720p, "pos": [px, py], "size": [win_w, win_h], "sfx": sfx, "points": st["points"], "ts": int(time.time())}
     Path("/tmp/honeybot_pinball_card_last.json").write_text(json.dumps(rec) + "\n", encoding="utf-8")
     return rec
 
@@ -386,11 +395,15 @@ def main() -> int:
     ap.add_argument("--sfx", default="")
     ap.add_argument("--ingest-downloads", metavar="DIR", default="")
     ap.add_argument("--sparklines", action="store_true")
+    ap.add_argument("--sparklines-raw", metavar="DIR", default="")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     if args.ingest_downloads:
         ingest_freesound_downloads(Path(args.ingest_downloads))
         print("\n".join(summarize_sound_bank()))
+        return 0
+    if args.sparklines_raw:
+        print("\n".join(summarize_raw_audio_dir(Path(args.sparklines_raw))))
         return 0
     if args.sparklines:
         print("\n".join(summarize_sound_bank()))
