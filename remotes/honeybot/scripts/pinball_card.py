@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,24 @@ QUEST_DEFS = (
     ("chat_magic", "4. POP MAX", 150, "Type MAX, 911, JOURNAL, 418, or TAG ABC in YouTube Live chat"),
     ("drop_coin", "5. TIP COIN", 1000, "Drop a coin at MikeLev.in/tip to ring the studio bell!"),
 )
-QUEST_SFX = {"ball_in_play": "flipper", "ai_bumper": "ding", "loot_or_binge": "coin", "chat_magic": "ding", "drop_coin": "coin"}
+QUEST_SFX = {
+    "ball_in_play": "quest_1_show_up",
+    "ai_bumper": "quest_2_ai_bumper",
+    "loot_or_binge": "quest_3_brain_zip",
+    "chat_magic": "quest_4_pop_max",
+    "drop_coin": "quest_5_tip_coin",
+}
+QUEST_SFX_CANDIDATES = {
+    "quest_1_show_up": ("quest_1_show_up.wav", "quiet_arrive.wav", "pinball_flipper.wav"),
+    "quest_2_ai_bumper": ("quest_2_ai_bumper.wav", "pinball_bumper.wav", "ding.wav"),
+    "quest_3_brain_zip": ("quest_3_brain_zip.wav", "pinball_reel.wav", "pinball_flipper_l.wav", "pinball_flipper.wav"),
+    "quest_4_pop_max": ("quest_4_pop_max.wav", "pinball_flipper_r.wav", "pinball_flipper.wav"),
+    "quest_5_tip_coin": ("quest_5_tip_coin.wav", "coin.wav", "ding.wav"),
+    "coin": ("coin.wav", "ding.wav"),
+    "ding": ("ding.wav", "pinball_flipper.wav"),
+    "flipper": ("pinball_flipper.wav", "ding.wav"),
+}
+_CLI_PIPE_UA_RE = re.compile(r"^(?:curl|Wget|fetch\s+libfetch|sunpug-installer)/", re.IGNORECASE)
 BOX_OPEN = ("███████", "█     █", "█     █", "█     █", "███████")
 BOX_DONE = ("███████", "█ ███ █", "█ ███ █", "█ ███ █", "███████")
 FONT_5X5 = {
@@ -110,6 +128,45 @@ def unlock_quest(quest_key: str, actor_hash: str = "", player_tag: str = "", spo
     return newly, save_turn_state(st, state_path=state_path)
 
 
+def classify_pinball_wire_event(
+    clean_path: str, status_int: int, ua_str: str = "", is_pirate: bool = False,
+    valid_rag: str = None, term_src: str = None, term_badge: str = None,
+    valid_tip: str = None, referrer_str: str = "", is_bot: bool = False,
+) -> tuple[str | None, bool]:
+    st = int(status_int or 0)
+    if is_pirate or st < 200 or st >= 400:
+        return None, False
+    if valid_tip:
+        return "drop_coin", True
+    p = (clean_path or "").strip()
+    base_p = p.split("?", 1)[0]
+    is_cli = bool(_CLI_PIPE_UA_RE.search(ua_str or ""))
+    if 200 <= st < 300:
+        if base_p in ("/brain.zip", "/book.zip") and (not is_bot or is_cli):
+            return "loot_or_binge", True
+        if not is_bot and (base_p.startswith("/stories") or base_p.endswith("/podcast.xml") or (base_p.startswith("/audio/") and base_p.endswith(".mp3"))):
+            return "loot_or_binge", True
+        if valid_rag or "exauser" in (ua_str or "").lower():
+            return "ai_bumper", False
+        if term_src in ("src=rfc9110", "src=install") or term_badge == "🔍 CURL:AIRLOCK":
+            return "ai_bumper", True
+    ref_l = (referrer_str or "").lower()
+    if not is_bot and ("src=youtube" in p or "youtube.com" in ref_l or "youtu.be" in ref_l or base_p.rstrip("/") in ("/live", "/discord", "/patronage")):
+        return None, True
+    return None, False
+
+
+def should_display_in_spotlight(
+    turn_state: dict | None, actor_hash: str = "", quest_key: str | None = None,
+    valid_rag: str | None = None, bell_src: str | None = None, term_badge: str | None = None, now_ts: float | None = None,
+) -> tuple[bool, bool]:
+    hashes = (turn_state.get("actor_hashes") or ()) if isinstance(turn_state, dict) else ()
+    is_player = bool(actor_hash and actor_hash in hashes)
+    if not is_spotlight_active(turn_state, now_ts=now_ts):
+        return True, is_player
+    return bool(is_player or quest_key or valid_rag or bell_src or term_badge), is_player
+
+
 def render_pinball_card_plain(state: dict) -> str:
     unl = (state or {}).get("unlocked") or {"ball_in_play": 1}
     pts, tag = compute_quest_points(unl), (state or {}).get("player_tag") or "YOU"
@@ -148,10 +205,13 @@ def render_pinball_card_rich(state: dict, width: int = 102):
     return Panel(body, title="[bold #ffd700]🐠🕹️ A.I. FISHTANK PINBALL — BALL IN PLAY[/bold #ffd700]", subtitle=sub, border_style="bright_cyan", width=width, padding=(0, 1))
 
 
-def resolve_card_sfx(slot: str = "flipper") -> str | None:
+def resolve_card_sfx(slot: str = "quest_1_show_up") -> str | None:
+    key = (slot or "").strip().lower()
+    if key in ("", "none", "off", "silent"):
+        return None
     here = Path(__file__).resolve().parent
-    names = {"coin": ("coin.wav", "ding.wav"), "ding": ("ding.wav", "pinball_flipper.wav")}.get(slot, ("pinball_flipper.wav", "ding.wav"))
-    dirs = (Path("/home/mike/www/mikelev.in/assets/sounds"), here.parent / "assets" / "sounds", here.parents[2] / "assets" / "sounds")
+    names = QUEST_SFX_CANDIDATES.get(QUEST_SFX.get(key, key), ("pinball_flipper.wav", "ding.wav"))
+    dirs = (Path.home() / ".local" / "share" / "pipulate" / "sounds", Path("/home/mike/www/mikelev.in/assets/sounds"), here.parent / "assets" / "sounds", here.parents[2] / "assets" / "sounds")
     return next((str(d / n) for n in names for d in dirs if (d / n).is_file()), None)
 
 
@@ -170,19 +230,38 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
         return {"ok": True, "dry_run": True, "cols": cols, "rows": rows, "pos": [px0, py0], "sfx": sfx, "points": st["points"]}
     if os.path.exists(WEEBO_ACTIVE_PATH) and (time.time() - os.stat(WEEBO_ACTIVE_PATH).st_mtime) < 45.0:
         return {"ok": False, "deferred": "weebo_active"}
-    if sfx and os.environ.get("HONEYBOT_NO_AUDIO") != "1" and shutil.which("aplay", path=env.get("PATH")):
-        subprocess.Popen(["aplay", "-q", "-D", "default", sfx], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    alac = shutil.which("alacritty", path=env.get("PATH"))
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    p_env = env.get("PATH")
+    alac = shutil.which("alacritty", path=p_env)
     if not alac:
         return {"ok": False, "error": "no_alacritty"}
+    subprocess.run(["pkill", "-f", "alacritty.*honeybot_pinball_card"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if sfx and os.environ.get("HONEYBOT_NO_AUDIO") != "1" and shutil.which("aplay", path=p_env):
+        subprocess.Popen(["aplay", "-q", "-D", "default", sfx], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     cmd = [alac, "--title", "honeybot_pinball_card", "--class", "honeybot_pinball_card", "-o", 'window.decorations="None"',
            "-o", "window.opacity=0.96", "-o", 'colors.primary.background="#070d14"', "-o", f"window.dimensions={{columns={cols}, lines={rows}}}",
            "-o", f"window.position={{x={px0}, y={py0}}}", "-o", "font.size=14.0", "-e", sys.executable, str(Path(__file__).resolve()), "--hold", f"{duration:.1f}", "--state", state_path]
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    if shutil.which("wmctrl", path=env.get("PATH")):
-        time.sleep(0.35)
-        subprocess.run(["wmctrl", "-r", "honeybot_pinball_card", "-b", "add,above"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    return {"ok": True, "pid": proc.pid, "pos": [px0, py0], "sfx": sfx, "points": st["points"]}
+    wid, win_w, win_h = "", cols * 9, rows * 19
+    if shutil.which("wmctrl", path=p_env):
+        for _ in range(25):
+            rw = subprocess.run(["wmctrl", "-lG"], env=env, capture_output=True, text=True, check=False)
+            hit = next((ln.split() for ln in (rw.stdout or "").splitlines() if "honeybot_pinball_card" in ln), None)
+            if hit:
+                wid = hit[0]
+                if len(hit) >= 6 and hit[4].isdigit() and hit[5].isdigit():
+                    win_w, win_h = int(hit[4]), int(hit[5])
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.02)
+    px, py = max(0, (scr_w - win_w) // 2), max(28, (scr_h - win_h) // 2)
+    if wid and shutil.which("wmctrl", path=p_env):
+        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above,skip_taskbar,skip_pager"], env=env, check=False)
+        subprocess.run(["wmctrl", "-i", "-r", wid, "-e", f"0,{px},{py},-1,-1"], env=env, check=False)
+    if wid and shutil.which("xdotool", path=p_env):
+        subprocess.run(["xdotool", "windowraise", wid], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return {"ok": True, "pid": proc.pid, "wid": wid, "pos": [px, py], "sfx": sfx, "points": st["points"]}
 
 
 def main() -> int:
@@ -193,13 +272,14 @@ def main() -> int:
     ap.add_argument("--unlock", metavar="QUEST_KEY")
     ap.add_argument("--hold", type=float, default=0.0)
     ap.add_argument("--pop", type=float, nargs="?", const=10.0)
+    ap.add_argument("--sfx", default="")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     st = init_or_load_turn(args.state, reset=args.reset)
-    sfx = "flipper"
+    sfx = args.sfx or "quest_1_show_up"
     if args.unlock:
         _, st = unlock_quest(args.unlock, state_path=args.state)
-        sfx = QUEST_SFX.get(args.unlock, "ding")
+        sfx = args.sfx or QUEST_SFX.get(args.unlock, "quest_1_show_up")
     if args.pop is not None:
         print(json.dumps(pop_alacritty_card(args.state, duration=args.pop, sfx_slot=sfx, dry_run=args.dry_run)))
         return 0
