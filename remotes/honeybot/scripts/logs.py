@@ -47,6 +47,14 @@ import forest as _forest
 
 STAGE_STATE_PATH = "/tmp/honeybot_stage.json"
 STAGE_STATE_TTL_SECONDS = 900.0
+PINBALL_TURN_PATH = "/tmp/honeybot_pinball_turn.json"
+PINBALL_SPOTLIGHT_SEC = 120.0
+try:
+    import pinball_card as _pinball_card
+    from pinball_card import classify_pinball_wire_event, should_display_in_spotlight
+except Exception:
+    _pinball_card = None
+    classify_pinball_wire_event = should_display_in_spotlight = None
 BASE_APP_TITLE = _forest.BASE_APP_TITLE
 HUD_SUBTITLE_LEAD = _forest.HUD_SUBTITLE_LEAD
 FOUNDING_COHORT_GOAL = _forest.FOUNDING_COHORT_GOAL
@@ -1144,9 +1152,24 @@ class SonarApp(App):
         pk_seg = f" (Peak: {pk})" if pk > 0 else ""
         return f"{v} {v_word}{pk_seg} 👀 — {BASE_APP_TITLE}"
 
+    def _get_pinball_turn_state(self) -> dict:
+        if not _pinball_card or not os.path.exists(PINBALL_TURN_PATH):
+            return {}
+        try:
+            st_ns = os.stat(PINBALL_TURN_PATH).st_mtime_ns
+            if st_ns != getattr(self, "_pinball_turn_mtime_ns", None):
+                import json as _pjson
+                with open(PINBALL_TURN_PATH, "r", encoding="utf-8") as pf:
+                    self._pinball_turn_cache, self._pinball_turn_mtime_ns = _pjson.load(pf), st_ns
+        except Exception:
+            return {}
+        return getattr(self, "_pinball_turn_cache", None) or {}
+
     def get_sub_title(self):
         countdown = getattr(self, "countdown_str", "--:--")
-        return f"{HUD_SUBTITLE_LEAD} | Reset: {countdown}"
+        st = self._get_pinball_turn_state() if (getattr(self, "live_viewers", None) or 0) >= 2 else {}
+        spot = f"🎯 SPOTLIGHT ({int(st.get('points') or 100)} PTS) · " if (_pinball_card and _pinball_card.is_spotlight_active(st)) else ""
+        return f"{spot}{HUD_SUBTITLE_LEAD} | Reset: {countdown}"
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -2226,22 +2249,23 @@ class SonarApp(App):
     # -------------------------------------------------------------------------
     # Core Logic: IP Anonymization & Stream Parsing
     # -------------------------------------------------------------------------
-    def anonymize_ip(self, ip_str):
+    def compute_ip_actor_hash(self, ip_str) -> str:
+        s = str(ip_str or "").strip()
+        s = s[7:] if s.lower().startswith("::ffff:") else s
+        ok = (len(s.split(".")) == 4 and all(p.isdigit() for p in s.split("."))) or ":" in s
+        return hashlib.md5(f"{s}-{datetime.now().strftime('%Y-%m-%d')}-{_IP_TAG_SECRET}".encode()).hexdigest()[:4] if ok else ""
+
+    def anonymize_ip(self, ip_str, highlight_player: bool = False):
         try:
             s = str(ip_str or "").strip()
-            if s.lower().startswith("::ffff:"):
-                s = s[7:]
+            s = s[7:] if s.lower().startswith("::ffff:") else s
             parts = s.split('.')
-            if len(parts) == 4 and all(p.isdigit() for p in parts):
-                masked = f"{parts[0]}.{parts[1]}.*.*"
-            elif ":" in s:
-                v6 = [g for g in s.split(":") if g][:2]
-                masked = f"{':'.join(v6) or 'ipv6'}:*:*"
-            else:
+            masked = f"{parts[0]}.{parts[1]}.*.*" if (len(parts) == 4 and all(p.isdigit() for p in parts)) else (f"{':'.join([g for g in s.split(':') if g][:2]) or 'ipv6'}:*:*" if ":" in s else "")
+            h_dig = self.compute_ip_actor_hash(s) if masked else ""
+            if not h_dig:
                 return Text("unknown-ip", style="dim cyan")
-            salt = datetime.now().strftime("%Y-%m-%d")
-            hash_digest = hashlib.md5(f"{s}-{salt}-{_IP_TAG_SECRET}".encode()).hexdigest()[:4]
-            return Text.assemble((masked, "cyan"), " ", (f"[{hash_digest}]", "bold cyan"))
+            h_st = "bold black on #ffd700" if highlight_player else "bold cyan"
+            return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (f"[{h_dig}]", h_st))
         except Exception:
             return Text("unknown-ip", style="dim cyan")
 
@@ -2414,15 +2438,61 @@ class SonarApp(App):
                                         rf.flush()
                     except: pass
 
+                show_line, is_player_hit = self._handle_pinball_turn_hit(data)
+                if not show_line:
+                    continue
                 # Update Logs UI (defer TUI formatting during DOOM fire/scroll after DB + JSONL flush)
                 wait_ticks = 0
                 while (self._is_stage_frozen() or self._is_hud_scrolling()) and wait_ticks < 120:
                     time.sleep(0.08)
                     wait_ticks += 1
                 self.ua_counter[data['ua'].split('/')[0]] += 1
-                rich_text = self.format_log_line(data)
+                rich_text = self.format_log_line(data, is_player_hit=is_player_hit)
                 if hits > 1: rich_text = Text("\n") + rich_text
                 self.call_from_thread(self.write_log, rich_text)
+
+    def _handle_pinball_turn_hit(self, data: dict) -> tuple:
+        """Update Pinball Turn unlocks and evaluate Player Spotlight filter when >=2 viewers are live."""
+        ip_s = str(data.get("ip") or "")
+        if not _pinball_card or ip_s.startswith(("127.", "10.", "192.168.")) or (getattr(self, "live_viewers", None) or 0) < 2:
+            self._spotlight_banner_shown = False
+            return True, False
+        ts, st_code, ua_s = time.time(), int(data.get("status") or 0), data.get("ua") or ""
+        req_m, raw_p, _ = normalize_nginx_request(data.get("request") or "", st_code)
+        clean_p, _, _ = parse_tracking_dyes(raw_p)
+        is_pir = self.detect_pirate_probe(clean_p, st_code, ua_s, method_str=req_m)
+        rag_s, _ = self.detect_live_rag_agent(ua_s)
+        v_rag = rag_s if (rag_s and 200 <= st_code < 300 and clean_p.split("?", 1)[0] not in ("/robots.txt", "/favicon.ico")) else None
+        term_s, term_b = self.detect_terminal_action(clean_p, ua_s, data.get("host"), data.get("md"), status_code=st_code, is_pirate=is_pir)
+        tip_s, _ = self.detect_tip_action(clean_p, status_code=st_code, accept_str=data.get("accept") or "", is_pirate=is_pir)
+        v_tip = tip_s if (tip_s and self.is_verified_tip_intent(clean_p, status_code=st_code, ua_str=ua_s, referrer_str=data.get("referrer") or "", accept_str=data.get("accept") or "")) else None
+        q_key, enroll = classify_pinball_wire_event(
+            clean_p, st_code, ua_str=ua_s, is_pirate=is_pir, valid_rag=v_rag, term_src=term_s,
+            term_badge=term_b, valid_tip=v_tip, referrer_str=data.get("referrer") or "", is_bot=bool(self.detect_bot_token(ua_s)),
+        )
+        actor_h, turn_st = self.compute_ip_actor_hash(ip_s), self._get_pinball_turn_state()
+        if turn_st and (ts - float(turn_st.get("updated_at") or 0.0)) > 1800.0:
+            turn_st = _pinball_card.init_or_load_turn(reset=True, spotlight_sec=PINBALL_SPOTLIGHT_SEC)
+        if q_key or enroll:
+            m_t = re.search(r"(?:^|[?&])tag=([A-Za-z0-9]{2,6})", clean_p)
+            newly, turn_st = _pinball_card.unlock_quest(
+                q_key or "ball_in_play", actor_hash=(actor_h if enroll else ""),
+                player_tag=(m_t.group(1).upper() if m_t else ""), spotlight_sec=PINBALL_SPOTLIGHT_SEC,
+            )
+            self._pinball_turn_cache = turn_st
+            if newly and (ts - getattr(self, "_last_pinball_pop_ts", 0.0)) >= 8.0:
+                self._last_pinball_pop_ts = ts
+                sfx_arg = "none" if (v_tip or v_rag or term_s) else q_key
+                import subprocess as _sp
+                _sp.Popen([sys.executable, os.path.abspath(_pinball_card.__file__), "--pop", "9.0", "--sfx", sfx_arg], stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
+        spot_on = _pinball_card.is_spotlight_active(turn_st, now_ts=ts)
+        if spot_on and not getattr(self, "_spotlight_banner_shown", False):
+            self._spotlight_banner_shown = True
+            self.call_from_thread(self.write_log, Text("\n🎯 [PINBALL SPOTLIGHT ACTIVE] Filtering stream to YOUR hits & correlated AI bumpers...", style="bold #ffd700"))
+        elif not spot_on and getattr(self, "_spotlight_banner_shown", False):
+            self._spotlight_banner_shown = False
+            self.call_from_thread(self.write_log, Text("\n🌊 [FISHTANK FULL STREAM] Spotlight window complete — global wire resumed.", style="dim #38bdf8"))
+        return should_display_in_spotlight(turn_st, actor_hash=actor_h, quest_key=q_key, valid_rag=v_rag, bell_src=(v_tip or v_rag or term_s), term_badge=term_b, now_ts=ts)
 
     def write_log(self, text):
         """Write the Rich Text object directly to the RichLog widget (buffered during fire, Weebo, or HUD sweep)."""
@@ -2436,7 +2506,7 @@ class SonarApp(App):
         log = self.query_one(RichLog)
         log.write(text)
 
-    def format_log_line(self, data):
+    def format_log_line(self, data, is_player_hit: bool = False):
         status = int(data['status'])
         if 200 <= status < 300: status_style = "bold green"
         elif 300 <= status < 400: status_style = "bold white"
@@ -2452,7 +2522,7 @@ class SonarApp(App):
         if is_pirate:
             ip_display = Text(f"🏴‍☠️ {self.anonymize_ip(data['ip']).plain}", style="bold bright_white on #8b0000")
         else:
-            ip_display = self.anonymize_ip(data['ip'])
+            ip_display = self.anonymize_ip(data['ip'], highlight_player=is_player_hit)
 
         is_spoof = self.is_spoofed_bot(data.get('ip'), ua)
         is_verified = self.is_verified_bot(data.get('sig'))
@@ -2503,6 +2573,14 @@ class SonarApp(App):
             text.append("[🫖 418:RICKROLLED] ", style="bold black on #ffb300")
         elif is_pirate and status in (301, 302, 307, 308):
             text.append("[↪ HTTP->418] ", style="bold #ffd700 on #5a0000")
+        if is_player_hit:
+            text.append("[🎯 YOU] ", style="bold black on #ffd700")
+        base_clean_p = path.split("?", 1)[0]
+        if not is_pirate and 200 <= status < 300:
+            if base_clean_p in ("/brain.zip", "/book.zip"):
+                text.append("[📦 BRAIN.ZIP] ", style="bold black on #34d399")
+            elif not bot_token and (base_clean_p.startswith("/stories") or base_clean_p.endswith("/podcast.xml") or (base_clean_p.startswith("/audio/") and base_clean_p.endswith(".mp3"))):
+                text.append("[🎧 AUDIO:BINGE] ", style="bold black on #38bdf8")
         if data.get('md') == '1':
             text.append("[RFC9110:MD] ", style="bold black on green")
         if term_badge:
