@@ -48,13 +48,34 @@ import forest as _forest
 STAGE_STATE_PATH = "/tmp/honeybot_stage.json"
 STAGE_STATE_TTL_SECONDS = 900.0
 PINBALL_TURN_PATH = "/tmp/honeybot_pinball_turn.json"
-PINBALL_SPOTLIGHT_SEC = 120.0
+PINBALL_SPOTLIGHT_SEC = 28.0
+PINBALL_IDLE_RESET_SEC = 600.0
 try:
     import pinball_card as _pinball_card
     from pinball_card import classify_pinball_wire_event, should_display_in_spotlight
+    _PINBALL_CARD_MTIME = os.stat(_pinball_card.__file__).st_mtime
 except Exception:
     _pinball_card = None
     classify_pinball_wire_event = should_display_in_spotlight = None
+    _PINBALL_CARD_MTIME = None
+
+
+def _reload_pinball_card_if_needed() -> bool:
+    """Hot-reload pinball_card.py on mtime change so scp updates apply without ytreboot."""
+    global _pinball_card, classify_pinball_wire_event, should_display_in_spotlight, _PINBALL_CARD_MTIME
+    if not _pinball_card or not getattr(_pinball_card, "__file__", None):
+        return False
+    try:
+        cur_m = os.stat(_pinball_card.__file__).st_mtime
+        if cur_m == _PINBALL_CARD_MTIME:
+            return False
+        _pinball_card = importlib.reload(_pinball_card)
+        classify_pinball_wire_event = _pinball_card.classify_pinball_wire_event
+        should_display_in_spotlight = _pinball_card.should_display_in_spotlight
+        _PINBALL_CARD_MTIME = cur_m
+        return True
+    except Exception:
+        return False
 BASE_APP_TITLE = _forest.BASE_APP_TITLE
 HUD_SUBTITLE_LEAD = _forest.HUD_SUBTITLE_LEAD
 FOUNDING_COHORT_GOAL = _forest.FOUNDING_COHORT_GOAL
@@ -1822,26 +1843,62 @@ class SonarApp(App):
         lbl = f"#{sku}" if sku.isdigit() else sku.upper()[:16]
         return f"tip:{sku.lower()}", f"🪙 {kind}:{lbl}"
 
-    def is_verified_tip_intent(self, clean_path, status_code=302, ua_str="", referrer_str="", accept_str=""):
-        """True for referred human clicks (?src=/Referer/?tag=) and explicit Live-RAG/CLI JSON tests; False for crawlers & prefetchers."""
+    def _is_tip_subnet_sweep(self, ip_str: str, sku_key: str, record: bool = True) -> bool:
+        v4 = str(ip_str or "").strip().removeprefix("::ffff:").split(".")
+        if len(v4) != 4 or not all(p.isdigit() for p in v4):
+            return False
+        net16, now_ts = f"{v4[0]}.{v4[1]}", time.time()
+        ring = getattr(self, "_tip_subnet_ring", None)
+        if ring is None:
+            ring = {}
+            self._tip_subnet_ring = ring
+        bucket = {k: t for k, t in (ring.get(net16) or {}).items() if (now_ts - t) <= 300.0}
+        if record and sku_key:
+            bucket[sku_key] = now_ts
+        if bucket:
+            ring[net16] = bucket
+        elif net16 in ring:
+            ring.pop(net16, None)
+        return len(bucket) >= 2
+
+    def is_verified_tip_intent(self, clean_path, status_code=302, ua_str="", referrer_str="", accept_str="", ip_str="", record_sweep=True):
+        """True for live human tips (bare /tip, ?src=/YouTube/?tag=, or active Story-Time SKU); False for archive crawlers."""
         wants_json = "application/json" in (accept_str or "").lower()
         rag_src, _ = self.detect_live_rag_agent(ua_str)
         if rag_src:
             return wants_json
-        has_tag = bool(re.search(r"(?:^|[?&])tag=[A-Za-z0-9]{1,6}(?:$|[&])", clean_path or ""))
+        raw_p = (clean_path or "").strip()
+        has_tag = bool(re.search(r"(?:^|[?&])tag=[A-Za-z0-9]{1,6}(?:$|[&])", raw_p))
         if _CLI_PIPE_UA_RE.search(ua_str or ""):
             return bool(wants_json or has_tag)
         if self.detect_bot_token(ua_str) or (db and hasattr(db, "is_likely_human_ua") and not db.is_likely_human_ua(ua_str)):
             return False
+        base_p = raw_p.split("?", 1)[0].rstrip("/") or "/"
+        if ip_str and self._is_tip_subnet_sweep(ip_str, raw_p[:48], record=record_sweep):
+            return False
         if wants_json or has_tag:
             return True
-        ref = (referrer_str or "").strip()
-        if ref and ref != "-" and ref.lower().startswith(("https://", "http://")):
+        _, src_dye, is_paid = parse_tracking_dyes(raw_p)
+        ref_l = (referrer_str or "").strip().lower()
+        if src_dye in _SOCIAL_REF_DYES or is_paid or "youtube.com" in ref_l or "youtu.be" in ref_l:
             return True
-        _, src_dye, is_paid = parse_tracking_dyes(clean_path or "")
-        return bool(src_dye in _SOCIAL_REF_DYES or is_paid)
+        if "/tip" in ref_l:
+            return False
+        if base_p == "/tip":
+            return True
+        if not ref_l.startswith(("https://", "http://")):
+            return False
+        m_id = re.search(r"^/tip/(\d+)/?$|(?:^|[?&])ref=(\d+)", raw_p)
+        if not m_id:
+            return True
+        aid = int(m_id.group(1) or m_id.group(2))
+        cur_jb, _ = resolve_active_story_ticker_meta(getattr(self, "stage_payload", None))
+        live_ids = set((getattr(self, "jukebox_ids", None) or _local_playable_jukebox_ids())[:5])
+        if cur_jb > 0:
+            live_ids.add(cur_jb)
+        return (not live_ids) or (aid in live_ids)
 
-    def evaluate_live_alert(self, clean_path, status_int, ua_str="", host_str="mikelev.in", md_flag="0", is_pirate=False, referrer_str="", accept_str=""):
+    def evaluate_live_alert(self, clean_path, status_int, ua_str="", host_str="mikelev.in", md_flag="0", is_pirate=False, referrer_str="", accept_str="", ip_str=""):
         """Return (ref_src, bell_src) for verified human social clicks, live RAG fetches, and Stage-2 CLI actions."""
         if is_pirate or _STATIC_SUBRESOURCE_RE.search(clean_path or ""):
             return None, None
@@ -1867,7 +1924,7 @@ class SonarApp(App):
         )
         tip_src, _ = self.detect_tip_action(clean_path, status_code=st, accept_str=accept_str, is_pirate=is_pirate)
         valid_tip = tip_src if (tip_src and self.is_verified_tip_intent(
-            clean_path, status_code=st, ua_str=ua_str, referrer_str=referrer_str, accept_str=accept_str
+            clean_path, status_code=st, ua_str=ua_str, referrer_str=referrer_str, accept_str=accept_str, ip_str=ip_str
         )) else None
         bell_src = valid_tip or valid_rag or term_src
         if bell_src and not ref_src:
@@ -2396,6 +2453,7 @@ class SonarApp(App):
                                 is_pirate=is_pirate_req,
                                 referrer_str=raw_ref or '',
                                 accept_str=data.get('accept') or '',
+                                ip_str=data.get('ip') or '',
                             )
                             if bell_src:
                                 last_ding = getattr(self, '_last_rag_ding_ts', 0.0)
@@ -2590,7 +2648,7 @@ class SonarApp(App):
         )
         if tip_badge:
             if self.is_verified_tip_intent(
-                path, status_code=status, ua_str=ua, referrer_str=data.get('referrer') or '', accept_str=data.get('accept') or ''
+                path, status_code=status, ua_str=ua, referrer_str=data.get('referrer') or '', accept_str=data.get('accept') or '', ip_str=data.get('ip') or '', record_sweep=False
             ):
                 text.append(f"[{tip_badge}] ", style="bold black on #ffd700")
             else:
