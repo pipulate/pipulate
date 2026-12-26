@@ -963,7 +963,7 @@ _DIFF_HUNK_SYM_RE = re.compile(
     r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[ \t]*(?:(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_]\w*)|([A-Z_][A-Z0-9_]{2,})[ \t]*=)"
 )
 _COMPILE_LOG_START_RE = re.compile(
-    r"^[ \t]*(?:⚠️  TINY PROMPT ALERT \(|📊 Stats block |🗺️  Codex Mapping Coverage:|✅ Topological Integrity Verified:|⚠️  TOPOLOGICAL INTEGRITY ALERT \()"
+    r"^[ \t]*(?:⚠️  TINY PROMPT ALERT \(|📊 Compile Pulse:|📊 Stats block |🗺️  Codex Mapping Coverage:|✅ Topological Integrity Verified:|⚠️  TOPOLOGICAL INTEGRITY ALERT \()"
 )
 _COMPILE_LOG_END_RE = re.compile(
     r"^[ \t]*(?:📦 Canonical QA archive written to |🗂️  Rotated archive snapshot:\s*(\S+)|Output written to '|Markdown output copied to clipboard|✨ Markdown output routed to SSH Bridge|🧱 LOCAL-LANE EGRESS FENCE:)"
@@ -2877,6 +2877,126 @@ def update_stats_in_place():
         logger.print(f"Warning: Failed to update stats block: {e}")
 
 
+ARCHIVE_PULSE_CACHE_FILE = CONFIG_DIR / "archive_pulse.json"
+ARCHIVE_PULSE_TTL_SECONDS = 900
+_ARCHIVE_SPARK_GLYPHS = "▁▂▃▄▅▆▇█"
+_ARCHIVE_PULSE_SQL = (
+    "WITH z AS (SELECT id FROM paths WHERE value IN ('/brain.zip','/book.zip','/qamy.ai.zip','/archive.zip') "
+    "OR value LIKE '/brain.zip?%' OR value LIKE '/book.zip?%' OR value LIKE '/qamy.ai.zip?%' OR value LIKE '/archive.zip?%') "
+    "SELECT 'ALL', COALESCE(SUM(l.count),0), COUNT(DISTINCT l.ip_id) FROM daily_logs l JOIN z ON l.path_id=z.id JOIN ips i ON l.ip_id=i.id "
+    "WHERE l.status BETWEEN 200 AND 299 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' "
+    "UNION ALL SELECT '14D', COALESCE(SUM(l.count),0), COUNT(DISTINCT l.ip_id) FROM daily_logs l JOIN z ON l.path_id=z.id JOIN ips i ON l.ip_id=i.id "
+    "WHERE l.date>=date('now','localtime','-13 days') AND l.status BETWEEN 200 AND 299 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' "
+    "UNION ALL SELECT l.date, SUM(l.count), COUNT(DISTINCT l.ip_id) FROM daily_logs l JOIN z ON l.path_id=z.id JOIN ips i ON l.ip_id=i.id "
+    "WHERE l.date>=date('now','localtime','-22 days') AND l.status BETWEEN 200 AND 299 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' "
+    "GROUP BY l.date ORDER BY 1;"
+)
+
+
+def compute_archive_bollinger_pulse(
+    daily_map: Dict[str, Tuple[int, int]], total_dl: int = 0, total_ips: int = 0,
+    dl_14: Optional[int] = None, ips_14: Optional[int] = None, today_iso: Optional[str] = None,
+) -> Dict[str, object]:
+    """Compute 14d unique-IP sparkline, OLS slope, and 20d Bollinger-band z-score for archive downloads."""
+    from datetime import date, timedelta
+    today_d = date.fromisoformat(today_iso) if today_iso else date.today()
+    closed_dates = [(today_d - timedelta(days=k)).isoformat() for k in range(20, 0, -1)]
+    closed_ips = [int((daily_map.get(ds) or (0, 0))[1]) for ds in closed_dates]
+    today_s = today_d.isoformat()
+    today_dl, today_ips = (int(x) for x in (daily_map.get(today_s) or (0, 0)))
+    spark_dates = closed_dates[-13:] + [today_s]
+    spark_dl = [int((daily_map.get(ds) or (0, 0))[0]) for ds in spark_dates]
+    spark_ips = [int((daily_map.get(ds) or (0, 0))[1]) for ds in spark_dates]
+    hi = max(spark_ips) if spark_ips else 0
+    spark = "".join("▁" if v <= 0 else _ARCHIVE_SPARK_GLYPHS[min(7, max(1, int(round((v / hi) * 7))))] for v in spark_ips) if hi > 0 else ("▁" * 14)
+    reg_seq = (closed_ips[-13:] + [today_ips]) if today_ips > closed_ips[-1] else closed_ips[-14:]
+    n_r, xm = len(reg_seq), (len(reg_seq) - 1) / 2.0
+    ym, denom = (sum(reg_seq) / n_r if n_r else 0.0), sum((i - xm) ** 2 for i in range(n_r))
+    slope = (sum((i - xm) * (reg_seq[i] - ym) for i in range(n_r)) / denom) if denom > 0 else 0.0
+    mean_20 = sum(closed_ips) / 20.0
+    std_20 = (sum((v - mean_20) ** 2 for v in closed_ips) / 20.0) ** 0.5
+    upper_2s, obs_ips = mean_20 + (2.0 * std_20), max(today_ips, closed_ips[-1])
+    z_val = ((obs_ips - mean_20) / std_20) if std_20 > 1e-6 else (2.5 if obs_ips > mean_20 else 0.0)
+    regime = "BREAKOUT >=+2σ" if z_val >= 2.0 else ("UPPER-BAND" if z_val >= 1.25 else ("QUIET <=-1.25σ" if z_val <= -1.25 else "IN-BAND"))
+    return {
+        "ok": bool(daily_map or total_dl or total_ips), "total_dl": max(int(total_dl), sum(spark_dl)),
+        "total_ips": max(int(total_ips), max(spark_ips, default=0)), "dl_14": int(sum(spark_dl) if dl_14 is None else dl_14),
+        "ips_14": int(sum(spark_ips) if ips_14 is None else ips_14), "today_dl": today_dl, "today_ips": today_ips,
+        "spark": spark, "slope": round(slope, 2), "mean_20": round(mean_20, 2), "std_20": round(std_20, 2),
+        "upper_2s": round(upper_2s, 2), "z_score": round(z_val, 2), "regime": regime,
+    }
+
+
+def fetch_archive_bollinger_pulse(ttl_sec: int = ARCHIVE_PULSE_TTL_SECONDS) -> Dict[str, object]:
+    """Fetch 15m-cached Honeybot archive download / unique-IP Bollinger pulse; fail-soft offline."""
+    import shlex
+    import time as _time
+    cached = json.loads(ARCHIVE_PULSE_CACHE_FILE.read_text(encoding="utf-8")) if ARCHIVE_PULSE_CACHE_FILE.is_file() else {}
+    cached = cached if isinstance(cached, dict) else {}
+    now, wire_on = _time.time(), _is_honeybot_wire_configured()
+    if (not wire_on or (0 <= (now - float(cached.get("attempted_epoch") or 0.0)) < ttl_sec)) and isinstance(cached.get("daily_map"), dict):
+        dm_c = {k: (int(v[0]), int(v[1])) for k, v in cached["daily_map"].items() if isinstance(v, (list, tuple)) and len(v) >= 2}
+        return compute_archive_bollinger_pulse(dm_c, int(cached.get("total_dl") or 0), int(cached.get("total_ips") or 0), cached.get("dl_14"), cached.get("ips_14"))
+    if not wire_on:
+        return {}
+    host = os.environ.get("PIPULATE_HONEYBOT_HOST", HONEYBOT_SSH_HOST).strip() or HONEYBOT_SSH_HOST
+    mux, daily_map, all_dl, all_ips, d14_dl, d14_ips, ok = f"/tmp/pipulate-hb-mux-{getattr(os, 'getuid', lambda: 0)()}", {}, 0, 0, None, None, False
+    try:
+        res = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "ControlMaster=auto", "-o", f"ControlPath={mux}",
+             "-o", "ControlPersist=300", host, f"sqlite3 {HONEYBOT_DB_PATH} {shlex.quote(_ARCHIVE_PULSE_SQL)}"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=4, check=False,
+        )
+        if res.returncode == 0:
+            ok = True
+            for ln in (res.stdout or "").splitlines():
+                pts = [p.strip() for p in ln.split("|")]
+                if len(pts) == 3 and pts[1].isdigit() and pts[2].isdigit():
+                    if pts[0] == "ALL": all_dl, all_ips = int(pts[1]), int(pts[2])
+                    elif pts[0] == "14D": d14_dl, d14_ips = int(pts[1]), int(pts[2])
+                    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", pts[0]): daily_map[pts[0]] = (int(pts[1]), int(pts[2]))
+    except Exception:
+        ok = False
+    saved = ({**cached, "attempted_epoch": now} if (not ok and isinstance(cached.get("daily_map"), dict)) else
+             {"ok": ok, "fetched_epoch": now if ok else 0, "attempted_epoch": now, "total_dl": all_dl, "total_ips": all_ips,
+              "dl_14": d14_dl, "ips_14": d14_ips, "daily_map": {k: [v[0], v[1]] for k, v in daily_map.items()}})
+    try:
+        ARCHIVE_PULSE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        ARCHIVE_PULSE_CACHE_FILE.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    dm_out = {k: (int(v[0]), int(v[1])) for k, v in (saved.get("daily_map") or {}).items() if isinstance(v, (list, tuple)) and len(v) >= 2}
+    return compute_archive_bollinger_pulse(dm_out, int(saved.get("total_dl") or 0), int(saved.get("total_ips") or 0), saved.get("dl_14"), saved.get("ips_14")) if (saved.get("ok") or dm_out) else {}
+
+
+def format_compile_pulse_line(article_count: int, recent_7d: int, pulse: Optional[Dict[str, object]] = None) -> str:
+    """Format the 1-line every-compile Corpus + Archive Bollinger Inflection gauge."""
+    head = f"📊 Compile Pulse: {int(article_count):,} articles (+{int(recent_7d)} 7d)"
+    if not pulse or not pulse.get("ok"):
+        return head
+    return (
+        f"{head} | 📦 brain.zip: {int(pulse['total_dl']):,} dl / {int(pulse['total_ips']):,} IPs "
+        f"(14d {int(pulse['dl_14'])}/{int(pulse['ips_14'])}, today {int(pulse['today_ips'])}) "
+        f"{pulse['spark']} {float(pulse['slope']):+.2f}/d | "
+        f"BB20 μ={float(pulse['mean_20']):.1f} 2σ={float(pulse['upper_2s']):.1f} z={float(pulse['z_score']):+.1f}σ [{pulse['regime']}]"
+    )
+
+
+def emit_compile_pulse_line(quiet: bool = False) -> str:
+    """Print & capture the every-compile Corpus + Archive Bollinger KPI line without dirtying foo_files.py."""
+    try:
+        from datetime import date, timedelta
+        pdir = os.path.expanduser(((load_targets() or {}).get("1") or {}).get("path") or _resolve_default_posts_dir())
+        pdir = pdir if os.path.isdir(pdir) else _resolve_default_posts_dir()
+        posts = [f for f in os.listdir(pdir) if f.endswith(".md") and f[:4].isdigit()] if os.path.isdir(pdir) else []
+        cutoff = (date.today() - timedelta(days=7)).isoformat()
+        line = format_compile_pulse_line(len(posts), sum(1 for f in posts if f[:10] >= cutoff), fetch_archive_bollinger_pulse())
+        (logger.note if quiet else logger.print)(line)
+        return line
+    except Exception:
+        return ""
+
+
 def update_agents_md_in_place():
     """# § THE GENERATED-NOT-AUTHORED RULE: splice CRC-sealed workspace_tree art into AGENTS.md when changed."""
     agents_path = os.path.join(REPO_ROOT, "AGENTS.md")
@@ -3581,6 +3701,7 @@ def main():
         )
     update_stats_in_place()
     update_paintbox_in_place()
+    emit_compile_pulse_line(quiet=args.quiet)
     update_agents_md_in_place()
     update_readme_md_in_place()
     files_to_process = parse_file_list_from_config(args.chop, format_kwargs)
