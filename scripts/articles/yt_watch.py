@@ -496,7 +496,8 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
 
 
 def sync_honeybot_pinball_turn(
-    event: str, player_tag: str = "", chat_kind: str = "", pop_card: bool = True, dry_run: bool = False
+    event: str, player_tag: str = "", chat_kind: str = "", pop_card: bool = True,
+    greet_fired: bool = False, dry_run: bool = False,
 ) -> dict:
     """Sync Pinball Turn arrival, ground-state Spotlight relax, or chat quest/tag unlocks to Honeybot."""
     ev = (event or "").strip().lower()
@@ -507,21 +508,23 @@ def sync_honeybot_pinball_turn(
     if ev == "ground":
         rmt_cmd = f"{pc_rmt} --relax >/dev/null 2>&1"
     elif ev == "arrive":
-        delayed_sec = 0.0 if pop_card else 18.5
+        wait_stage = bool(greet_fired or (not pop_card))
+        delayed_sec = 2.0 if not pop_card else (0.8 if greet_fired else 0.0)
+        wait_cap = 30 if not pop_card else 22
         rmt_cmd = (
-            f"{pc_rmt} --reset{tag_flag} --pop 9.5 --sfx auto_arrive >/dev/null 2>&1"
-            if pop_card
-            else f"{pc_rmt} --reset{tag_flag} >/dev/null 2>&1; (sleep 18.5 && {pc_rmt} --pop 9.5 --sfx quest_1_show_up) >/dev/null 2>&1 &"
+            f"{pc_rmt} --reset{tag_flag} >/dev/null 2>&1; (sleep {delayed_sec:g} && {pc_rmt} --pop 9.5 --wait-clear {wait_cap} --sfx quest_1_show_up) >/dev/null 2>&1 &"
+            if wait_stage
+            else f"{pc_rmt} --reset{tag_flag} --pop 9.5 --wait-clear 16 --sfx auto_arrive >/dev/null 2>&1"
         )
     elif ev == "chat":
         ck = (chat_kind or "").strip().lower()
         if ck in ("pinball", "tag"):
-            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --sfx {'flipper' if ck == 'pinball' else 'quest_4_pop_max'} >/dev/null 2>&1"
+            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --wait-clear 16 --sfx {'flipper' if ck == 'pinball' else 'quest_4_pop_max'} >/dev/null 2>&1"
         elif ck == "max":
-            delayed_sec = 18.5
-            rmt_cmd = f"{pc_rmt}{tag_flag} >/dev/null 2>&1; (sleep 18.5 && {pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --pop-if-new --sfx quest_4_pop_max) >/dev/null 2>&1 &"
+            delayed_sec = 2.5
+            rmt_cmd = f"{pc_rmt}{tag_flag} >/dev/null 2>&1; (sleep 2.5 && {pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --pop-if-new --wait-clear 25 --sfx quest_4_pop_max) >/dev/null 2>&1 &"
         elif ck in ("jukebox", "restart"):
-            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 8.5 --pop-if-new >/dev/null 2>&1"
+            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 8.5 --pop-if-new --wait-clear 16 >/dev/null 2>&1"
         else:
             rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} >/dev/null 2>&1"
     else:
@@ -2815,7 +2818,7 @@ def run_youtube_watch(
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
         if should_roll_skinner_headroom(prev_viewers, state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"]):
             max_pop0 = bool(_trigger_ytwatch_weebo(cur_viewers=state["concurrent_viewers"]))
-            sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop0))
+            sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop0), greet_fired=bool(greet_res.get("fired")))
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
         drop_ph0 = _resolve_drop_phase(str(persisted.get("hb_stage_article") or ""))
         _play_honeybot_stream_chime("down", enabled=ding)
@@ -2939,7 +2942,7 @@ def run_youtube_watch(
                     print(f"[{_ytlog_ts()}] ⚡ [FAST VIEWER +{fast_v - prev_viewers}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
                     if should_roll_skinner_headroom(prev_viewers, fast_v, _resolve_yt_clear_max(clear_max), True):
                         max_pop_f = bool(_trigger_ytwatch_weebo(cur_viewers=fast_v))
-                        sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_f))
+                        sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_f), greet_fired=bool(greet_res.get("fired")))
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
                     drop_ph = _resolve_drop_phase(hb_stage_article)
@@ -3024,7 +3027,7 @@ def run_youtube_watch(
                 print(f"[{_ytlog_ts()}] 📈 [VIEWER +{viewers - prev_viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
                 if should_roll_skinner_headroom(prev_viewers, viewers, _resolve_yt_clear_max(clear_max), state["is_live"]):
                     max_pop_p = bool(_trigger_ytwatch_weebo(cur_viewers=viewers))
-                    sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_p))
+                    sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_p), greet_fired=bool(greet_res.get("fired")))
             elif viewers < prev_viewers:
                 last_activity_ts = now
                 drop_ph = _resolve_drop_phase(hb_stage_article) if state["is_live"] else ""
