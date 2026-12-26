@@ -290,8 +290,16 @@ def resolve_arcade_leader_card(lb_payload: dict = None, today_s: str = "") -> st
     tag = re.sub(r"[^A-Z0-9]", "", str(ldr.get("tag") or "PLY").upper())[:3] or "PLY"
     return f"#1 {tag} {int(ldr['pts'])} PTS"
 
-def format_arcade_bar(lb_payload: dict = None, width: int = 180, today_s: str = "") -> Text:
-    """Render the 1-row Ready Player One high-score scoreboard strip."""
+def format_arcade_bar(lb_payload: dict = None, width: int = 180, today_s: str = "", sticky_note: str = "", sticky_live: bool = False) -> Text:
+    """Render the 1-row scoreboard strip beneath #ticker_bar (or live/sticky Pinball Spotlight cue)."""
+    if sticky_note:
+        parts = ([(" 🎯 SPOTLIGHT LIVE ", "bold black on #ffd700"), (f" {sticky_note} ", "bold #ffd700")] if sticky_live
+                 else [(" 📌 PINBALL ", "bold black on #38bdf8"), (f" {sticky_note} ", "bold #e2e8f0")])
+        if int(width or 180) >= 128:
+            parts.extend([("│ ", "dim #475569"), ("🕹️ Play: " if sticky_live else "🕹️ Next Ball: ", "bold #ffd700"), ("MikeLev.in/brain.zip · Chat: PINBALL · MAX · 911 ", "bold #7ee787")])
+        txt = Text.assemble(*parts)
+        txt.no_wrap, txt.overflow = True, "crop"
+        return txt
     day = today_s or datetime.now().strftime("%Y-%m-%d")
     d_top = [r for r in ((lb_payload or {}).get("daily_top") or []) if isinstance(r, dict) and int(r.get("pts") or 0) > 0] if (isinstance(lb_payload, dict) and lb_payload.get("day") == day) else []
     mult = max(1, int((lb_payload or {}).get("sawtooth_mult") or 1)) if isinstance(lb_payload, dict) else 1
@@ -302,7 +310,7 @@ def format_arcade_bar(lb_payload: dict = None, width: int = 180, today_s: str = 
     if not d_top:
         parts.extend([("│ ", "dim #475569"), ("CABINET OPEN — Claim #1!", "bold #38bdf8")])
     if int(width or 180) >= 120:
-        parts.extend([(" │ ", "dim #475569"), (f"🪚 SAW x{mult}", "bold #ffae42" if mult > 1 else "#94a3b8"), (" │ Chat: ", "#94a3b8"), ("Story # · 911 · 418 · TAG ABC ", "bold #7ee787")])
+        parts.extend([(" │ ", "dim #475569"), (f"🪚 SAW x{mult}", "bold #ffae42" if mult > 1 else "#94a3b8"), (" │ Chat: ", "#94a3b8"), ("PINBALL · Story # · 911 · 418 · TAG ABC ", "bold #7ee787")])
     txt = Text.assemble(*parts)
     txt.no_wrap, txt.overflow = True, "crop"
     return txt
@@ -459,9 +467,9 @@ def _center_led_rows(card_str: str, width: int):
 def _classify_card_fire(card_text: str) -> str:
     """Return 'dramatic', 'subtle', or 'none' for a 5-row LED billboard card."""
     up = (card_text or "").upper()
-    if up.startswith("#1 ") or any(k in up for k in ("BURN", "FIRE", "ASH", "HIGH SCORE")):
+    if up.startswith("#1 ") or any(k in up for k in ("BURN", "FIRE", "ASH", "HIGH SCORE", "SPOTLIGHT", "UNLOCKED")):
         return "dramatic"
-    if any(k in up for k in ("TAKE CONTROL", "SUMMON", "CHAT SUMMONS", "MIKE")):
+    if any(k in up for k in ("TAKE CONTROL", "SUMMON", "CHAT SUMMONS", "FULL WIRE", "MIKE")):
         if "MIKELEV" not in up:
             return "subtle"
     return "none"
@@ -1342,9 +1350,17 @@ class SonarApp(App):
     def refresh_arcade_bar(self, width: int = None) -> None:
         w = int(width or getattr(self.size, "width", 0) or shutil.get_terminal_size((180, 48)).columns)
         try:
-            self.query_one("#arcade_bar", Static).update(format_arcade_bar(getattr(self, "lb_payload", None), w))
+            self.query_one("#arcade_bar", Static).update(format_arcade_bar(
+                getattr(self, "lb_payload", None), w,
+                sticky_note=getattr(self, "_arcade_sticky_note", ""),
+                sticky_live=bool(getattr(self, "_arcade_sticky_live", False)),
+            ))
         except Exception:
             pass
+
+    def _set_pinball_ticker_flash(self, cards_raw: str, hold_sec: float = 9.0) -> None:
+        self._pinball_ticker_override = (time.time() + float(hold_sec), str(cards_raw or "").strip())
+        self._reload_ticker_source(force=True)
 
     def _sync_leaderboard_from_file(self, init_only: bool = False) -> bool:
         """Poll /tmp/honeybot_leaderboard.json in O(1) by st_mtime_ns; snap #ticker_bar to crown on leader change."""
@@ -1547,7 +1563,10 @@ class SonarApp(App):
             st_mtime, st_ns = (st_stat.st_mtime, st_stat.st_mtime_ns) if st_stat else (-1.0, -1)
         except OSError:
             st_mtime, st_ns = -1.0, -1
-        story_sig = resolve_active_story_ticker_meta(getattr(self, "stage_payload", None)) if st_ns <= 0 else None
+        ov_until, ov_raw = getattr(self, "_pinball_ticker_override", (0.0, ""))
+        ov_active = ov_raw if (st_ns <= 0 and ov_until > time.time()) else ""
+        base_story = resolve_active_story_ticker_meta(getattr(self, "stage_payload", None)) if st_ns <= 0 else None
+        story_sig = (base_story, ov_active) if st_ns <= 0 else None
         if not force and st_ns == getattr(self, "ticker_mtime_ns", -1) and (st_ns > 0 or story_sig == getattr(self, "ticker_story_sig", None)):
             return
         self.ticker_mtime, self.ticker_mtime_ns, self.ticker_story_sig = st_mtime, st_ns, story_sig
@@ -1563,8 +1582,11 @@ class SonarApp(App):
             self._sync_leaderboard_from_file(init_only=True)
         crown = getattr(self, "lb_leader_card", "")
         if not raw:
-            jb_i, jb_tag = story_sig or resolve_active_story_ticker_meta(getattr(self, "stage_payload", None))
-            raw = build_jukebox_ticker_message(jb_idx=jb_i, ticker_tag=jb_tag, leader_card=crown)
+            if ov_active:
+                raw = ov_active
+            else:
+                jb_i, jb_tag = base_story or resolve_active_story_ticker_meta(getattr(self, "stage_payload", None))
+                raw = build_jukebox_ticker_message(jb_idx=jb_i, ticker_tag=jb_tag, leader_card=crown)
         mode = "billboard"
         up = raw.upper()
         if up.startswith(("SMALL:", "1ROW:")):
@@ -2190,6 +2212,8 @@ class SonarApp(App):
             self.title = new_title
         self.sub_title = self.get_sub_title() # Trigger header update
         self.refresh_chat_sliver()
+        _reload_pinball_card_if_needed()
+        self._sync_spotlight_hud()
 
     def _trigger_hud_bottom_bump(self, target: str, active_table: DataTable, max_y: int):
         """Highlight the active HUD header/table, flash its flipper border, and thwack its stereo flipper WAV."""
@@ -2509,48 +2533,83 @@ class SonarApp(App):
                 if hits > 1: rich_text = Text("\n") + rich_text
                 self.call_from_thread(self.write_log, rich_text)
 
+    def _sync_spotlight_hud(self, turn_st: dict = None, trigger_lbl: str = "", flash_card: str = "") -> None:
+        now_ts = time.time()
+        viewers_ok = (getattr(self, "live_viewers", None) or 0) >= 2
+        st = turn_st if isinstance(turn_st, dict) else (self._get_pinball_turn_state() if viewers_ok else {})
+        spot_on = bool(viewers_ok and _pinball_card and _pinball_card.is_spotlight_active(st, now_ts=now_ts))
+        if trigger_lbl:
+            self._last_spotlight_event = trigger_lbl
+        if spot_on:
+            rem_s = max(1, int(round(float(st.get("spotlight_until") or 0.0) - now_ts)))
+            muted = int(getattr(self, "_spotlight_muted_hits", 0))
+            ev_s = getattr(self, "_last_spotlight_event", "") or f"Player {st.get('player_tag') or 'YOU'} active"
+            self._arcade_sticky_live = True
+            self._arcade_sticky_note = f"({rem_s}s) {ev_s}" + (f" · {muted} bot hits muted" if muted > 0 else "")
+            self.refresh_arcade_bar()
+            if not getattr(self, "_spotlight_banner_shown", False):
+                self._spotlight_banner_shown = True
+                self._set_pinball_ticker_flash(flash_card or "SPOTLIGHT ON | YOUR WIRE LIVE", hold_sec=9.2)
+                self.write_log(Text(f"\n🎯 [PINBALL SPOTLIGHT · {int(PINBALL_SPOTLIGHT_SEC)}s] Filtering stream to YOUR hits & correlated AI bumpers...", style="bold #ffd700"))
+            elif flash_card:
+                self._set_pinball_ticker_flash(flash_card, hold_sec=9.0)
+        elif getattr(self, "_spotlight_banner_shown", False):
+            self._spotlight_banner_shown = False
+            muted = int(getattr(self, "_spotlight_muted_hits", 0))
+            self._spotlight_muted_hits = 0
+            ev_s = getattr(self, "_last_spotlight_event", "") or "Pinball burst"
+            self._arcade_sticky_live = False
+            self._arcade_sticky_note = f"LAST PLAY: {ev_s}" + (f" · hid {muted} bot hits" if muted > 0 else "")
+            self.refresh_arcade_bar()
+            self._set_pinball_ticker_flash("FULL WIRE LIVE", hold_sec=4.6)
+            self.write_log(Text(f"\n🌊 [FISHTANK FULL STREAM] Spotlight burst complete ({f'hid {muted} background hits' if muted else '0 background hits muted'}) — global wire resumed.", style="dim #38bdf8"))
+
     def _handle_pinball_turn_hit(self, data: dict) -> tuple:
         """Update Pinball Turn unlocks and evaluate Player Spotlight filter when >=2 viewers are live."""
+        _reload_pinball_card_if_needed()
         ip_s = str(data.get("ip") or "")
         if not _pinball_card or ip_s.startswith(("127.", "10.", "192.168.")) or (getattr(self, "live_viewers", None) or 0) < 2:
-            self._spotlight_banner_shown = False
             return True, False
         ts, st_code, ua_s = time.time(), int(data.get("status") or 0), data.get("ua") or ""
         req_m, raw_p, _ = normalize_nginx_request(data.get("request") or "", st_code)
         clean_p, _, _ = parse_tracking_dyes(raw_p)
         is_pir = self.detect_pirate_probe(clean_p, st_code, ua_s, method_str=req_m)
-        rag_s, _ = self.detect_live_rag_agent(ua_s)
+        rag_s, rag_lbl = self.detect_live_rag_agent(ua_s)
         v_rag = rag_s if (rag_s and 200 <= st_code < 300 and clean_p.split("?", 1)[0] not in ("/robots.txt", "/favicon.ico")) else None
         term_s, term_b = self.detect_terminal_action(clean_p, ua_s, data.get("host"), data.get("md"), status_code=st_code, is_pirate=is_pir)
         tip_s, _ = self.detect_tip_action(clean_p, status_code=st_code, accept_str=data.get("accept") or "", is_pirate=is_pir)
-        v_tip = tip_s if (tip_s and self.is_verified_tip_intent(clean_p, status_code=st_code, ua_str=ua_s, referrer_str=data.get("referrer") or "", accept_str=data.get("accept") or "")) else None
+        v_tip = tip_s if (tip_s and self.is_verified_tip_intent(clean_p, status_code=st_code, ua_str=ua_s, referrer_str=data.get("referrer") or "", accept_str=data.get("accept") or "", ip_str=ip_s)) else None
         q_key, enroll = classify_pinball_wire_event(
             clean_p, st_code, ua_str=ua_s, is_pirate=is_pir, valid_rag=v_rag, term_src=term_s,
             term_badge=term_b, valid_tip=v_tip, referrer_str=data.get("referrer") or "", is_bot=bool(self.detect_bot_token(ua_s)),
         )
         actor_h, turn_st = self.compute_ip_actor_hash(ip_s), self._get_pinball_turn_state()
-        if turn_st and (ts - float(turn_st.get("updated_at") or 0.0)) > 1800.0:
-            turn_st = _pinball_card.init_or_load_turn(reset=True, spotlight_sec=PINBALL_SPOTLIGHT_SEC)
+        if turn_st and (ts - float(turn_st.get("updated_at") or 0.0)) > PINBALL_IDLE_RESET_SEC:
+            turn_st = _pinball_card.init_or_load_turn(reset=True, spotlight_sec=0.0)
+        trig_lbl, flash_c = "", ""
         if q_key or enroll:
             m_t = re.search(r"(?:^|[?&])tag=([A-Za-z0-9]{2,6})", clean_p)
             newly, turn_st = _pinball_card.unlock_quest(
                 q_key or "ball_in_play", actor_hash=(actor_h if enroll else ""),
                 player_tag=(m_t.group(1).upper() if m_t else ""), spotlight_sec=PINBALL_SPOTLIGHT_SEC,
             )
-            self._pinball_turn_cache = turn_st
+            self._pinball_turn_cache, pts = turn_st, int(turn_st.get("points") or 100)
+            q_titles = {"ai_bumper": "2. AI BUMPER", "loot_or_binge": "3. BRAIN.ZIP", "chat_magic": "4. POP MAX", "drop_coin": "5. TIP COIN"}
+            who = f"{rag_lbl} RAG" if (v_rag and not enroll) else f"[{actor_h}]"
+            trig_lbl = f"{who} {'unlocked' if newly else 'hit'} {q_titles.get(q_key, '1. SHOW UP')} ({pts} PTS)"
+            if newly and q_key in q_titles:
+                flash_c = f"QUEST UNLOCKED | {q_titles[q_key]}"
             if newly and (ts - getattr(self, "_last_pinball_pop_ts", 0.0)) >= 8.0:
                 self._last_pinball_pop_ts = ts
                 sfx_arg = "none" if (v_tip or v_rag or term_s) else q_key
                 import subprocess as _sp
-                _sp.Popen([sys.executable, os.path.abspath(_pinball_card.__file__), "--pop", "9.0", "--sfx", sfx_arg], stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
-        spot_on = _pinball_card.is_spotlight_active(turn_st, now_ts=ts)
-        if spot_on and not getattr(self, "_spotlight_banner_shown", False):
-            self._spotlight_banner_shown = True
-            self.call_from_thread(self.write_log, Text("\n🎯 [PINBALL SPOTLIGHT ACTIVE] Filtering stream to YOUR hits & correlated AI bumpers...", style="bold #ffd700"))
-        elif not spot_on and getattr(self, "_spotlight_banner_shown", False):
-            self._spotlight_banner_shown = False
-            self.call_from_thread(self.write_log, Text("\n🌊 [FISHTANK FULL STREAM] Spotlight window complete — global wire resumed.", style="dim #38bdf8"))
-        return should_display_in_spotlight(turn_st, actor_hash=actor_h, quest_key=q_key, valid_rag=v_rag, bell_src=(v_tip or v_rag or term_s), term_badge=term_b, now_ts=ts)
+                _sp.Popen([sys.executable, os.path.abspath(_pinball_card.__file__), "--pop", "9.0", "--wait-clear", "16", "--sfx", sfx_arg], stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
+        show_line, is_player_hit = should_display_in_spotlight(turn_st, actor_hash=actor_h, quest_key=q_key, valid_rag=v_rag, bell_src=(v_tip or v_rag or term_s), term_badge=term_b, now_ts=ts)
+        if not show_line:
+            self._spotlight_muted_hits = int(getattr(self, "_spotlight_muted_hits", 0)) + 1
+        if trig_lbl or getattr(self, "_spotlight_banner_shown", False) or _pinball_card.is_spotlight_active(turn_st, now_ts=ts):
+            self.call_from_thread(self._sync_spotlight_hud, turn_st, trig_lbl, flash_c)
+        return show_line, is_player_hit
 
     def write_log(self, text):
         """Write the Rich Text object directly to the RichLog widget (buffered during fire, Weebo, or HUD sweep)."""
