@@ -3073,6 +3073,28 @@ def update_readme_md_in_place():
         logger.print(f"Warning: Failed to update README.md workspace tree: {e}")
 
 
+def _suggest_repo_paths(missing_ref: str, repo_files: Optional[set] = None, limit: int = 3) -> List[str]:
+    """Suggest closest tracked repo paths (by relative path and basename) for a broken context.txt reference."""
+    import difflib
+    candidates = sorted(repo_files if repo_files is not None else collect_repo_files(REPO_ROOT))
+    if not candidates or not missing_ref:
+        return []
+    rel_q = missing_ref.strip().replace("\\", "/")
+    if os.path.isabs(rel_q) and rel_q.startswith(REPO_ROOT):
+        rel_q = os.path.relpath(rel_q, REPO_ROOT).replace("\\", "/")
+    base_q = os.path.basename(rel_q).lower()
+    by_rel = difflib.get_close_matches(rel_q, candidates, n=limit, cutoff=0.52)
+    by_base_map: Dict[str, List[str]] = {}
+    for c in candidates:
+        by_base_map.setdefault(os.path.basename(c).lower(), []).append(c)
+    by_base = [
+        p
+        for bm in difflib.get_close_matches(base_q, sorted(by_base_map), n=limit, cutoff=0.55)
+        for p in by_base_map[bm]
+    ]
+    return list(dict.fromkeys([*by_rel, *by_base]))[:limit]
+
+
 def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs: dict = None):
     """Reports references in foo_files.py that no longer exist on disk."""
     import foo_files
@@ -3141,7 +3163,9 @@ def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
     if broken_refs:
         logger.print(f"\n⚠️  TOPOLOGICAL INTEGRITY ALERT ({len(broken_refs)} broken of {len(potential_refs)} candidates):")
         for ghost in sorted(broken_refs):
-            logger.print(f"  • {ghost}")
+            hints = _suggest_repo_paths(ghost, repo_files)
+            hint_s = f"  (did you mean: {', '.join(hints)}?)" if hints else ""
+            logger.print(f"  • {ghost}{hint_s}")
     else:
         logger.print(f"\n✅ Topological Integrity Verified: {len(potential_refs)} candidate reference(s) scanned, all exist.")
 
@@ -3307,7 +3331,7 @@ _WIRE_LOG_LINE_RE = re.compile(
     r'(?P<status>\d{3})\s+(?P<bytes>\d+|-)(?:\s+"(?P<ref>[^"]*)"\s+"(?P<ua>[^"]*)")?(?P<rest>.*)$'
 )
 _WIRE_LOCAL_IP_RE = re.compile(r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::1$|fe80:|f[cd][0-9a-f]{2}:)", re.I)
-_WIRE_PIRATE_RE = re.compile(r"(?:/wp-(?:admin|login|content|includes|json)|xmlrpc\.php|/\.(?:env|git|aws|ssh)|phpmyadmin|vendor/phpunit|actuator|cgi-bin|rest_route=|\.(?:php\d?|asp|aspx|jsp|env|sql)(?:$|\?|/))", re.I)
+_WIRE_PIRATE_RE = re.compile(r"(?:/wp-(?:admin|login|content|includes|json)|xmlrpc\.php|/\.(?:env|git|aws|ssh)|(?:^|/)(?:phpmyadmin|vendor/phpunit|actuator|cgi-bin)(?:$|\?|/|\.)|rest_route=|\.(?:php\d?|asp|aspx|jsp|env|sql)(?:$|\?|/))", re.I)
 _WIRE_SUBRES_RE = re.compile(r"\.(?:css|js|mjs|woff2?|ttf|eot|png|jpe?g|gif|webp|ico|svg|map)$", re.I)
 _WIRE_ALLOWED_SRC = frozenset({"youtube", "linkedin", "fb", "facebook", "x", "twitter", "discord", "a+href", "llms.txt", "link+rel", "rfc9110", "content_neg", "install"})
 _WIRE_SRC_ALIAS = {"li": "linkedin", "yt": "youtube"}
@@ -3382,14 +3406,21 @@ def _collect_honeybot_wire_telemetry(window_lines: int = 250, tail_n: int = 12) 
         is_cli, is_rag = bool(re.match(r"^(?:curl|Wget|fetch\s+libfetch|sunpug-installer)/", ua, re.I)), any(x in ua.lower() for x in ("chatgpt-user", "claude-user", "claude-web", "perplexity-user"))
         bm = _WIRE_BOT_RE.search(ua)
         bot_tok = bm.group(1) if (bm and bm.group(1).lower() not in ("mozilla", "applewebkit", "safari", "chrome", "gecko", "mobile")) else ""
-        cls_k = "pirate" if is_pirate else ("cli" if is_cli else ("bot" if (bot_tok or is_rag) else "human"))
+        is_md = (served_md or base_p.lower().endswith(".md")) and (200 <= status < 300)
+        is_stealth_md = (not is_pirate and not is_cli and not bot_tok and not is_rag) and (
+            served_md or src_v in ("a+href", "llms.txt", "link+rel", "content_neg")
+        )
+        cls_k = (
+            "pirate" if is_pirate
+            else ("cli" if is_cli else ("bot" if (bot_tok or is_rag) else ("stealth_md" if is_stealth_md else "human")))
+        )
         cls_c[cls_k] += 1
         if cls_k == "bot":
             bot_c[bot_tok or "RAG-Agent"] += 1
-        is_md = (served_md or base_p.lower().endswith(".md")) and (200 <= status < 300)
         md_n, rag_n, dye_n = md_n + int(is_md), rag_n + int(is_rag and 200 <= status < 300), dye_n + int(bool(src_v))
         if not _WIRE_SUBRES_RE.search(base_p):
-            tags = "".join(["[418:PIRATE]" if status == 418 else ("[PIRATE]" if is_pirate else ""), "[MD]" if is_md else "", "[RAG]" if is_rag else "", f"[src={src_v}]" if src_v else "", "[CLI]" if is_cli else (f"[BOT:{bot_tok[:16]}]" if bot_tok else ("" if is_pirate else "[HUMAN]"))])
+            actor_t = "[CLI]" if is_cli else (f"[BOT:{bot_tok[:16]}]" if bot_tok else ("" if is_pirate else ("[STEALTH-MD]" if is_stealth_md else "[HUMAN]")))
+            tags = "".join(["[418:PIRATE]" if status == 418 else ("[PIRATE]" if is_pirate else ""), "[MD]" if is_md else "", "[RAG]" if is_rag else "", f"[src={src_v}]" if src_v else "", actor_t])
             tail_rows.append(f"[{hms}] {host_lbl:<12s} {masked_ip:<12s} {status} {method:<4s} {clean_p[:58]:<58s} {tags}")
     if not hits:
         return "", ""
@@ -3397,7 +3428,7 @@ def _collect_honeybot_wire_telemetry(window_lines: int = 250, tail_n: int = 12) 
     body = "\n".join([
         f"Window   : {hits} non-local hits across {len(nets)} masked nets ({t_first}..{t_last}) | {tot_bytes / 1024:.1f} KB | hosts: {top_h}",
         f"Statuses : 2xx={st_c['2xx']} · 3xx={st_c['3xx']} · 418_teapot={st_c['418']} · 4xx={st_c['4xx']} · 5xx={st_c['5xx']}",
-        f"Traffic  : human_browser={cls_c['human']} · bots={cls_c['bot']} · cli_pipes={cls_c['cli']} · pirate={cls_c['pirate']} | rfc9110_md={md_n} ({100.0 * md_n / hits:.1f}%) · live_rag={rag_n} · dyed={dye_n}",
+        f"Traffic  : human_browser={cls_c['human']} · stealth_md={cls_c['stealth_md']} · bots={cls_c['bot']} · cli_pipes={cls_c['cli']} · pirate={cls_c['pirate']} | rfc9110_md={md_n} ({100.0 * md_n / hits:.1f}%) · live_rag={rag_n} · dyed={dye_n}",
         f"Top Bots : {top_b}", "",
         f"Recent Wire Tail (newest {min(tail_n, len(tail_rows))} non-subresource hits, PII-masked A.B.*.*, query junk stripped):",
         *tail_rows[-tail_n:],
@@ -4024,7 +4055,9 @@ def main():
             continue
         
         if not os.path.exists(full_path):
-            logger.print(f"Warning: FILE NOT FOUND AND WILL BE SKIPPED: {full_path} <--------------------------- !!!")
+            hints = _suggest_repo_paths(path)
+            hint_s = f" (did you mean: {', '.join(hints)}?)" if hints else ""
+            logger.print(f"Warning: FILE NOT FOUND AND WILL BE SKIPPED: {full_path}{hint_s} <--------------------------- !!!")
             continue
         content, lang = "", "text"
         ext = os.path.splitext(full_path)[1].lower()
