@@ -30,3 +30,20 @@ degrading silently when absent:
 Normalize candidate CC0 clips gently (`-14 dB`, 16-bit PCM, 22.05 kHz):
 
     ffmpeg -i raw_clip.wav -af "volume=-14dB" -acodec pcm_s16le -ar 22050 -ac 2 assets/sounds/pinball_plunger.wav
+
+## Off-Git Pinball Level-Unlock Quest Slots (`pinball_card.py`)
+
+`remotes/honeybot/scripts/pinball_card.py` resolves five per-quest achievement
+chimes from `~/.local/share/pipulate/sounds/` (and `/home/mike/www/mikelev.in/assets/sounds/`
+on Honeybot), keeping operator-selected Freesound packs off-git while printing
+32-character decibel-mapped UTF-8 sparklines (`·▁▂▃▄▅▆▇█`):
+
+- `quest_1_show_up.wav` (`1. SHOW UP` +100): Freesound `33308` (`erlingx`, ascending sawtooth sweep).
+- `quest_2_ai_bumper.wav` (`2. AI BUMPER` +250): Freesound `171052` (`relwin`, *Cyclone* double grind-bell).
+- `quest_3_brain_zip.wav` (`3. BRAIN.ZIP` +300): Freesound `72571` (`relwin`, *Aztec* repeating point-rack bell).
+- `quest_4_pop_max.wav` (`4. POP MAX` +150): Freesound `172265` (`relwin`, 1972 Bally *Nip-It* low clunks & bells).
+- `quest_5_tip_coin.wav` (`5. TIP COIN` +1000): Freesound `840401` (`kirkm`, two herald bells into multi-bell jackpot cascade).
+
+Ingest, trim dead air, soft-knee normalize (`22.05 kHz`, 16-bit stereo PCM), and inspect UTF-8 sparklines:
+
+    .venv/bin/python remotes/honeybot/scripts/pinball_card.py --ingest-downloads ~/Downloads
