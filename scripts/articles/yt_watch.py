@@ -359,6 +359,7 @@ _CHAT_BARE_DOMAIN_RE = re.compile(
 _pending_optics_prompts: dict[str, float] = {}
 _CHAT_JOURNAL_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?journal[!?.\s]*$", re.IGNORECASE)
 _CHAT_MAX_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?max(?:\s+headroom)?[!?.\s]*$", re.IGNORECASE)
+_CHAT_PINBALL_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:pinball|quests?|score|card|checklist)[!?.\s]*$", re.IGNORECASE)
 _CHAT_MENU_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?menu[!?.\s]*$", re.IGNORECASE)
 _CHAT_RESTART_RE = re.compile(r"^[!/]?(?:type\s*:?\s*)?(?:restart|rewind|replay|beginning)[!?.\s]*$", re.IGNORECASE)
 _CHAT_STORY_NUM_RE = re.compile(r"^[!/]?(?:(?:story|play|jukebox)\s+)?#?([1-9]\d{0,4})$", re.IGNORECASE)
@@ -367,7 +368,7 @@ _CHAT_TAG_RE = re.compile(r"^[!/]?tag(?:\s*[:=]?\s*|\s+)([A-Za-z0-9]{2,3})[!?.\s
 ARCADE_LEDGER_FILE = CONFIG_DIR / "arcade_leaderboard.json"
 HONEYBOT_LEADERBOARD_FILE = "/tmp/honeybot_leaderboard.json"
 ARCADE_BLOCKED_TAGS = frozenset({"ASS", "CUM", "DIK", "FAG", "FCK", "FUC", "FUK", "KKK", "NIG", "PIS", "SEX", "SHT", "TIT", "WTF"})
-ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "journal": 150, "max": 150, "menu": 25, "restart": 25, "teapot": 418}
+ARCADE_BASE_POINTS = {"jukebox": 100, "optics": 150, "journal": 150, "max": 150, "pinball": 25, "menu": 25, "restart": 25, "teapot": 418}
 _last_chat_cmd_ts = 0.0
 _last_chat_cmd_by_kind: dict[str, float] = {}
 
@@ -471,6 +472,8 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
         return ("journal", None)
     if _CHAT_MAX_RE.match(s):
         return ("max", None)
+    if _CHAT_PINBALL_RE.match(s):
+        return ("pinball", None)
     if _CHAT_MENU_RE.match(s):
         return ("menu", None)
     if _CHAT_RESTART_RE.match(s):
@@ -492,8 +495,45 @@ def parse_allowlisted_chat_command(raw_text: str, playable_ids=None, pending_opt
     return None
 
 
+def sync_honeybot_pinball_turn(
+    event: str, player_tag: str = "", chat_kind: str = "", pop_card: bool = True, dry_run: bool = False
+) -> dict:
+    """Sync Pinball Turn arrival, ground-state Spotlight relax, or chat quest/tag unlocks to Honeybot."""
+    ev = (event or "").strip().lower()
+    pc_rmt = "python3 ~/www/mikelev.in/scripts/pinball_card.py"
+    tag_clean = re.sub(r"[^A-Z0-9]", "", (player_tag or "").upper())[:6]
+    tag_flag = f" --tag {shlex.quote(tag_clean)}" if tag_clean else ""
+    delayed_sec = 0.0
+    if ev == "ground":
+        rmt_cmd = f"{pc_rmt} --relax >/dev/null 2>&1"
+    elif ev == "arrive":
+        delayed_sec = 0.0 if pop_card else 18.5
+        rmt_cmd = (
+            f"{pc_rmt} --reset{tag_flag} --pop 9.5 --sfx auto_arrive >/dev/null 2>&1"
+            if pop_card
+            else f"{pc_rmt} --reset{tag_flag} >/dev/null 2>&1; (sleep 18.5 && {pc_rmt} --pop 9.5 --sfx quest_1_show_up) >/dev/null 2>&1 &"
+        )
+    elif ev == "chat":
+        ck = (chat_kind or "").strip().lower()
+        if ck in ("pinball", "tag"):
+            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --sfx {'flipper' if ck == 'pinball' else 'quest_4_pop_max'} >/dev/null 2>&1"
+        elif ck == "max":
+            delayed_sec = 18.5
+            rmt_cmd = f"{pc_rmt}{tag_flag} >/dev/null 2>&1; (sleep 18.5 && {pc_rmt} --unlock chat_magic{tag_flag} --pop 9.5 --pop-if-new --sfx quest_4_pop_max) >/dev/null 2>&1 &"
+        elif ck in ("jukebox", "restart"):
+            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} --pop 8.5 --pop-if-new >/dev/null 2>&1"
+        else:
+            rmt_cmd = f"{pc_rmt} --unlock chat_magic{tag_flag} >/dev/null 2>&1"
+    else:
+        return {"ok": False, "error": f"unknown_event:{ev}"}
+    if dry_run:
+        return {"ok": True, "dry_run": True, "event": ev, "cmd": rmt_cmd, "delayed_sec": delayed_sec}
+    subprocess.Popen([*_hb_ssh_args(4), rmt_cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True, "event": ev, "cmd": rmt_cmd, "delayed_sec": delayed_sec}
+
+
 def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag: str = "") -> bool:
-    """Dispatch a validated ('optics'|'journal'|'max'|'menu'|'jukebox', arg) tuple to Honeybot with per-kind cooldown guard."""
+    """Dispatch a validated ('optics'|'journal'|'max'|'pinball'|'menu'|'jukebox', arg) tuple to Honeybot."""
     global _last_chat_cmd_ts, _last_weebo_trigger_ts
     import subprocess
     import time
@@ -520,6 +560,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
     cd_key = "optics_ask" if (kind == "optics" and not arg) else kind
     cooldown_s = (
         5 if kind == "tag"
+        else 8 if kind == "pinball"
         else YT_CHAT_OPTICS_ASK_COOLDOWN if cd_key == "optics_ask"
         else YT_CHAT_RESTART_COOLDOWN if kind == "restart"
         else YT_CHAT_CMD_COOLDOWN
@@ -550,7 +591,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         remote_cmd = f"printf '%s\\n' {jb_json!r} > ~/www/mikelev.in/.jukebox_request.tmp && mv ~/www/mikelev.in/.jukebox_request.tmp ~/www/mikelev.in/.jukebox_request"
     elif kind == "teapot":
         remote_cmd = "python3 ~/www/mikelev.in/scripts/stream.py --bead rickroll >/dev/null 2>&1"
-    elif kind in ("tag", "max"):
+    elif kind in ("tag", "max", "pinball"):
         remote_cmd = ""
     else:
         return False
@@ -613,6 +654,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         )
     if kind in ("teapot", "journal"):
         _play_honeybot_stream_chime("up", enabled=True)
+    sync_honeybot_pinball_turn("chat", player_tag=(str(arg) if (kind == "tag" and arg) else str(dj_tag or "")), chat_kind=kind)
     if remote_cmd:
         subprocess.Popen([*_hb_ssh_args(4), remote_cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(f"[{_ytlog_ts()}] 🎛️ [CHAT TRIGGER] Actuated allowlisted command: {kind} {arg or ''}".rstrip(), flush=True)
@@ -2136,7 +2178,7 @@ def _build_yt_chat_pulses(msg: dict, channel_author: str = "", parsed_cmd=None, 
     pulses = [("yt_chat", "", msg_ts, atag)]
     if parsed_cmd:
         kind, arg = parsed_cmd
-        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("vim" if kind == "journal" else ("headroom" if kind == "max" else ("rewind" if kind == "restart" else "")))))
+        cmd_dim = f"#{int(arg)}" if (kind == "jukebox" and arg is not None) else ("911" if kind == "optics" else ("418" if kind == "teapot" else ("vim" if kind == "journal" else ("headroom" if kind == "max" else ("card" if kind == "pinball" else ("rewind" if kind == "restart" else ""))))))
         pulses.append((f"yt_cmd:{kind}", cmd_dim, msg_ts, atag))
     return pulses
 
@@ -2219,10 +2261,10 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None):
     import time
     eff_v = int(_load_ytwatch_state().get("concurrent_viewers") or 0) if cur_viewers is None else int(cur_viewers)
     if eff_v < 2:
-        return
+        return False
     mode, odds, cfg_spec = parse_ytmax_mode(weebo_spec)
     if mode == "off":
-        return
+        return False
     if mode == "skinner" and odds > 1:
         import secrets
         roll = secrets.randbelow(odds) + 1
@@ -2284,8 +2326,9 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None):
         )
         dur_lbl = f"{duration:g}s" if duration is not None else "full-clip"
         print(f"[{_ytlog_ts()}] 🎭 [WEEBO] Auto-popped '{chosen}' ({dur_lbl}) on Honeybot :10.0 for viewer arrival!", flush=True)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def canonical_stage_article_key(raw_art: str) -> str:
@@ -2771,10 +2814,13 @@ def run_youtube_watch(
             _play_honeybot_stream_chime("up", enabled=ding)
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
         if should_roll_skinner_headroom(prev_viewers, state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"]):
-            _trigger_ytwatch_weebo()
+            max_pop0 = bool(_trigger_ytwatch_weebo(cur_viewers=state["concurrent_viewers"]))
+            sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop0))
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
         drop_ph0 = _resolve_drop_phase(str(persisted.get("hb_stage_article") or ""))
         _play_honeybot_stream_chime("down", enabled=ding)
+        if should_ring_quiet_clear(prev_viewers, state["concurrent_viewers"], _resolve_yt_clear_max(clear_max)):
+            sync_honeybot_pinball_turn("ground")
         print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - state['concurrent_viewers']}] {prev_viewers} -> {state['concurrent_viewers']} watching" + (f" (phase={drop_ph0})" if drop_ph0 else ""), flush=True)
     _step_presence(state["concurrent_viewers"], state["is_live"])
     prev_viewers = state["concurrent_viewers"]
@@ -2892,11 +2938,14 @@ def run_youtube_watch(
                         _play_honeybot_stream_chime("up", enabled=ding)
                     print(f"[{_ytlog_ts()}] ⚡ [FAST VIEWER +{fast_v - prev_viewers}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
                     if should_roll_skinner_headroom(prev_viewers, fast_v, _resolve_yt_clear_max(clear_max), True):
-                        _trigger_ytwatch_weebo()
+                        max_pop_f = bool(_trigger_ytwatch_weebo(cur_viewers=fast_v))
+                        sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_f))
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
                     drop_ph = _resolve_drop_phase(hb_stage_article)
                     _play_honeybot_stream_chime("down", enabled=ding)
+                    if should_ring_quiet_clear(prev_viewers, fast_v, _resolve_yt_clear_max(clear_max)):
+                        sync_honeybot_pinball_turn("ground")
                     ph_s = f" | phase={drop_ph}" if drop_ph else ""
                     print(f"[{_ytlog_ts()}] 📉 [FAST VIEWER -{prev_viewers - fast_v}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive{ph_s})", flush=True)
                 if changed_fast or reset_fired:
@@ -2974,12 +3023,15 @@ def run_youtube_watch(
                     _play_honeybot_stream_chime("up", enabled=ding)
                 print(f"[{_ytlog_ts()}] 📈 [VIEWER +{viewers - prev_viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
                 if should_roll_skinner_headroom(prev_viewers, viewers, _resolve_yt_clear_max(clear_max), state["is_live"]):
-                    _trigger_ytwatch_weebo()
+                    max_pop_p = bool(_trigger_ytwatch_weebo(cur_viewers=viewers))
+                    sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_p))
             elif viewers < prev_viewers:
                 last_activity_ts = now
                 drop_ph = _resolve_drop_phase(hb_stage_article) if state["is_live"] else ""
                 if state["is_live"]:
                     _play_honeybot_stream_chime("down", enabled=ding)
+                    if should_ring_quiet_clear(prev_viewers, viewers, _resolve_yt_clear_max(clear_max)):
+                        sync_honeybot_pinball_turn("ground")
                 ph_s = f" | phase={drop_ph}" if drop_ph else ""
                 print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - viewers}] {prev_viewers} -> {viewers} watching ({src_cmp}{ph_s})", flush=True)
             else:
