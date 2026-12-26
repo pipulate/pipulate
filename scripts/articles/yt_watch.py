@@ -550,7 +550,7 @@ def sync_honeybot_pinball_turn(
 
 def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag: str = "") -> bool:
     """Dispatch a validated ('optics'|'journal'|'max'|'pinball'|'menu'|'jukebox', arg) tuple to Honeybot."""
-    global _last_chat_cmd_ts, _last_weebo_trigger_ts
+    global _last_chat_cmd_ts, _last_weebo_trigger_ts, _armed_pinball_due_ts, _armed_weebo_due_ts
     import subprocess
     import time
     if not parsed_cmd:
@@ -613,6 +613,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         return False
     if dry_run:
         return True
+    _armed_pinball_due_ts = 0.0
     if kind == "optics" and not arg:
         _last_chat_cmd_ts = now_ts
         _last_chat_cmd_by_kind[cd_key] = now_ts
@@ -657,9 +658,9 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         weebo_p = Path(__file__).resolve().parents[1] / "weebo.py"
         if not weebo_p.is_file():
             return False
-        _last_weebo_trigger_ts = now_ts
+        _last_weebo_trigger_ts, _armed_weebo_due_ts = now_ts, 0.0
         st_m = _load_ytwatch_state()
-        st_m["last_weebo_trigger"] = now_ts
+        st_m["last_weebo_trigger"], st_m["armed_pinball_due_ts"], st_m["armed_weebo_due_ts"] = now_ts, 0.0, 0.0
         _save_ytwatch_state(st_m)
         subprocess.Popen(
             [sys.executable, str(weebo_p), "--remote", "--chat-max", "mike-headroom"],
@@ -1059,6 +1060,10 @@ def _save_ytwatch_state(state_obj):
         last_w = globals().get("_last_weebo_trigger_ts", 0.0)
         if last_w > 0 and "last_weebo_trigger" not in (state_obj or {}):
             merged["last_weebo_trigger"] = last_w
+        for k_arm, g_arm in (("armed_pinball_due_ts", "_armed_pinball_due_ts"), ("armed_weebo_due_ts", "_armed_weebo_due_ts")):
+            v_arm = globals().get(g_arm, None)
+            if v_arm is not None and k_arm not in (state_obj or {}):
+                merged[k_arm] = round(float(v_arm), 3)
         active_pm = globals().get("_active_presence_machine")
         if active_pm is not None and "presence" not in (state_obj or {}):
             import time as _t
@@ -2856,9 +2861,11 @@ def run_youtube_watch(
     _ensure_ytbreaks_daemon()
     for m in state["chat_messages"]:
         seen_ids.add(m["id"])
-    global _active_presence_machine
+    global _active_presence_machine, _armed_pinball_due_ts, _armed_weebo_due_ts
     presence = _restore_presence_machine(persisted if same_video else {}, time.monotonic(), clear_max=clear_max, dwell=dwell)
     _active_presence_machine = presence
+    _armed_pinball_due_ts = float(persisted.get("armed_pinball_due_ts") or 0.0) if same_video else 0.0
+    _armed_weebo_due_ts = float(persisted.get("armed_weebo_due_ts") or 0.0) if same_video else 0.0
 
     def _step_presence(cur_v: int, is_live_now: bool = True) -> bool:
         if not is_live_now:
@@ -2890,13 +2897,12 @@ def run_youtube_watch(
         _ensure_honeybot_chime_wavs()
     if state["is_live"] and state["concurrent_viewers"] > prev_viewers:
         _ship_honeybot_yt_pulses([("yt_arrive", f"+{state['concurrent_viewers'] - prev_viewers}", int(time.time()), "")])
-        greet_res = trigger_ull_greeting(trigger="loop_init") if should_trigger_ull_arrive(prev_viewers, state["concurrent_viewers"], state["is_live"]) else {}
-        if not greet_res.get("chime"):
-            _play_honeybot_stream_chime("up", enabled=ding)
+        _play_honeybot_stream_chime("up", enabled=ding)
         print(f"[{_ytlog_ts()}] 📈 [VIEWER +{state['concurrent_viewers'] - prev_viewers}] {prev_viewers} -> {state['concurrent_viewers']} watching", flush=True)
         if should_roll_skinner_headroom(prev_viewers, state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"]):
-            max_pop0 = bool(_trigger_ytwatch_weebo(cur_viewers=state["concurrent_viewers"]))
-            sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop0), greet_fired=bool(greet_res.get("fired")))
+            sync_honeybot_pinball_turn("reset")
+            arm_pinball_welcome_timer(state["concurrent_viewers"])
+            arm_skinner_headroom_timer(state["concurrent_viewers"])
     elif state["is_live"] and state["concurrent_viewers"] < prev_viewers:
         drop_ph0 = _resolve_drop_phase(str(persisted.get("hb_stage_article") or ""))
         _play_honeybot_stream_chime("down", enabled=ding)
@@ -2904,6 +2910,8 @@ def run_youtube_watch(
             sync_honeybot_pinball_turn("ground")
         print(f"[{_ytlog_ts()}] 📉 [VIEWER -{prev_viewers - state['concurrent_viewers']}] {prev_viewers} -> {state['concurrent_viewers']} watching" + (f" (phase={drop_ph0})" if drop_ph0 else ""), flush=True)
     _step_presence(state["concurrent_viewers"], state["is_live"])
+    poll_armed_pinball_welcome(state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"])
+    poll_armed_skinner_headroom(state["concurrent_viewers"], _resolve_yt_clear_max(clear_max), state["is_live"])
     prev_viewers = state["concurrent_viewers"]
     init_ts = time.time()
     last_ref_mono = 0.0
@@ -3014,13 +3022,12 @@ def run_youtube_watch(
                 if fast_v > prev_viewers:
                     last_activity_ts = fast_ts
                     _ship_honeybot_yt_pulses([("yt_arrive", f"+{fast_v - prev_viewers}", int(fast_ts), "")])
-                    greet_res = trigger_ull_greeting(poll_ms=poll_ms, trigger="fast_poll") if should_trigger_ull_arrive(prev_viewers, fast_v, True) else {}
-                    if not greet_res.get("chime"):
-                        _play_honeybot_stream_chime("up", enabled=ding)
+                    _play_honeybot_stream_chime("up", enabled=ding)
                     print(f"[{_ytlog_ts()}] ⚡ [FAST VIEWER +{fast_v - prev_viewers}] {prev_viewers} -> {fast_v} watching ({cur_delay:g}s {cur_gear}, {poll_ms:.1f}ms keep-alive)", flush=True)
                     if should_roll_skinner_headroom(prev_viewers, fast_v, _resolve_yt_clear_max(clear_max), True):
-                        max_pop_f = bool(_trigger_ytwatch_weebo(cur_viewers=fast_v))
-                        sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_f), greet_fired=bool(greet_res.get("fired")))
+                        sync_honeybot_pinball_turn("reset")
+                        arm_pinball_welcome_timer(fast_v)
+                        arm_skinner_headroom_timer(fast_v)
                 elif fast_v < prev_viewers:
                     last_activity_ts = fast_ts
                     drop_ph = _resolve_drop_phase(hb_stage_article)
@@ -3032,7 +3039,9 @@ def run_youtube_watch(
                 if changed_fast or reset_fired:
                     _sync_honeybot_viewers(fast_v, running=True, video_id=poll_vid, peak=peak_viewers, push_remote=True)
                 prev_viewers = fast_v
-                pres_fired = _step_presence(fast_v, True)
+                pb_ev_f = poll_armed_pinball_welcome(fast_v, _resolve_yt_clear_max(clear_max), True)
+                max_ev_f = poll_armed_skinner_headroom(fast_v, _resolve_yt_clear_max(clear_max), True)
+                pres_fired = _step_presence(fast_v, True) or (pb_ev_f in ("disarmed", "fired")) or (max_ev_f in ("disarmed", "fired", "cooldown"))
                 ref_advanced = False
                 if changed_fast or (time.monotonic() - last_ref_mono) >= 3.0:
                     last_ref_mono = time.monotonic()
@@ -3099,13 +3108,12 @@ def run_youtube_watch(
                 last_activity_ts = now
                 if state["is_live"]:
                     yt_pulses.append(("yt_arrive", f"+{viewers - prev_viewers}", int(now), ""))
-                greet_res = trigger_ull_greeting(poll_ms=rtt_ewma_ms, trigger="full_poll") if should_trigger_ull_arrive(prev_viewers, viewers, state["is_live"]) else {}
-                if state["is_live"] and not greet_res.get("chime"):
                     _play_honeybot_stream_chime("up", enabled=ding)
                 print(f"[{_ytlog_ts()}] 📈 [VIEWER +{viewers - prev_viewers}] {prev_viewers} -> {viewers} watching ({src_cmp})", flush=True)
                 if should_roll_skinner_headroom(prev_viewers, viewers, _resolve_yt_clear_max(clear_max), state["is_live"]):
-                    max_pop_p = bool(_trigger_ytwatch_weebo(cur_viewers=viewers))
-                    sync_honeybot_pinball_turn("arrive", pop_card=(not max_pop_p), greet_fired=bool(greet_res.get("fired")))
+                    sync_honeybot_pinball_turn("reset")
+                    arm_pinball_welcome_timer(viewers)
+                    arm_skinner_headroom_timer(viewers)
             elif viewers < prev_viewers:
                 last_activity_ts = now
                 drop_ph = _resolve_drop_phase(hb_stage_article) if state["is_live"] else ""
@@ -3128,6 +3136,8 @@ def run_youtube_watch(
                 )
             prev_viewers = viewers
             _step_presence(viewers, state["is_live"])
+            poll_armed_pinball_welcome(viewers, _resolve_yt_clear_max(clear_max), state["is_live"])
+            poll_armed_skinner_headroom(viewers, _resolve_yt_clear_max(clear_max), state["is_live"])
             for msg in state["chat_messages"]:
                 if msg["id"] in seen_ids:
                     continue
