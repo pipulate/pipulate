@@ -13,6 +13,7 @@ from pathlib import Path
 
 TURN_STATE_PATH = "/tmp/honeybot_pinball_turn.json"
 WEEBO_ACTIVE_PATH = "/tmp/honeybot_weebo_active"
+OPTICS_SLOT_PATH = "/tmp/honeybot_optics_slot.json"
 QUEST_DEFS = (
     ("ball_in_play", "1. SHOW UP", 100, "Showing up is half the battle — your ball is live on the table!"),
     ("ai_bumper", "2. AI BUMPER", 250, "Paste a MikeLev.in link in Claude/ChatGPT — spotlights your hits!"),
@@ -128,6 +129,12 @@ def unlock_quest(quest_key: str, actor_hash: str = "", player_tag: str = "", spo
     return newly, save_turn_state(st, state_path=state_path)
 
 
+def relax_turn_spotlight(state_path: str = TURN_STATE_PATH) -> dict:
+    st = init_or_load_turn(state_path=state_path, spotlight_sec=0.0)
+    st["spotlight_until"], st["updated_at"] = 0.0, round(time.time(), 3)
+    return save_turn_state(st, state_path=state_path)
+
+
 def classify_pinball_wire_event(
     clean_path: str, status_int: int, ua_str: str = "", is_pirate: bool = False,
     valid_rag: str = None, term_src: str = None, term_badge: str = None,
@@ -210,7 +217,7 @@ def resolve_card_sfx(slot: str = "quest_1_show_up") -> str | None:
     if key in ("", "none", "off", "silent"):
         return None
     here = Path(__file__).resolve().parent
-    names = QUEST_SFX_CANDIDATES.get(QUEST_SFX.get(key, key), ("pinball_flipper.wav", "ding.wav"))
+    names = ("quest_1_show_up.wav",) if key == "auto_arrive" else QUEST_SFX_CANDIDATES.get(QUEST_SFX.get(key, key), ("pinball_flipper.wav", "ding.wav"))
     dirs = (Path.home() / ".local" / "share" / "pipulate" / "sounds", Path("/home/mike/www/mikelev.in/assets/sounds"), here.parent / "assets" / "sounds", here.parents[2] / "assets" / "sounds")
     return next((str(d / n) for n in names for d in dirs if (d / n).is_file()), None)
 
@@ -230,6 +237,8 @@ def pop_alacritty_card(state_path: str = TURN_STATE_PATH, duration: float = 10.0
         return {"ok": True, "dry_run": True, "cols": cols, "rows": rows, "pos": [px0, py0], "sfx": sfx, "points": st["points"]}
     if os.path.exists(WEEBO_ACTIVE_PATH) and (time.time() - os.stat(WEEBO_ACTIVE_PATH).st_mtime) < 45.0:
         return {"ok": False, "deferred": "weebo_active"}
+    if os.path.exists(OPTICS_SLOT_PATH) and (time.time() - os.stat(OPTICS_SLOT_PATH).st_mtime) < 180.0:
+        return {"ok": False, "deferred": "optics_or_vim_slot"}
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     p_env = env.get("PATH")
     alac = shutil.which("alacritty", path=p_env)
@@ -269,18 +278,34 @@ def main() -> int:
     ap.add_argument("--state", default=TURN_STATE_PATH)
     ap.add_argument("--plain", action="store_true")
     ap.add_argument("--reset", action="store_true")
+    ap.add_argument("--relax", action="store_true")
+    ap.add_argument("--tag", default="")
     ap.add_argument("--unlock", metavar="QUEST_KEY")
     ap.add_argument("--hold", type=float, default=0.0)
     ap.add_argument("--pop", type=float, nargs="?", const=10.0)
+    ap.add_argument("--pop-if-new", action="store_true")
     ap.add_argument("--sfx", default="")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
-    st = init_or_load_turn(args.state, reset=args.reset)
-    sfx = args.sfx or "quest_1_show_up"
+    if args.relax:
+        st = relax_turn_spotlight(args.state)
+        if not args.dry_run:
+            subprocess.run(["pkill", "-f", "alacritty.*honeybot_pinball_card"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        print(json.dumps({"ok": True, "relaxed": True, "points": st["points"]}))
+        return 0
+    clean_tag = re.sub(r"[^A-Z0-9]", "", (args.tag or "").upper())[:6]
+    st = init_or_load_turn(args.state, player_tag=clean_tag or "YOU", reset=args.reset)
+    if clean_tag and st.get("player_tag") != clean_tag:
+        st["player_tag"], st["updated_at"] = clean_tag, round(time.time(), 3)
+        save_turn_state(st, state_path=args.state)
+    newly, sfx = bool(args.reset), (args.sfx or "quest_1_show_up")
     if args.unlock:
-        _, st = unlock_quest(args.unlock, state_path=args.state)
+        newly, st = unlock_quest(args.unlock, player_tag=clean_tag, state_path=args.state)
         sfx = args.sfx or QUEST_SFX.get(args.unlock, "quest_1_show_up")
     if args.pop is not None:
+        if args.pop_if_new and not newly:
+            print(json.dumps({"ok": True, "popped": False, "points": st["points"]}))
+            return 0
         print(json.dumps(pop_alacritty_card(args.state, duration=args.pop, sfx_slot=sfx, dry_run=args.dry_run)))
         return 0
     if args.plain:
