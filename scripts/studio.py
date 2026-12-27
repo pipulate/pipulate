@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.request
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 STUDIO_DISPLAY = os.environ.get("PIPULATE_STUDIO_DISPLAY", ":20")
 STUDIO_DISP_NUM = STUDIO_DISPLAY.lstrip(":").split(".")[0]
 STUDIO_GEOM = os.environ.get("PIPULATE_STUDIO_GEOM", "1920x1080x24")
@@ -91,7 +92,53 @@ def cmd_up() -> int:
         subprocess.run(["pactl", "load-module", "module-null-sink", f"sink_name={STUDIO_SINK}", "sink_properties=device.description=Pipulate_Studio"], env=env, capture_output=True, check=False)
         if prev and prev != STUDIO_SINK:
             subprocess.run(["pactl", "set-default-sink", prev], env=env, capture_output=True, check=False)
+    _ensure_studio_server()
     return cmd_status()
+
+def _ensure_studio_server() -> bool:
+    if _http_alive(STUDIO_PORT):
+        return True
+    STUDIO_DIR.parent.mkdir(parents=True, exist_ok=True)
+    if not (STUDIO_DIR / ".git").exists():
+        subprocess.run(["git", "-C", str(REPO_ROOT), "worktree", "prune"], capture_output=True, check=False)
+        shutil.rmtree(STUDIO_DIR, ignore_errors=True)
+        subprocess.run(["git", "-C", str(REPO_ROOT), "worktree", "add", "--quiet", "--detach", str(STUDIO_DIR), "HEAD"], check=True)
+    v_lnk = STUDIO_DIR / ".venv"
+    if v_lnk.is_symlink() or not v_lnk.exists():
+        v_lnk.unlink(missing_ok=True)
+        v_lnk.symlink_to(REPO_ROOT / ".venv")
+    for sub in ("data", "logs", "Workshop/corporate", "Workshop/personal", "Workshop/shared"):
+        (STUDIO_DIR / sub).mkdir(parents=True, exist_ok=True)
+    if (REPO_ROOT / "whitelabel.txt").is_file() and not (STUDIO_DIR / "whitelabel.txt").is_file():
+        shutil.copy2(REPO_ROOT / "whitelabel.txt", STUDIO_DIR / "whitelabel.txt")
+    if (REPO_ROOT / ".env").is_file() and not (STUDIO_DIR / ".env").exists():
+        (STUDIO_DIR / ".env").symlink_to(REPO_ROOT / ".env")
+    if (STUDIO_DIR / "scripts" / "link_tiers.sh").is_file():
+        subprocess.run(["bash", str(STUDIO_DIR / "scripts" / "link_tiers.sh")], cwd=str(STUDIO_DIR), capture_output=True, check=False)
+    (Path.home() / ".config" / "pipulate").mkdir(parents=True, exist_ok=True)
+    (Path.home() / ".config" / "pipulate" / f"voice_{STUDIO_PORT}").write_text("yes\n", encoding="utf-8")
+    subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
+    boot = f'export LD_LIBRARY_PATH="{os.environ.get("LD_LIBRARY_PATH", "")}" PIPULATE_ROOT="{STUDIO_DIR}" PIPULATE_PORT="{STUDIO_PORT}" PIPULATE_NO_WATCHDOG=1 PIPULATE_QUIET_START=1 PIPULATE_AUDIO_SINK="{STUDIO_SINK}" PULSE_SINK="{STUDIO_SINK}" && source "{STUDIO_DIR}/.venv/bin/activate" && exec python server.py --quiet-start'
+    subprocess.run(["tmux", "new-session", "-d", "-s", STUDIO_TMUX, "-c", str(STUDIO_DIR), boot], check=True)
+    return any(_http_alive(STUDIO_PORT) or time.sleep(0.5) for _ in range(40))
+
+def cmd_peek(interactive: bool = False) -> int:
+    cmd_up()
+    env = _sys_env()
+    if not _scan_studio_procs()["vnc"]:
+        if not shutil.which("x11vnc", path=env["PATH"]):
+            print("❌ x11vnc not installed yet; run `nr` first.", file=sys.stderr)
+            return 1
+        subprocess.Popen(["x11vnc", "-display", STUDIO_DISPLAY, "-localhost", "-rfbport", str(STUDIO_VNC_PORT), "-forever", "-shared", "-nopw", "-quiet"], env=_sys_env(DISPLAY=STUDIO_DISPLAY), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(0.4)
+    viewer = shutil.which("vncviewer", path=env["PATH"])
+    if not viewer:
+        print(f"📡 VNC listening on 127.0.0.1:{STUDIO_VNC_PORT}")
+        return 0
+    desk = ":1" if os.environ.get("DISPLAY", ":1").startswith(STUDIO_DISPLAY) else os.environ.get("DISPLAY", ":1")
+    subprocess.Popen([viewer, *([] if interactive else ["-ViewOnly"]), f"127.0.0.1::{STUDIO_VNC_PORT}"], env=_sys_env(DISPLAY=desk), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"🪟 Opened {'INTERACTIVE' if interactive else 'VIEW-ONLY'} Studio Control Glass on {desk} -> 127.0.0.1:{STUDIO_VNC_PORT}")
+    return 0
 
 def cmd_down() -> int:
     subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
@@ -109,8 +156,11 @@ def cmd_down() -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
-    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down"))
+    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "peek"))
+    p.add_argument("--interactive", action="store_true", help="Open `studio peek` with mouse/keyboard enabled.")
     args = p.parse_args()
+    if args.action == "peek":
+        return cmd_peek(interactive=args.interactive)
     return {"up": cmd_up, "down": cmd_down, "status": cmd_status}[args.action]()
 
 if __name__ == "__main__":
