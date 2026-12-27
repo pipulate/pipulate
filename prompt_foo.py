@@ -788,7 +788,7 @@ _HUMAN_TURN_BOUNDARY_RE = re.compile(r"^(?:\*\*Me\*\*\s*:|##[ \t]+THE AI-EDIT ME
 _AI_SPEAKER_PAT = r"\*\*(?i:Gemini|Claude|ChatGPT|Grok|Opus|Sonnet|Fable|DeepSeek|Llama|Mistral|Qwen|Ollama|Assistant)\b[^*\n]{0,80}?(?::\*\*|\*\*(?:[ \t]*\([^)\n]{0,80}\))?[ \t]*:)"
 _NOTARY_BEAT_PAT = r"[ \t]*(?:\*\*[0-6][.)][ \t]*(?i:TL;DR|VERIFY|BANK|DANGLING|SEED|CLOSING|NOTARIZE)\*\*|[0-6][.)][ \t]*(?:\*\*)?(?i:TL;DR|VERIFY|BANK|DANGLING|SEED|CLOSING|NOTARIZE)(?:\*\*)?[ \t]*:)"
 _AI_TRAIN_FOLD_HEAD_RE = re.compile(
-    r"^#{2,4}[ \t]*(\(?([1245])[).][ \t]*(?:PROBES?|BEFORE[ \t]*\(PROBES?\)|NEXT CONTEXT|AFTER[ \t]*\(NEXT CONTEXT\)|PROMPT|(?:EXTERNAL[ \t]+)?DELIVERABLES?))(?!\w)(?:[ \t]*(?:[:—(-][^\r\n]*)?)?[ \t\r]*$",
+    r"^#{2,4}[ \t]*(\(?([1245])[).:][ \t]*(?:PROBES?|BEFORE(?:[ \t]*\(PROBES?\))?|NEXT CONTEXT|AFTER(?:[ \t]*\(NEXT CONTEXT\))?|PROMPT|(?:EXTERNAL[ \t]+)?DELIVERABLES?))(?!\w)(?:[ \t]*(?:[:—(-][^\r\n]*)?)?[ \t\r]*$",
     re.IGNORECASE,
 )
 _PROMPT_SECTION_STOP_RE = re.compile(
@@ -951,7 +951,7 @@ def _fold_ai_train_spans(prompt_text: str) -> Tuple[str, int]:
 
 _DIFF_META_RE = re.compile(r"^(?:index [0-9a-f]{6,}\.\.[0-9a-f]{6,}|(?:old|new|deleted) (?:file )?mode \d+|similarity index \d+%|rename (?:from|to) |copy (?:from|to) |Binary files |--- (?:/dev/null|a/)|\+\+\+ (?:/dev/null|b/))")
 _AI_PATCHES_HEAD_RE = re.compile(
-    r"^(?:#{2,4}[ \t]*(?:\(?3[.)][ \t]*(?:CHANGES?(?:[ \t]*\(PATCHES\))?|PATCHES)|\(?2[.)][ \t]*BANK)(?!\w)|[ \t]*(?:\*\*2[.)][ \t]*BANK\*\*[ \t]*:?|\*\*2[.)][ \t]*BANK:[ \t]*\*\*|2[.)][ \t]*\*\*BANK\*\*[ \t]*:|2[.)][ \t]+BANK[ \t]*:))",
+    r"^(?:#{2,4}[ \t]*(?:\(?3[.):][ \t]*(?:CHANGES?(?:[ \t]*\(PATCHES\))?|PATCHES)|\(?2[.):][ \t]*BANK)(?!\w)|[ \t]*(?:\*\*2[.):][ \t]*BANK\*\*[ \t]*:?|\*\*2[.):][ \t]*BANK:[ \t]*\*\*|2[.):][ \t]*\*\*BANK\*\*[ \t]*:|2[.):][ \t]+BANK[ \t]*:))",
     re.IGNORECASE,
 )
 _PATCH_TARGET_RE = re.compile(r"^[ \t]*(?:File|Target):[ \t]*`?([^`\s*]+)`?[ \t]*$", re.IGNORECASE)
@@ -1073,7 +1073,7 @@ def fold_superseded_scrollback(prompt_text: str) -> Tuple[str, int, int, int]:
     while kp < n:
         if not is_delim[kp] and not in_fence[kp] and _AI_PATCHES_HEAD_RE.match(lines[kp]):
             jp, t_files, blk_n = kp + 1, [], 0
-            while jp < n and not (not is_delim[jp] and not in_fence[jp] and (_PROMPT_SECTION_STOP_RE.match(lines[jp]) or lines[jp].startswith("> *[Prior AI train scaffolding "))):
+            while jp < n and not (not is_delim[jp] and not in_fence[jp] and not re.match(r"^#{3,6}[ \t]+(?:Car|Ignition)\b", lines[jp], re.IGNORECASE) and (_PROMPT_SECTION_STOP_RE.match(lines[jp]) or lines[jp].startswith("> *[Prior AI train scaffolding "))):
                 sm = lines[jp].rstrip("\r\n")
                 if _PATCH_BLOCK_OPEN_RE.match(sm):
                     blk_n += 1
