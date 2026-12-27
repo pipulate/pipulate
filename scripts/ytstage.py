@@ -1753,6 +1753,154 @@ def run_ytvim_demo(
     return {"ok": ok_val, "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
+def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_override: str = "", fast: bool = False, dry_run: bool = False) -> int:
+    """Run the 3-Act Sandwich Video Template on an X11 studio display (CLI install -> Browser Ghost Driver -> rm -rf)."""
+    repo_root = Path(__file__).resolve().parents[1]
+    install_sh, disp = repo_root / "assets" / "installer" / "install.sh", (display_override or os.environ.get("DISPLAY", ":20.0"))
+    is_studio = disp.lstrip(":").split(".")[0] not in ("", "0", "1")
+    url = f"http://127.0.0.1:{port}/redirect/introduction#handoff={app_slug}&handoff_ms={1500 if fast else 6500}{'&fast=1' if fast else ''}"
+    if dry_run:
+        print(f"🥪 [DRY RUN] sandwich demo | display={disp} | url={url} | fast={fast}")
+        return 0
+    if not _ensure_local_server(port, auto_start=True):
+        print(f"⚠️ Local Pipulate server unavailable on http://127.0.0.1:{port}.")
+        return 1
+    for d_root in (STUDIO_DIR / "data", STAGE_DIR / "data", repo_root / "data"):
+        if d_root.is_dir():
+            (d_root / ".has_greeted").touch(exist_ok=True)
+    x_env, scale = _prime_x11_env(disp), (0.04 if fast else 1.0)
+    studio_audio = bool(is_studio and os.environ.get("PIPULATE_AUDIO_SINK", "").strip() and not fast)
+    p_fifo, sz_p, prof = Path(f"/tmp/ytvim_sw_{port}.ansi"), Path(f"/tmp/ytvim_sw_{port}.size"), Path(f"/tmp/pipulate_sw_prof_{port}")
+    for fp in (p_fifo, sz_p):
+        fp.unlink(missing_ok=True)
+    p_fifo.write_text("\033[2J\033[H", encoding="utf-8")
+    prime_fh = open(p_fifo, "ab", buffering=0)
+    if is_studio and shutil.which("xdotool", path=x_env["PATH"]):
+        subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
+    rows, cols, alac_proc, ff_proc = 32, 104, None, None
+    alac_exe = shutil.which("alacritty", path=x_env["PATH"])
+    if alac_exe:
+        alac_proc = subprocess.Popen([alac_exe, "--title", "PIPULATE_SANDWICH_CLI", "-o", 'window.startup_mode="Fullscreen"', "-o", "font.size=18.0", "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & sleep 0.35; stty size </dev/tty > {sz_p}.tmp 2>/dev/null && mv {sz_p}.tmp {sz_p} || true; exec tail -f -c +1 {p_fifo}"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(20):
+            time.sleep(0.12)
+            if shutil.which("wmctrl", path=x_env["PATH"]):
+                subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,skip_taskbar,skip_pager"], env=x_env, check=False)
+            if sz_p.is_file() and sz_p.read_text(encoding="utf-8").strip():
+                pts = sz_p.read_text(encoding="utf-8").strip().split()
+                if len(pts) == 2 and all(x.isdigit() for x in pts):
+                    rows, cols = max(16, int(pts[0])), max(60, int(pts[1]))
+                break
+    home_d = Path(tempfile.mkdtemp(prefix="sunpug_sandwich_home_")).resolve()
+    (home_d / "journal").mkdir(mode=0o700, parents=True, exist_ok=True)
+    j_path, sp_dir, gate_p, rc_path = home_d / "journal" / "journal.txt", home_d / "sunpug", home_d / ".browser_open", home_d / ".demo_bashrc"
+    j_path.write_text("# My 1-File-4-Life Journal\nPlain text I own, protected by 3-2-1 backup.\n", encoding="utf-8")
+    rc_path.write_text("bind 'set enable-bracketed-paste off' 2>/dev/null || true\nexport PS1='\\033[1;32m(nix) \\w $\\033[0m '\n" + f"curl() {{ cat {str(install_sh)!r}; }}\n" + 'bash() { if [ $# -eq 0 ] && [ ! -t 0 ]; then cat >/dev/null; mkdir -p "$HOME/sunpug/.git" && printf "door=sunpug\\n" > "$HOME/sunpug/.door"; echo "Sunpug -> ~/sunpug   (to remove it later: rm -rf ~/sunpug)"; echo "==> Workshop ready at ~/sunpug (disposable cache; journal lives outside)."; return 0; fi; command bash "$@"; }\nsunpug() { echo "==> Launching local Pipulate FastHTML Web App..."; touch "$HOME/.browser_open"; while [ -f "$HOME/.browser_open" ]; do sleep 0.1; done; echo "==> Browser closed. Back on the command line."; }\nclear\n', encoding="utf-8")
+    master_fd, slave_fd = pty.openpty()
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    c_env = {**{k: v for k, v in os.environ.items() if k not in ("PROMPT_COMMAND", "BASH_ENV", "ENV")}, "HOME": str(home_d), "TERM": "xterm-256color", "PIPULATE_ROOT": str(repo_root)}
+    proc = subprocess.Popen(["bash", "--noprofile", "--rcfile", str(rc_path), "-i"], cwd=str(home_d), env=c_env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, preexec_fn=_pty_child_setup, close_fds=True)
+    os.close(slave_fd)
+    ansi_buf, prompt_tok, rng = bytearray(), b"(nix) ~ $", random.Random()
+    def _drain() -> None:
+        while True:
+            try:
+                chunk = os.read(master_fd, 4096)
+                if not chunk:
+                    break
+                ansi_buf.extend(chunk)
+                clean_b = _ANSI_QUERY_RE.sub(b"", chunk)
+                if clean_b:
+                    prime_fh.write(clean_b)
+            except OSError:
+                break
+    rd_th = threading.Thread(target=_drain, daemon=True)
+    rd_th.start()
+    def _wait_out(needle: bytes, offset: int, limit_s: float = 5.0) -> bool:
+        end_t = time.monotonic() + limit_s
+        while time.monotonic() < end_t:
+            if needle in ansi_buf[offset:]:
+                return True
+            time.sleep(0.03)
+        return False
+    def _type_keys(s: str) -> None:
+        prev = ""
+        for ch in s:
+            dt = _human_key_delay(ch, prev, rng) * scale
+            os.write(master_fd, b"\r" if ch == "\r" else ch.encode("utf-8"))
+            time.sleep(max(0.003, dt))
+            prev = ch
+    installed_ok = deed_ok = swept_ok = False
+    try:
+        _wait_out(prompt_tok, 0, 5.0)
+        if studio_audio:
+            _speak_local_studio("Every single time, we start from scratch on the command line. Install Sun Pug into a disposable folder while your journal stays safe outside.")
+        mk = len(ansi_buf); _type_keys("curl -fsSL https://" + "sunpug.io | bash\r"); _wait_out(prompt_tok, mk, 5.0)
+        installed_ok = (sp_dir / ".door").is_file()
+        mk = len(ansi_buf); _type_keys("ls ~\r"); _wait_out(prompt_tok, mk, 4.0)
+        _type_keys("sunpug\r")
+        any(gate_p.is_file() or time.sleep(0.05) for _ in range(80))
+        time.sleep(0.35 if fast else 0.9)
+        subprocess.run(["pkill", "-f", str(prof)], check=False); shutil.rmtree(prof, ignore_errors=True)
+        (prof / "chrome").mkdir(parents=True, exist_ok=True); (prof / "downloads").mkdir(parents=True, exist_ok=True)
+        (prof / "user.js").write_text(DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(prof / "downloads")), encoding="utf-8")
+        (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
+        (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
+        ff_exe, app_t0 = shutil.which("firefox", path=x_env["PATH"]), time.time()
+        b_cmd = [ff_exe, "--profile", str(prof), "--no-remote", "--new-instance", "--kiosk", url] if ff_exe else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
+        ff_proc = subprocess.Popen(b_cmd, env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        if shutil.which("wmctrl", path=x_env["PATH"]):
+            for _ in range(25):
+                time.sleep(0.15)
+                wids = [ln.split()[0] for ln in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines() if any(k in ln for k in ("Firefox", "Pipulate", "Home", "Hello"))]
+                if wids:
+                    subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, check=False)
+                    subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=x_env, check=False)
+                    break
+        if studio_audio:
+            _speak_local_studio("First-time launch: your local web app opens in the browser, then Ghost Driver runs Hello Workflow step by step.")
+        rcpts = [d / "data" / f"{app_slug}_demo_receipt.json" for d in (STUDIO_DIR, STAGE_DIR, repo_root)]
+        while time.time() < app_t0 + 95.0 and not deed_ok:
+            deed_ok = any(rp.is_file() and rp.stat().st_mtime > app_t0 for rp in rcpts)
+            if not deed_ok:
+                time.sleep(0.5)
+        if deed_ok:
+            time.sleep(1.8 if fast else 3.5)
+            _wait_for_local_voice_idle(max_wait=30.0)
+            time.sleep(0.6 if fast else 1.4)
+        if ff_proc is not None:
+            ff_proc.terminate()
+        subprocess.run(["pkill", "-f", str(prof)], check=False); ff_proc = None
+        time.sleep(0.35); mk = len(ansi_buf); gate_p.unlink(missing_ok=True)
+        if shutil.which("wmctrl", path=x_env["PATH"]):
+            subprocess.run(["wmctrl", "-a", "PIPULATE_SANDWICH_CLI"], env=x_env, check=False)
+        _wait_out(prompt_tok, mk, 5.0)
+        if studio_audio:
+            _speak_local_studio("Done. Quit the browser and delete the sunpug folder. Your journal survives untouched, with zero lock-in.")
+        mk = len(ansi_buf); _type_keys("rm -rf ~/sunpug && ls ~\r"); _wait_out(prompt_tok, mk, 4.0)
+        swept_ok = (not sp_dir.exists()) and j_path.is_file()
+        mk = len(ansi_buf); _type_keys("cat ~/journal/journal.txt\r"); _wait_out(prompt_tok, mk, 4.0)
+        time.sleep(0.9 if fast else 2.8); _type_keys("exit\r")
+    finally:
+        if ff_proc is not None:
+            ff_proc.terminate()
+        subprocess.run(["pkill", "-f", str(prof)], check=False)
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+        rd_th.join(timeout=2.0); prime_fh.close()
+        if alac_proc is not None:
+            alac_proc.terminate()
+        for fp in (p_fifo, sz_p):
+            fp.unlink(missing_ok=True)
+        shutil.rmtree(prof, ignore_errors=True); shutil.rmtree(home_d, ignore_errors=True)
+    ok_all = bool(installed_ok and deed_ok and swept_ok)
+    _record_stage_receipt("sandwich", "studio" if is_studio else "prime", ok_all, f"app={app_slug},port={port},disp={disp},fast={fast}")
+    return 0 if ok_all else 1
+
+
 def run_ytvim(
     action: str,
     say_text: str = "",
@@ -1926,7 +2074,7 @@ def main() -> int:
                 one_shot_optics = True
                 subpath = "/optics_workflow?demo=1"
             elif low in (
-                "start", "stop", "status", "demo", "kill", "heal-worktree", "sync",
+                "start", "stop", "status", "demo", "sandwich", "kill", "heal-worktree", "sync",
                 "watch-breaks", "watch", "daemon", "watch-daemon", "watch-start",
                 "restart-daemon", "ensure-daemon", "watch-stop", "watch-status", "watch-log",
             ):
@@ -1962,6 +2110,8 @@ def main() -> int:
             port_override=parsed.port,
             display_override=parsed.display,
         )
+    if action == "sandwich":
+        return run_sandwich_demo(port=parsed.port or LOCAL_PORT, display_override=parsed.display, fast=parsed.fast, dry_run=parsed.dry_run)
     return run_ytvim(
         action=action,
         say_text=say_text,

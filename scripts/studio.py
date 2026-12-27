@@ -291,13 +291,16 @@ def cmd_sync() -> int:
 
 def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", dry_run: bool = False) -> int:
     kind = (demo or "vim").strip().lower()
-    if kind not in ("vim", "optics"):
-        print("❌ Expected `studio shoot vim` or `studio shoot optics`.", file=sys.stderr)
+    if kind not in ("vim", "optics", "hello", "sandwich"):
+        print("❌ Expected `studio shoot vim`, `studio shoot optics`, or `studio shoot hello` (`sandwich`).", file=sys.stderr)
         return 2
-    slug = name if (name and name != "take") else ("its_time_to_vim" if kind == "vim" else "911_llm_optics")
+    default_slugs = {"vim": "its_time_to_vim", "optics": "911_llm_optics", "hello": "hello_sandwich", "sandwich": "hello_sandwich"}
+    slug = name if (name and name != "take") else default_slugs[kind]
     py_bin, yt_py = str(REPO_ROOT / ".venv" / "bin" / "python"), str(REPO_ROOT / "scripts" / "ytstage.py")
     if kind == "vim":
         d_argv = [py_bin, yt_py, "vim", "demo", "--prime", "--display", f"{STUDIO_DISPLAY}.0", *(["--fast"] if fast else [])]
+    elif kind in ("hello", "sandwich"):
+        d_argv = [py_bin, yt_py, "vim", "sandwich", "--prime", "--display", f"{STUDIO_DISPLAY}.0", "--port", str(STUDIO_PORT), *(["--fast"] if fast else [])]
     else:
         sub = f"/optics_workflow?demo=1&url={urllib.parse.quote(url, safe='')}" if url else "optics-demo"
         outro = "Audit sealed in SHA-256 optics deed dot zip. Inspect any site free at Sun Pug dot I O."
@@ -382,7 +385,7 @@ def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", lo
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
     p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "record", "stop-record", "obs", "shoot", "cut", "takes", "list"))
-    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, `vim`|`optics` for `shoot`, or `.mkv` path for `cut`.")
+    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, `vim`|`optics`|`hello`|`sandwich` for `shoot`, or `.mkv` path for `cut`.")
     p.add_argument("--name", default="take", help="Filename slug for `record` or `shoot`.")
     p.add_argument("--url", default="", help="Target URL for `studio shoot optics --url ...`.")
     p.add_argument("--fast", action="store_true", help="Fast typing cadence for `studio shoot vim --fast`.")
