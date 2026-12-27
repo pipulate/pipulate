@@ -720,11 +720,13 @@ class ChipVoiceSystem:
             return ["afplay", output_path]
         sink = os.environ.get("PIPULATE_AUDIO_SINK", "").strip()
         if sink:
+            p_sock = f"/run/user/{os.getuid()}/pulse/native"
+            p_env = [f"PULSE_SERVER=unix:{p_sock}"] if os.path.exists(p_sock) else []
             for tool, flag in (("paplay", f"--device={sink}"), ("pw-play", f"--target={sink}")):
                 exe = shutil.which(tool)
                 if exe:
                     cmd = [exe, flag, output_path]
-                    return ["env", "-u", "LD_LIBRARY_PATH", *cmd] if exe.startswith("/run/current-system/") else cmd
+                    return ["env", "-u", "LD_LIBRARY_PATH", *p_env, *cmd] if exe.startswith("/run/current-system/") else cmd
         for candidate in (
             ["play", "-q", output_path],
             ["pw-play", output_path],

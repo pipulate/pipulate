@@ -59,6 +59,9 @@ def _prime_x11_env(disp: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "SESSION_MANAGER", "DESKTOP_STARTUP_ID")}
     if Path("/run/opengl-driver/lib").is_dir():
         env["LD_LIBRARY_PATH"] = "/run/opengl-driver/lib"
+    p_sock = Path(f"/run/user/{os.getuid()}/pulse/native")
+    if p_sock.exists() and "PULSE_SERVER" not in env:
+        env["PULSE_SERVER"] = f"unix:{p_sock}"
     env["PATH"] = "/run/current-system/sw/bin:" + env.get("PATH", "")
     env["DISPLAY"] = disp
     if disp.lstrip(":").split(".")[0] not in ("", "0", "1"):
@@ -1367,8 +1370,10 @@ def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: b
     prof = Path(f"/tmp/pipulate_prime_stage_profile_{port}")
     subprocess.run(["pkill", "-f", str(prof)], check=False)
     shutil.rmtree(prof, ignore_errors=True)
+    dl_dir = prof / "downloads"
     (prof / "chrome").mkdir(parents=True, exist_ok=True)
-    (prof / "user.js").write_text(DARK_FIREFOX_PREFS, encoding="utf-8")
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    (prof / "user.js").write_text(DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(dl_dir)), encoding="utf-8")
     (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
     (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
     ff_exe = shutil.which("firefox", path=x_env["PATH"])
@@ -1484,8 +1489,8 @@ def run_ytvim_demo(
         if alac_exe and disp:
             if is_studio_vim and shutil.which("xdotool", path=x_env["PATH"]):
                 subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
-            w_opts = ["-o", 'window.startup_mode="Fullscreen"', "-o", 'window.decorations="None"', "-o", "font.size=18.0"] if is_studio_vim else ["-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0"]
-            prime_proc = subprocess.Popen([alac_exe, "--title", "PIPULATE_PRIME_VIM_STAGE", *w_opts, "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & sleep 0.35; stty size </dev/tty > {sz_p} 2>/dev/null || true; exec tail -f -c +1 {p_fifo}"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            w_opts = ["-o", 'window.startup_mode="Fullscreen"', "-o", "font.size=18.0"] if is_studio_vim else ["-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0"]
+            prime_proc = subprocess.Popen([alac_exe, "--title", "PIPULATE_PRIME_VIM_STAGE", *w_opts, "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & sleep 0.35; stty size </dev/tty > {sz_p}.tmp 2>/dev/null && mv {sz_p}.tmp {sz_p} || true; exec tail -f -c +1 {p_fifo}"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             if is_studio_vim:
                 for _ in range(20):
                     time.sleep(0.12)
