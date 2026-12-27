@@ -1175,7 +1175,7 @@ def run_ytapp(
     if prime_local:
         t_port = port_override if port_override is not None else LOCAL_PORT
         disp = display_override or os.environ.get("DISPLAY", ":0")
-        return _run_prime_local_app(clean_path, t_port, disp, wait_for_deed, wait_timeout, dry_run)
+        return _run_prime_local_app(clean_path, t_port, disp, wait_for_deed, wait_timeout, dry_run, say_text=say_text, outro_text=outro_text)
     stage_url = f"http://127.0.0.1:{REMOTE_TUNNEL_PORT}{clean_path}"
 
     if dry_run:
@@ -1353,29 +1353,45 @@ def run_ytapp(
     return res.returncode
 
 
-def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: bool, wait_timeout: int, dry_run: bool) -> int:
+def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: bool, wait_timeout: int, dry_run: bool, say_text: str = "", outro_text: str = "") -> int:
     url = f"http://127.0.0.1:{port}{clean_path}"
+    is_studio = disp.lstrip(":").split(".")[0] not in ("", "0", "1")
+    studio_audio = bool(is_studio and os.environ.get("PIPULATE_AUDIO_SINK", "").strip())
     if dry_run:
-        print(f"🎬 [DRY RUN] ytapp prime-local | url={url} | display={disp} | wait={wait_for_deed}")
+        print(f"🎬 [DRY RUN] ytapp prime-local | url={url} | display={disp} | kiosk={is_studio} | studio_audio={studio_audio} | wait={wait_for_deed}")
         return 0
     if not _ensure_local_server(port, auto_start=True):
         print(f"⚠️ Local Pipulate server unavailable on http://127.0.0.1:{port}.")
         return 1
-    prof = Path("/tmp/pipulate_prime_stage_profile")
+    x_env = _prime_x11_env(disp)
+    prof = Path(f"/tmp/pipulate_prime_stage_profile_{port}")
+    subprocess.run(["pkill", "-f", str(prof)], check=False)
     shutil.rmtree(prof, ignore_errors=True)
     (prof / "chrome").mkdir(parents=True, exist_ok=True)
     (prof / "user.js").write_text(DARK_FIREFOX_PREFS, encoding="utf-8")
-    b_cmd = (
-        ["firefox", "--profile", str(prof), "--no-remote", "--new-instance", "--width", "1280", "--height", "860", url]
-        if shutil.which("firefox")
-        else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
-    )
+    (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
+    (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
+    ff_exe = shutil.which("firefox", path=x_env["PATH"])
+    win_args = ["--kiosk"] if is_studio else ["--width", "1280", "--height", "860"]
+    b_cmd = [ff_exe, "--profile", str(prof), "--no-remote", "--new-instance", *win_args, url] if ff_exe else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
+    if is_studio and shutil.which("xdotool", path=x_env["PATH"]):
+        subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
     start_ts, deed_sealed = time.time(), None
-    proc = subprocess.Popen(b_cmd, env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    proc = subprocess.Popen(b_cmd, env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if is_studio and shutil.which("wmctrl", path=x_env["PATH"]):
+        for _ in range(25):
+            time.sleep(0.15)
+            wres = subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or ""
+            wids = [ln.split()[0] for ln in wres.splitlines() if any(k in ln for k in ("Firefox", "Pipulate", "Optics"))]
+            if wids:
+                subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, check=False)
+                break
     print(f"🎬 Pipulate Prime Local Viewport ON ({disp}) -> {url}")
+    if studio_audio and say_text:
+        _speak_local_studio(say_text)
     if not wait_for_deed:
         return 0
-    watch_roots = [Path(__file__).resolve().parents[1] / "browser_cache", STAGE_DIR / "browser_cache"]
+    watch_roots = [STUDIO_DIR / "browser_cache", STAGE_DIR / "browser_cache", Path(__file__).resolve().parents[1] / "browser_cache"]
     try:
         while time.time() < start_ts + wait_timeout and not deed_sealed:
             for root in watch_roots:
@@ -1386,11 +1402,16 @@ def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: b
             if not deed_sealed:
                 time.sleep(1.0)
         if deed_sealed:
-            time.sleep(3.5)
+            time.sleep(4.0)
+            if studio_audio:
+                _wait_for_local_voice_idle(max_wait=25.0)
+                if outro_text:
+                    _speak_local_studio(outro_text)
     finally:
         proc.terminate()
-        _finalize_stage_deed_zip(deed_sealed, paid_exempt=False, target_port=port)
-    _record_stage_receipt("optics", "prime", bool(deed_sealed), f"port={port}")
+        subprocess.run(["pkill", "-f", str(prof)], check=False)
+        _finalize_stage_deed_zip(deed_sealed, watch_roots=watch_roots, paid_exempt=False, target_port=port)
+    _record_stage_receipt("optics", "studio" if is_studio else "prime", bool(deed_sealed), f"port={port},disp={disp}")
     return 0 if deed_sealed else 1
 
 
