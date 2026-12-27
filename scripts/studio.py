@@ -287,13 +287,66 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
     print(f"   • Cut 16:9 MP4  : studio cut {rec_out.name} --preset yt\n   • Cut 9:16 Short: studio cut {rec_out.name} --preset short")
     return rc
 
+def cmd_takes() -> int:
+    files = sorted((p for p in (TAKES_DIR.iterdir() if TAKES_DIR.is_dir() else ()) if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
+    if not files:
+        print(f"📭 No takes in {TAKES_DIR} yet — try: studio shoot vim")
+        return 0
+    print(f"🎞️  Newest Studio Takes ({TAKES_DIR}):")
+    for p in files:
+        mb = p.stat().st_size / (1024 * 1024)
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(p.stat().st_mtime))
+        print(f"   • {p.name:<44} {mb:6.2f} MB  ({ts})")
+    return 0
+
+def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", loudnorm: bool = True, dry_run: bool = False) -> int:
+    ff_bin, _, has_nv = _resolve_ffmpeg()
+    if not ff_bin:
+        print("❌ ffmpeg not found.", file=sys.stderr)
+        return 1
+    src = Path(source).expanduser() if (source and source != "latest") else None
+    if src is not None and not src.is_file() and (TAKES_DIR / source).is_file():
+        src = TAKES_DIR / source
+    if src is None:
+        mkvs = sorted((TAKES_DIR.glob("*.mkv") if TAKES_DIR.is_dir() else ()), key=lambda p: p.stat().st_mtime, reverse=True)
+        src = mkvs[0] if mkvs else (TAKES_DIR / "latest_take.mkv" if dry_run else None)
+    if src is None or (not dry_run and not src.is_file()):
+        print(f"❌ No source .mkv found in {TAKES_DIR} — run `studio shoot vim` first.", file=sys.stderr)
+        return 1
+    trim = [*([ "-ss", ss] if ss else []), *(["-to", to] if to else [])]
+    v_enc = ["-c:v", "h264_nvenc", "-preset", "p6", "-cq", "19"] if has_nv else ["-c:v", "libx264", "-preset", "medium", "-crf", "19"]
+    a_enc = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if loudnorm else ["-c:a", "aac", "-b:a", "192k"]
+    if preset == "gif":
+        out_p = src.with_name(f"{src.stem}_loop.gif")
+        vf = "fps=12,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer"
+        argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-vf", vf, str(out_p)]
+    elif preset == "short":
+        out_p = src.with_name(f"{src.stem}_short.mp4")
+        vf = "split[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:4,eq=brightness=-0.28:saturation=0.75[b];[fg]scale=1080:-2[f];[b][f]overlay=0:(H-h)/2"
+        argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-filter_complex", vf, *v_enc, "-pix_fmt", "yuv420p", *a_enc, "-movflags", "+faststart", str(out_p)]
+    else:
+        out_p = src.with_name(f"{src.stem}_yt.mp4")
+        argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), *v_enc, "-pix_fmt", "yuv420p", *a_enc, "-movflags", "+faststart", str(out_p)]
+    if dry_run:
+        print(f"✂️  [DRY RUN] studio cut ({preset}) | {src} -> {out_p}\n   • Command: {' '.join(argv)}")
+        return 0
+    f_env = _sys_env() if ff_bin.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
+    print(f"✂️  Cutting {preset} deliverable -> {out_p} ...")
+    rc = subprocess.run(argv, env=f_env, check=False).returncode
+    print(f"{'✅' if rc == 0 else '❌'} Finished {preset} cut (rc={rc}, size={out_p.stat().st_size if out_p.is_file() else 0:,} B): {out_p}")
+    return rc
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
-    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "record", "stop-record", "obs", "shoot"))
-    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, or `vim`|`optics` for `shoot`.")
+    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "record", "stop-record", "obs", "shoot", "cut", "takes", "list"))
+    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, `vim`|`optics` for `shoot`, or `.mkv` path for `cut`.")
     p.add_argument("--name", default="take", help="Filename slug for `record` or `shoot`.")
     p.add_argument("--url", default="", help="Target URL for `studio shoot optics --url ...`.")
     p.add_argument("--fast", action="store_true", help="Fast typing cadence for `studio shoot vim --fast`.")
+    p.add_argument("--preset", default="yt", choices=("yt", "short", "gif"), help="Deliverable format for `studio cut`.")
+    p.add_argument("--ss", default="", help="Optional start timestamp (e.g. 00:00:01.5) for `studio cut`.")
+    p.add_argument("--to", default="", help="Optional end timestamp for `studio cut`.")
+    p.add_argument("--no-loudnorm", action="store_true", help="Skip EBU R128 loudness normalization in `studio cut`.")
     p.add_argument("--interactive", action="store_true", help="Open `studio peek` with mouse/keyboard enabled.")
     p.add_argument("--dry-run", action="store_true", help="Print plan without side effects.")
     args = p.parse_args()
@@ -303,6 +356,10 @@ def main() -> int:
         return cmd_record(seconds=int(args.target) if str(args.target).isdigit() else 0, name=args.name)
     if args.action == "shoot":
         return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, dry_run=args.dry_run)
+    if args.action == "cut":
+        return cmd_cut(source=args.target, preset=args.preset, ss=args.ss, to=args.to, loudnorm=not args.no_loudnorm, dry_run=args.dry_run)
+    if args.action in ("takes", "list"):
+        return cmd_takes()
     return {"up": cmd_up, "down": cmd_down, "sync": cmd_sync, "status": cmd_status, "stop-record": cmd_stop_record, "obs": cmd_obs}[args.action]()
 
 if __name__ == "__main__":
