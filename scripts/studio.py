@@ -2,8 +2,10 @@
 """studio.py — Project Pipulate Local Video Production Studio (:20.0 / :5003)."""
 
 import argparse
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -21,6 +23,9 @@ STUDIO_VNC_PORT = int(os.environ.get("PIPULATE_STUDIO_VNC_PORT", "5920"))
 STUDIO_SINK = os.environ.get("PIPULATE_STUDIO_SINK", "pipulate_studio")
 STUDIO_TMUX = "pipulate-studio"
 STUDIO_DIR = Path(os.environ.get("PIPULATE_STUDIO_DIR", "~/.local/share/pipulate/studio")).expanduser()
+TAKES_DIR = Path(os.environ.get("PIPULATE_STUDIO_VIDEOS", "~/Videos/pipulate_studio")).expanduser()
+OBS_CFG_DIR = Path(os.environ.get("PIPULATE_STUDIO_OBS_DIR", "~/.config/pipulate/studio_obs")).expanduser()
+REC_STATE_FILE = Path(f"/tmp/pipulate_studio_rec_{os.getuid()}.json")
 
 def _sys_env(**extra: str) -> dict[str, str]:
     drop = ("LD_LIBRARY_PATH", "SESSION_MANAGER", "DESKTOP_STARTUP_ID")
@@ -75,9 +80,32 @@ def cmd_status() -> int:
     print(f"   • Compositor     : {'LIVE (xfwm4 pid=' + ','.join(map(str, procs['wm'])) + ')' if procs['wm'] else 'DOWN'}")
     print(f"   • Audio Booth    : {'LIVE (sink=' + STUDIO_SINK + ', mod=' + ','.join(m_ids) + ')' if m_ids else 'DOWN'}")
     print(f"   • Studio :{STUDIO_PORT}   : {'LIVE' if _http_alive(STUDIO_PORT) else 'DOWN'} ({STUDIO_DIR}, Watchdog OFF)")
+    ff_bin, has_x11, has_nv = _resolve_ffmpeg()
+    obs_ok = bool(shutil.which("obs", path=_sys_env()["PATH"]))
+    rec_s = "IDLE"
+    if REC_STATE_FILE.is_file():
+        try:
+            rd = json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))
+            if Path(f"/proc/{rd.get('pid', 0)}").exists():
+                rec_s = f"RECORDING pid={rd['pid']} -> {rd.get('out')}"
+        except Exception:
+            pass
     print(f"   • Control Glass  : {'LIVE (127.0.0.1:' + str(STUDIO_VNC_PORT) + ')' if procs['vnc'] else 'STANDBY (`studio peek`)'}")
+    print(f"   • Recorder Gear  : {rec_s} | ffmpeg={'READY' if (ff_bin and has_x11) else 'MISSING_X11GRAB'} nvenc={has_nv} | obs={'READY' if obs_ok else 'ABSENT'}")
     print(f"   • Lane Isolation : Desk :5001={'LIVE' if _http_alive(5001) else 'DOWN'} | Broadcast Stage :5002={'LIVE' if _http_alive(5002) else 'DOWN'}")
     return 0
+
+def _resolve_ffmpeg() -> tuple[str, bool, bool]:
+    env = _sys_env()
+    best, best_x11, best_nv = "", False, False
+    for c in dict.fromkeys(x for x in ("/run/current-system/sw/bin/ffmpeg", shutil.which("ffmpeg") or "") if x and os.path.isfile(x)):
+        c_env = env if c.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
+        dev = subprocess.run([c, "-hide_banner", "-devices"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
+        enc = subprocess.run([c, "-hide_banner", "-encoders"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
+        has_x11, has_nv = ("x11grab" in dev or "xcbgrab" in dev), ("h264_nvenc" in enc)
+        if not best or (has_x11 and not best_x11):
+            best, best_x11, best_nv = c, has_x11, has_nv
+    return best, best_x11, best_nv
 
 def cmd_up() -> int:
     env, xsock = _sys_env(), Path(f"/tmp/.X11-unix/X{STUDIO_DISP_NUM}")
@@ -140,7 +168,60 @@ def cmd_peek(interactive: bool = False) -> int:
     print(f"🪟 Opened {'INTERACTIVE' if interactive else 'VIEW-ONLY'} Studio Control Glass on {desk} -> 127.0.0.1:{STUDIO_VNC_PORT}")
     return 0
 
+def cmd_stop_record() -> int:
+    if not REC_STATE_FILE.is_file():
+        print("ℹ️  No active studio recording.")
+        return 0
+    try:
+        rd = json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))
+        pid, out_p = int(rd.get("pid", 0)), Path(rd.get("out", ""))
+    except Exception:
+        REC_STATE_FILE.unlink(missing_ok=True)
+        return 0
+    if pid > 0 and Path(f"/proc/{pid}").exists():
+        os.kill(pid, signal.SIGINT)
+        any((not Path(f"/proc/{pid}").exists()) or time.sleep(0.2) for _ in range(40))
+    REC_STATE_FILE.unlink(missing_ok=True)
+    print(f"🎞️  Saved studio take: {out_p} ({out_p.stat().st_size if out_p.is_file() else 0:,} bytes)")
+    return 0
+
+def cmd_record(seconds: int = 0, name: str = "take") -> int:
+    cmd_up()
+    ff_bin, has_x11, has_nv = _resolve_ffmpeg()
+    if not ff_bin or not has_x11:
+        print("❌ System ffmpeg with x11grab not found. Rebuild NixOS packages (`nr`) first.", file=sys.stderr)
+        return 1
+    TAKES_DIR.mkdir(parents=True, exist_ok=True)
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "take"
+    out_p = TAKES_DIR / f"{time.strftime('%Y%m%d_%H%M%S')}_{slug}.mkv"
+    v_enc = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if has_nv else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    a_in = ["-thread_queue_size", "1024", "-f", "pulse", "-i", f"{STUDIO_SINK}.monitor", "-c:a", "aac", "-b:a", "192k"] if _sink_module_ids() else []
+    dur_a = ["-t", str(seconds)] if seconds > 0 else []
+    argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", "-thread_queue_size", "1024", "-f", "x11grab", "-framerate", "30", "-video_size", STUDIO_RES, "-draw_mouse", "0", "-i", f"{STUDIO_DISPLAY}.0", *a_in, *dur_a, *v_enc, "-pix_fmt", "yuv420p", str(out_p)]
+    f_env = _sys_env() if ff_bin.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
+    if seconds > 0:
+        print(f"🔴 Recording {seconds}s take on {STUDIO_DISPLAY}.0 -> {out_p} ...")
+        rc = subprocess.run(argv, env=f_env, check=False).returncode
+        print(f"🎞️  Take complete (rc={rc}, size={out_p.stat().st_size if out_p.is_file() else 0:,} B): {out_p}")
+        return rc
+    proc = subprocess.Popen(argv, env=f_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    REC_STATE_FILE.write_text(json.dumps({"pid": proc.pid, "out": str(out_p), "ts": time.time()}), encoding="utf-8")
+    print(f"🔴 Studio recording LIVE (pid={proc.pid}) -> {out_p}\n   Stop & finalize anytime with: studio stop-record")
+    return 0
+
+def cmd_obs() -> int:
+    cmd_up()
+    if not shutil.which("obs", path=_sys_env()["PATH"]):
+        print("❌ obs not installed yet; run `nr` first.", file=sys.stderr)
+        return 1
+    OBS_CFG_DIR.mkdir(parents=True, exist_ok=True)
+    desk = ":1" if os.environ.get("DISPLAY", ":1").startswith(STUDIO_DISPLAY) else os.environ.get("DISPLAY", ":1")
+    subprocess.Popen(["obs"], env=_sys_env(DISPLAY=desk, XDG_CONFIG_HOME=str(OBS_CFG_DIR)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"🎛️  Launched Studio OBS on {desk} (isolated config: {OBS_CFG_DIR}; capture {STUDIO_DISPLAY}.0)")
+    return 0
+
 def cmd_down() -> int:
+    cmd_stop_record()
     subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
     procs = _scan_studio_procs()
     for grp in ("vnc", "clients", "server", "wm", "xvfb"):
@@ -156,12 +237,16 @@ def cmd_down() -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
-    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "peek"))
+    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "peek", "record", "stop-record", "obs"))
+    p.add_argument("seconds", nargs="?", type=int, default=0, help="Optional duration in seconds for `studio record`.")
+    p.add_argument("--name", default="take", help="Filename slug for `studio record`.")
     p.add_argument("--interactive", action="store_true", help="Open `studio peek` with mouse/keyboard enabled.")
     args = p.parse_args()
     if args.action == "peek":
         return cmd_peek(interactive=args.interactive)
-    return {"up": cmd_up, "down": cmd_down, "status": cmd_status}[args.action]()
+    if args.action == "record":
+        return cmd_record(seconds=args.seconds, name=args.name)
+    return {"up": cmd_up, "down": cmd_down, "status": cmd_status, "stop-record": cmd_stop_record, "obs": cmd_obs}[args.action]()
 
 if __name__ == "__main__":
     sys.exit(main())
