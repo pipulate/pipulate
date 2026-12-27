@@ -345,7 +345,16 @@ class HelloFlow:
                         data_testid='hello-incomplete-placeholder'
                     )
         else:
+            import json as _json
+            import time as _time
             await wand.finalize_workflow(pipeline_id)
+            try:
+                (wand.paths.data / "hello_demo_receipt.json").write_text(
+                    _json.dumps({"app": app_name, "pipeline_id": pipeline_id, "ts": _time.time()}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
             await self.message_queue.add(wand, self.step_messages['finalize']['complete'], verbatim=True)
             self.wand.speak("The workflow is now locked and finalized. You can pull it up again any time with the same key.", wait=False)
             return wand.run_all_cells(app_name, steps)

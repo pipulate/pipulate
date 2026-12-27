@@ -800,9 +800,13 @@ window.resolveDemoTemplate = function(rawStr) {
 // 🎯 Context-Sensitive Scenario/Script Trigger (Top-level for ?demo=1 hands-free, WebSocket, or Hotkey)
 window.triggerContextAwareDemo = function() {
     console.log("🎯 Triggered Context-Sensitive Scenario");
-    let currentApp = 'introduction';
+    const forcedApp = (sessionStorage.getItem('pipulate_demo_app') || '').trim();
+    if (forcedApp) sessionStorage.removeItem('pipulate_demo_app');
+    let currentApp = forcedApp || 'introduction';
     const path = window.location.pathname;
-    if (path.includes('/redirect/')) {
+    if (forcedApp) {
+        currentApp = forcedApp.replace(/^\d+_/, '');
+    } else if (path.includes('/redirect/')) {
         currentApp = path.split('/redirect/')[1];
     } else if (path !== '/' && path !== '') {
         const parts = path.split('/').filter(p => p);
@@ -1239,6 +1243,7 @@ async function executeSystemReplyStep(step) {
 async function speakDemoStepSynchronously(rawText) {
     const cleanText = window.resolveDemoTemplate(rawText || '').trim();
     if (!cleanText) return { success: false, skipped: true };
+    if (sessionStorage.getItem('pipulate_fast_demo') === '1') return { success: true, skipped: true };
     let spokenText = cleanText;
     if (isMac && spokenText.toLowerCase().includes('control alt')) {
         spokenText = spokenText
@@ -3288,10 +3293,29 @@ const bootPlayerPiano = () => {
 
     // Auto-trigger Ghost Driver when ?demo=1 or #demo=1 is passed (e.g. via ytapp on Honeybot)
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('demo') === '1' || window.location.hash.includes('demo=1')) {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const getDemoParam = (k) => urlParams.get(k) || hashParams.get(k);
+    if (getDemoParam('fast') === '1') {
+        sessionStorage.setItem('pipulate_fast_demo', '1');
+    } else if (getDemoParam('demo') === '1' || getDemoParam('handoff')) {
+        sessionStorage.removeItem('pipulate_fast_demo');
+    }
+    const handoffApp = (getDemoParam('handoff') || '').trim();
+    if (/^[a-z0-9_-]+$/i.test(handoffApp)) {
+        const handoffMs = Math.max(600, parseInt(getDemoParam('handoff_ms') || '5000', 10) || 5000);
+        setTimeout(() => flashElementWithGoldEffect(document.getElementById('next-button') ? 'next-button' : 'introduction-container'), Math.max(200, handoffMs - 900));
+        setTimeout(() => {
+            sessionStorage.setItem('pipulate_auto_demo', '1');
+            sessionStorage.setItem('pipulate_demo_app', handoffApp);
+            const fastSuffix = sessionStorage.getItem('pipulate_fast_demo') === '1' ? '&fast=1' : '';
+            window.location.href = `/redirect/${handoffApp}#demo=1${fastSuffix}`;
+        }, handoffMs);
+        return;
+    }
+    if (getDemoParam('demo') === '1') {
         sessionStorage.setItem('pipulate_auto_demo', '1');
-        if (urlParams.get('url')) {
-            sessionStorage.setItem('pipulate_demo_target_url', urlParams.get('url'));
+        if (getDemoParam('url')) {
+            sessionStorage.setItem('pipulate_demo_target_url', getDemoParam('url'));
         } else {
             sessionStorage.removeItem('pipulate_demo_target_url');
         }
