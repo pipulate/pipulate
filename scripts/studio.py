@@ -8,12 +8,11 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STUDIO_DISPLAY = os.environ.get("PIPULATE_STUDIO_DISPLAY", ":20")
@@ -28,41 +27,53 @@ STUDIO_DIR = Path(os.environ.get("PIPULATE_STUDIO_DIR", "~/.local/share/pipulate
 TAKES_DIR = Path(os.environ.get("PIPULATE_STUDIO_VIDEOS", "~/Videos/pipulate_studio")).expanduser()
 OBS_CFG_DIR = Path(os.environ.get("PIPULATE_STUDIO_OBS_DIR", "~/.config/pipulate/studio_obs")).expanduser()
 REC_STATE_FILE = Path(f"/tmp/pipulate_studio_rec_{os.getuid()}.json")
+FFCAPS_CACHE_FILE = Path(f"/tmp/pipulate_studio_ffcaps_{os.getuid()}.json")
+FFMPEG_LOG_FILE = Path(f"/tmp/pipulate_studio_ffmpeg_{os.getuid()}.log")
 
 def _sys_env(**extra: str) -> dict[str, str]:
     drop = ("LD_LIBRARY_PATH", "SESSION_MANAGER", "DESKTOP_STARTUP_ID")
     env = {k: v for k, v in os.environ.items() if k not in drop}
     if Path("/run/opengl-driver/lib").is_dir():
         env["LD_LIBRARY_PATH"] = "/run/opengl-driver/lib"
+    p_sock = Path(f"/run/user/{os.getuid()}/pulse/native")
+    if p_sock.exists() and "PULSE_SERVER" not in env:
+        env["PULSE_SERVER"] = f"unix:{p_sock}"
     env["PATH"] = "/run/current-system/sw/bin:" + env.get("PATH", "")
     return {**env, **extra}
 
 def _http_alive(port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico", timeout=1.2) as r:
-            return r.status < 500
-    except urllib.error.HTTPError as e:
-        return e.code < 500
+        with socket.create_connection(("127.0.0.1", port), timeout=0.35) as s:
+            s.settimeout(0.35)
+            s.sendall(b"GET /favicon.ico HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            toks = s.recv(64).decode("latin1", "ignore").splitlines()[0].split()
+            return len(toks) >= 2 and toks[1].isdigit() and int(toks[1]) < 500
     except Exception:
         return False
 
-def _scan_studio_procs() -> dict[str, list[int]]:
+def _scan_studio_procs(include_clients: bool = False) -> dict[str, list[int]]:
     found: dict[str, list[int]] = {"xvfb": [], "wm": [], "vnc": [], "server": [], "clients": []}
-    me, disp_vals = os.getpid(), {f":{STUDIO_DISP_NUM}", f":{STUDIO_DISP_NUM}.0"}
+    me, uid, disp_vals = os.getpid(), os.getuid(), {f":{STUDIO_DISP_NUM}", f":{STUDIO_DISP_NUM}.0"}
     for entry in (Path("/proc").iterdir() if Path("/proc").is_dir() else ()):
         if not entry.name.isdigit() or int(entry.name) == me:
             continue
         try:
+            if entry.stat().st_uid != uid:
+                continue
             argv = [x.decode("utf-8", "ignore") for x in (entry / "cmdline").read_bytes().split(b"\x00") if x]
             if not argv:
                 continue
             pid, exe, cmd = int(entry.name), os.path.basename(argv[0]), " ".join(argv)
-            env_m = dict(i.decode("utf-8", "ignore").split("=", 1) for i in (entry / "environ").read_bytes().split(b"\x00") if b"=" in i)
             if "Xvfb" in exe and f":{STUDIO_DISP_NUM}" in argv:
                 found["xvfb"].append(pid)
-            elif "x11vnc" in exe and (str(STUDIO_VNC_PORT) in argv or f":{STUDIO_DISP_NUM}" in argv):
+                continue
+            if "x11vnc" in exe and (str(STUDIO_VNC_PORT) in argv or f":{STUDIO_DISP_NUM}" in argv):
                 found["vnc"].append(pid)
-            elif "server.py" in cmd and "python" in cmd and env_m.get("PIPULATE_PORT", "").strip() == str(STUDIO_PORT):
+                continue
+            if not include_clients and "xfwm4" not in exe and not ("server.py" in cmd and "python" in cmd):
+                continue
+            env_m = dict(i.decode("utf-8", "ignore").split("=", 1) for i in (entry / "environ").read_bytes().split(b"\x00") if b"=" in i)
+            if "server.py" in cmd and "python" in cmd and env_m.get("PIPULATE_PORT", "").strip() == str(STUDIO_PORT):
                 found["server"].append(pid)
             elif env_m.get("DISPLAY", "").strip() in disp_vals:
                 found["wm" if "xfwm4" in exe else "clients"].append(pid)
@@ -101,16 +112,30 @@ def cmd_status() -> int:
 
 def _resolve_ffmpeg() -> tuple[str, bool, bool]:
     env = _sys_env()
-    best, best_x11, best_nv = "", False, False
+    try:
+        cache = json.loads(FFCAPS_CACHE_FILE.read_text(encoding="utf-8")) if FFCAPS_CACHE_FILE.is_file() else {}
+    except Exception:
+        cache = {}
+    best, best_x11, best_nv, dirty = "", False, False, False
     for c in dict.fromkeys(x for x in ("/run/current-system/sw/bin/ffmpeg", shutil.which("ffmpeg") or "") if x and os.path.isfile(x)):
-        c_env = env if c.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
-        dev = subprocess.run([c, "-hide_banner", "-devices"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
-        enc = subprocess.run([c, "-hide_banner", "-encoders"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
-        has_x11, has_nv = ("x11grab" in dev or "xcbgrab" in dev), ("h264_nvenc" in enc)
+        rp = os.path.realpath(c)
+        if rp in cache and isinstance(cache[rp], list) and len(cache[rp]) == 2:
+            has_x11, has_nv = bool(cache[rp][0]), bool(cache[rp][1])
+        else:
+            c_env = env if c.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
+            dev = subprocess.run([c, "-hide_banner", "-devices"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
+            enc = subprocess.run([c, "-hide_banner", "-encoders"], env=c_env, capture_output=True, text=True, check=False).stdout or ""
+            has_x11, has_nv = ("x11grab" in dev or "xcbgrab" in dev), ("h264_nvenc" in enc)
+            cache[rp], dirty = [has_x11, has_nv], True
         if not best or (has_x11 and not best_x11):
             best, best_x11, best_nv = c, has_x11, has_nv
         if best_x11 and best_nv:
             break
+    if dirty:
+        try:
+            FFCAPS_CACHE_FILE.write_text(json.dumps(cache), encoding="utf-8")
+        except OSError:
+            pass
     return best, best_x11, best_nv
 
 def cmd_up() -> int:
