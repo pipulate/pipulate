@@ -2242,7 +2242,7 @@ apply.py
 # scripts/map_sheet.py  # [3,613 tokens | 15,605 bytes]
 # scripts/playground/prompt_feeder.py  # [746 tokens | 3,154 bytes]
 # scripts/refactor_cards.py  # [381 tokens | 1,483 bytes]
-# scripts/studio.py  # [7,091 tokens | 23,663 bytes]
+# scripts/studio.py  # [7,821 tokens | 26,230 bytes]
 # scripts/test_car_b.py  # [283 tokens | 1,090 bytes]
 # scripts/test_packages.sh  # [607 tokens | 2,134 bytes]
 # scripts/two_arm.py  # [4,665 tokens | 17,790 bytes]
