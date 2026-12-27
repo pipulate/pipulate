@@ -714,6 +714,13 @@ class ChipVoiceSystem:
         """Return the fastest available local audio player argv for output_path."""
         if system == "Darwin":
             return ["afplay", output_path]
+        sink = os.environ.get("PIPULATE_AUDIO_SINK", "").strip()
+        if sink:
+            for tool, flag in (("pw-play", f"--target={sink}"), ("paplay", f"--device={sink}")):
+                exe = shutil.which(tool)
+                if exe:
+                    cmd = [exe, flag, output_path]
+                    return ["env", "-u", "LD_LIBRARY_PATH", *cmd] if exe.startswith("/run/current-system/") else cmd
         for candidate in (
             ["play", "-q", output_path],
             ["pw-play", output_path],

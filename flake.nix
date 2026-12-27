@@ -570,6 +570,16 @@
           fi
           exec "$python_bin" "$root/scripts/articles/common.py" --broadcast pin "$@"
         '';
+        studioCommand = pkgs.writeShellScriptBin "studio" ''
+          set -euo pipefail
+          root="''${PIPULATE_ROOT:-$PWD}"
+          python_bin="$root/.venv/bin/python"
+          if [ ! -x "$python_bin" ]; then
+            echo "studio: missing $python_bin; enter the Pipulate Nix shell first." >&2
+            exit 1
+          fi
+          exec "$python_bin" "$root/scripts/studio.py" "$@"
+        '';
         # PORT-SCOPED SERVER REAPER: stops only the Pipulate server matching $1
         # (and optional tmux session $2), leaving sibling ports such as :5002 untouched.
         stopPortScript = pkgs.writeShellScript "pipulate-stop-port" ''
@@ -1435,6 +1445,7 @@
           chimeCommand               # 1-word Prime marimba/alert audio toggle (Honeybot untouched)
           ytpinCommand               # 1-word Storytime Slot-B pin control (A/B alternating rotation)
           stageCommand               # Watchdog-free :5002 stage server in isolated git worktree
+          studioCommand              # Local :20.0 / :5003 Video Production Studio soundstage & NVENC recorder
           rgxCommand                 # Bounded AND-search over article files
           rgxcCommand                  # rgx plus holographic shards and hit context
           aiCommitCommand              # \g's commit generator resolves in-shell on every platform
