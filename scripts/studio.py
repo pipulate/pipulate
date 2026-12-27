@@ -11,6 +11,8 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -37,8 +39,10 @@ def _sys_env(**extra: str) -> dict[str, str]:
 
 def _http_alive(port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2.5) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico", timeout=1.2) as r:
             return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code < 500
     except Exception:
         return False
 
@@ -105,6 +109,8 @@ def _resolve_ffmpeg() -> tuple[str, bool, bool]:
         has_x11, has_nv = ("x11grab" in dev or "xcbgrab" in dev), ("h264_nvenc" in enc)
         if not best or (has_x11 and not best_x11):
             best, best_x11, best_nv = c, has_x11, has_nv
+        if best_x11 and best_nv:
+            break
     return best, best_x11, best_nv
 
 def cmd_up() -> int:
@@ -123,8 +129,8 @@ def cmd_up() -> int:
     _ensure_studio_server()
     return cmd_status()
 
-def _ensure_studio_server() -> bool:
-    if _http_alive(STUDIO_PORT):
+def _ensure_studio_server(sync_head: bool = False) -> bool:
+    if not sync_head and _http_alive(STUDIO_PORT):
         return True
     STUDIO_DIR.parent.mkdir(parents=True, exist_ok=True)
     if not (STUDIO_DIR / ".git").exists():
@@ -143,10 +149,14 @@ def _ensure_studio_server() -> bool:
         (STUDIO_DIR / ".env").symlink_to(REPO_ROOT / ".env")
     if (STUDIO_DIR / "scripts" / "link_tiers.sh").is_file():
         subprocess.run(["bash", str(STUDIO_DIR / "scripts" / "link_tiers.sh")], cwd=str(STUDIO_DIR), capture_output=True, check=False)
+    if sync_head and (STUDIO_DIR / ".git").exists():
+        sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
+        if sha:
+            subprocess.run(["git", "-C", str(STUDIO_DIR), "checkout", "--quiet", "--detach", "--force", sha], check=False)
     (Path.home() / ".config" / "pipulate").mkdir(parents=True, exist_ok=True)
     (Path.home() / ".config" / "pipulate" / f"voice_{STUDIO_PORT}").write_text("yes\n", encoding="utf-8")
     subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
-    boot = f'export LD_LIBRARY_PATH="{os.environ.get("LD_LIBRARY_PATH", "")}" PIPULATE_ROOT="{STUDIO_DIR}" PIPULATE_PORT="{STUDIO_PORT}" PIPULATE_NO_WATCHDOG=1 PIPULATE_QUIET_START=1 PIPULATE_AUDIO_SINK="{STUDIO_SINK}" PULSE_SINK="{STUDIO_SINK}" && source "{STUDIO_DIR}/.venv/bin/activate" && exec python server.py --quiet-start'
+    boot = f'export DISPLAY="{STUDIO_DISPLAY}.0" LD_LIBRARY_PATH="{os.environ.get("LD_LIBRARY_PATH", "")}" PIPULATE_ROOT="{STUDIO_DIR}" PIPULATE_PORT="{STUDIO_PORT}" PIPULATE_NO_WATCHDOG=1 PIPULATE_QUIET_START=1 PIPULATE_AUDIO_SINK="{STUDIO_SINK}" PULSE_SINK="{STUDIO_SINK}" && source "{STUDIO_DIR}/.venv/bin/activate" && exec python server.py --quiet-start'
     subprocess.run(["tmux", "new-session", "-d", "-s", STUDIO_TMUX, "-c", str(STUDIO_DIR), boot], check=True)
     return any(_http_alive(STUDIO_PORT) or time.sleep(0.5) for _ in range(40))
 
@@ -235,18 +245,65 @@ def cmd_down() -> int:
     print(f"🛑 Studio {STUDIO_DISPLAY} / :{STUDIO_PORT} stopped cleanly (Desk :1/:5001 & Honeybot :10.0/:5002 untouched).")
     return 0
 
+def cmd_sync() -> int:
+    ok = _ensure_studio_server(sync_head=True)
+    print(f"{'✅' if ok else '❌'} Studio :{STUDIO_PORT} worktree synced to HEAD ({STUDIO_DIR}).")
+    return 0 if ok else 1
+
+def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", dry_run: bool = False) -> int:
+    kind = (demo or "vim").strip().lower()
+    if kind not in ("vim", "optics"):
+        print("❌ Expected `studio shoot vim` or `studio shoot optics`.", file=sys.stderr)
+        return 2
+    slug = name if (name and name != "take") else ("its_time_to_vim" if kind == "vim" else "911_llm_optics")
+    py_bin, yt_py = str(REPO_ROOT / ".venv" / "bin" / "python"), str(REPO_ROOT / "scripts" / "ytstage.py")
+    if kind == "vim":
+        d_argv = [py_bin, yt_py, "vim", "demo", "--prime", "--display", f"{STUDIO_DISPLAY}.0", *(["--fast"] if fast else [])]
+    else:
+        sub = f"/optics_workflow?demo=1&url={urllib.parse.quote(url, safe='')}" if url else "optics-demo"
+        outro = "Audit sealed in SHA-256 optics deed dot zip. Inspect any site free at Sun Pug dot I O."
+        d_argv = [py_bin, yt_py, "app", sub, "--prime", "--display", f"{STUDIO_DISPLAY}.0", "--port", str(STUDIO_PORT), "--wait", "--outro", outro]
+    if dry_run:
+        print(f"🎬 [DRY RUN] studio shoot {kind} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | slug={slug}")
+        print(f"   • Choreography: {' '.join(d_argv)}")
+        return 0
+    cmd_up()
+    r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
+    s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
+    if r_sha and r_sha != s_sha:
+        _ensure_studio_server(sync_head=True)
+    if cmd_record(seconds=0, name=slug) != 0:
+        return 1
+    rec_out = Path(json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))["out"])
+    d_env = {**os.environ, "PIPULATE_PORT": str(STUDIO_PORT), "PIPULATE_AUDIO_SINK": STUDIO_SINK, "PULSE_SINK": STUDIO_SINK, "PIPULATE_VOICE": "yes"}
+    rc = 1
+    try:
+        time.sleep(0.6)
+        rc = subprocess.run(d_argv, env=d_env, check=False).returncode
+        time.sleep(0.8)
+    finally:
+        cmd_stop_record()
+    print(f"{'✅' if rc == 0 else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
+    print(f"   • Cut 16:9 MP4  : studio cut {rec_out.name} --preset yt\n   • Cut 9:16 Short: studio cut {rec_out.name} --preset short")
+    return rc
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
-    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "peek", "record", "stop-record", "obs"))
-    p.add_argument("seconds", nargs="?", type=int, default=0, help="Optional duration in seconds for `studio record`.")
-    p.add_argument("--name", default="take", help="Filename slug for `studio record`.")
+    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "record", "stop-record", "obs", "shoot"))
+    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, or `vim`|`optics` for `shoot`.")
+    p.add_argument("--name", default="take", help="Filename slug for `record` or `shoot`.")
+    p.add_argument("--url", default="", help="Target URL for `studio shoot optics --url ...`.")
+    p.add_argument("--fast", action="store_true", help="Fast typing cadence for `studio shoot vim --fast`.")
     p.add_argument("--interactive", action="store_true", help="Open `studio peek` with mouse/keyboard enabled.")
+    p.add_argument("--dry-run", action="store_true", help="Print plan without side effects.")
     args = p.parse_args()
     if args.action == "peek":
         return cmd_peek(interactive=args.interactive)
     if args.action == "record":
-        return cmd_record(seconds=args.seconds, name=args.name)
-    return {"up": cmd_up, "down": cmd_down, "status": cmd_status, "stop-record": cmd_stop_record, "obs": cmd_obs}[args.action]()
+        return cmd_record(seconds=int(args.target) if str(args.target).isdigit() else 0, name=args.name)
+    if args.action == "shoot":
+        return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, dry_run=args.dry_run)
+    return {"up": cmd_up, "down": cmd_down, "sync": cmd_sync, "status": cmd_status, "stop-record": cmd_stop_record, "obs": cmd_obs}[args.action]()
 
 if __name__ == "__main__":
     sys.exit(main())
