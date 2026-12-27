@@ -1753,8 +1753,10 @@ def run_ytvim_demo(
     return {"ok": ok_val, "journal_text": j_txt, "reinstalled": sp_reborn, "deleted_on_air": rm_logged, "ansi_bytes": len(ansi_buf), "cast_file": cast_str}
 
 
-def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_override: str = "", fast: bool = False, dry_run: bool = False) -> int:
+def run_sandwich_demo(app_slug: str = "hello_workflow", port: int = 5003, display_override: str = "", fast: bool = False, dry_run: bool = False) -> int:
     """Run the 3-Act Sandwich Video Template on an X11 studio display (CLI install -> Browser Ghost Driver -> rm -rf)."""
+    if app_slug == "hello":
+        app_slug = "hello_workflow"
     repo_root = Path(__file__).resolve().parents[1]
     install_sh, disp = repo_root / "assets" / "installer" / "install.sh", (display_override or os.environ.get("DISPLAY", ":20.0"))
     is_studio = disp.lstrip(":").split(".")[0] not in ("", "0", "1")
@@ -1784,7 +1786,7 @@ def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_overrid
         for _ in range(20):
             time.sleep(0.12)
             if shutil.which("wmctrl", path=x_env["PATH"]):
-                subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,skip_taskbar,skip_pager"], env=x_env, check=False)
+                subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             if sz_p.is_file() and sz_p.read_text(encoding="utf-8").strip():
                 pts = sz_p.read_text(encoding="utf-8").strip().split()
                 if len(pts) == 2 and all(x.isdigit() for x in pts):
@@ -1829,19 +1831,26 @@ def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_overrid
             os.write(master_fd, b"\r" if ch == "\r" else ch.encode("utf-8"))
             time.sleep(max(0.003, dt))
             prev = ch
+    def _run_cli(cmd_str: str, limit_s: float = 4.0) -> bool:
+        mark = len(ansi_buf)
+        _type_keys(cmd_str + "\r")
+        return _wait_out(prompt_tok, mark, limit_s)
+
     installed_ok = deed_ok = swept_ok = False
     try:
         _wait_out(prompt_tok, 0, 5.0)
         if studio_audio:
             _speak_local_studio("Every single time, we start from scratch on the command line. Install Sun Pug into a disposable folder while your journal stays safe outside.")
-        mk = len(ansi_buf); _type_keys("curl -fsSL https://" + "sunpug.io | bash\r"); _wait_out(prompt_tok, mk, 5.0)
+        _run_cli("curl -fsSL https://" + "sunpug.io | bash", 5.0)
         installed_ok = (sp_dir / ".door").is_file()
-        mk = len(ansi_buf); _type_keys("ls ~\r"); _wait_out(prompt_tok, mk, 4.0)
+        _run_cli("ls ~", 4.0)
         _type_keys("sunpug\r")
         any(gate_p.is_file() or time.sleep(0.05) for _ in range(80))
         time.sleep(0.35 if fast else 0.9)
-        subprocess.run(["pkill", "-f", str(prof)], check=False); shutil.rmtree(prof, ignore_errors=True)
-        (prof / "chrome").mkdir(parents=True, exist_ok=True); (prof / "downloads").mkdir(parents=True, exist_ok=True)
+        subprocess.run(["pkill", "-f", str(prof)], check=False)
+        shutil.rmtree(prof, ignore_errors=True)
+        (prof / "chrome").mkdir(parents=True, exist_ok=True)
+        (prof / "downloads").mkdir(parents=True, exist_ok=True)
         (prof / "user.js").write_text(DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(prof / "downloads")), encoding="utf-8")
         (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
         (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
@@ -1853,12 +1862,17 @@ def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_overrid
                 time.sleep(0.15)
                 wids = [ln.split()[0] for ln in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines() if any(k in ln for k in ("Firefox", "Pipulate", "Home", "Hello"))]
                 if wids:
-                    subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, check=False)
-                    subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=x_env, check=False)
+                    subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                     break
         if studio_audio:
             _speak_local_studio("First-time launch: your local web app opens in the browser, then Ghost Driver runs Hello Workflow step by step.")
-        rcpts = [d / "data" / f"{app_slug}_demo_receipt.json" for d in (STUDIO_DIR, STAGE_DIR, repo_root)]
+        slug_keys = dict.fromkeys((app_slug, app_slug.split("_", 1)[0]))
+        rcpts = [
+            d / "data" / f"{sk}_demo_receipt.json"
+            for d in (STUDIO_DIR, STAGE_DIR, repo_root)
+            for sk in slug_keys
+        ]
         while time.time() < app_t0 + 95.0 and not deed_ok:
             deed_ok = any(rp.is_file() and rp.stat().st_mtime > app_t0 for rp in rcpts)
             if not deed_ok:
@@ -1869,17 +1883,21 @@ def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_overrid
             time.sleep(0.6 if fast else 1.4)
         if ff_proc is not None:
             ff_proc.terminate()
-        subprocess.run(["pkill", "-f", str(prof)], check=False); ff_proc = None
-        time.sleep(0.35); mk = len(ansi_buf); gate_p.unlink(missing_ok=True)
+        subprocess.run(["pkill", "-f", str(prof)], check=False)
+        ff_proc = None
+        time.sleep(0.35)
+        mk = len(ansi_buf)
+        gate_p.unlink(missing_ok=True)
         if shutil.which("wmctrl", path=x_env["PATH"]):
-            subprocess.run(["wmctrl", "-a", "PIPULATE_SANDWICH_CLI"], env=x_env, check=False)
+            subprocess.run(["wmctrl", "-a", "PIPULATE_SANDWICH_CLI"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         _wait_out(prompt_tok, mk, 5.0)
         if studio_audio:
             _speak_local_studio("Done. Quit the browser and delete the sunpug folder. Your journal survives untouched, with zero lock-in.")
-        mk = len(ansi_buf); _type_keys("rm -rf ~/sunpug && ls ~\r"); _wait_out(prompt_tok, mk, 4.0)
+        _run_cli("rm -rf ~/sunpug && ls ~", 4.0)
         swept_ok = (not sp_dir.exists()) and j_path.is_file()
-        mk = len(ansi_buf); _type_keys("cat ~/journal/journal.txt\r"); _wait_out(prompt_tok, mk, 4.0)
-        time.sleep(0.9 if fast else 2.8); _type_keys("exit\r")
+        _run_cli("cat ~/journal/journal.txt", 4.0)
+        time.sleep(0.9 if fast else 2.8)
+        _type_keys("exit\r")
     finally:
         if ff_proc is not None:
             ff_proc.terminate()
@@ -1890,12 +1908,14 @@ def run_sandwich_demo(app_slug: str = "hello", port: int = 5003, display_overrid
             os.close(master_fd)
         except OSError:
             pass
-        rd_th.join(timeout=2.0); prime_fh.close()
+        rd_th.join(timeout=2.0)
+        prime_fh.close()
         if alac_proc is not None:
             alac_proc.terminate()
         for fp in (p_fifo, sz_p):
             fp.unlink(missing_ok=True)
-        shutil.rmtree(prof, ignore_errors=True); shutil.rmtree(home_d, ignore_errors=True)
+        shutil.rmtree(prof, ignore_errors=True)
+        shutil.rmtree(home_d, ignore_errors=True)
     ok_all = bool(installed_ok and deed_ok and swept_ok)
     _record_stage_receipt("sandwich", "studio" if is_studio else "prime", ok_all, f"app={app_slug},port={port},disp={disp},fast={fast}")
     return 0 if ok_all else 1
