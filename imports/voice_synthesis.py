@@ -710,13 +710,17 @@ class ChipVoiceSystem:
             self.last_error = f"{type(e).__name__}: {e}"
             return False
 
+    def _voice_lock_path(self) -> str:
+        sink = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.environ.get("PIPULATE_AUDIO_SINK", "").strip())
+        return f"/tmp/pipulate_voice.{sink}.lock.{os.getuid()}" if sink else f"/tmp/pipulate_voice.lock.{os.getuid()}"
+
     def _resolve_play_cmd(self, output_path: str, system: str) -> list:
         """Return the fastest available local audio player argv for output_path."""
         if system == "Darwin":
             return ["afplay", output_path]
         sink = os.environ.get("PIPULATE_AUDIO_SINK", "").strip()
         if sink:
-            for tool, flag in (("pw-play", f"--target={sink}"), ("paplay", f"--device={sink}")):
+            for tool, flag in (("paplay", f"--device={sink}"), ("pw-play", f"--target={sink}")):
                 exe = shutil.which(tool)
                 if exe:
                     cmd = [exe, flag, output_path]
@@ -805,7 +809,7 @@ class ChipVoiceSystem:
             import fcntl
             import time
             import platform
-            lock_path = f"/tmp/pipulate_voice.lock.{os.getuid()}"
+            lock_path = self._voice_lock_path()
             lock_file = open(lock_path, "w")
             _deadline = time.monotonic() + 30
             while True:
@@ -950,7 +954,7 @@ class ChipVoiceSystem:
             # anyway -- two users are two audio sessions. The uid suffix makes
             # collision unrepresentable instead of merely permitted, which is
             # THE DERIVED-PATH RULE applied to a lock file.
-            lock_path = f"/tmp/pipulate_voice.lock.{os.getuid()}"
+            lock_path = self._voice_lock_path()
             lock_file = open(lock_path, "w")
             _deadline = time.monotonic() + 30
             while True:

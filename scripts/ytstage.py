@@ -49,6 +49,21 @@ STAGE_PORT = _parse_port_env("PIPULATE_STAGE_PORT", 5002)
 STAGE_DIR = Path(
     os.path.expanduser(os.environ.get("PIPULATE_STAGE_DIR", "~/.local/share/pipulate/stage"))
 )
+STUDIO_DIR = Path(
+    os.path.expanduser(os.environ.get("PIPULATE_STUDIO_DIR", "~/.local/share/pipulate/studio"))
+)
+
+
+def _prime_x11_env(disp: str) -> dict[str, str]:
+    """Clean system X11 env for local Prime/Studio apps (Mesa GLVND on virtual Xvfb displays)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "SESSION_MANAGER", "DESKTOP_STARTUP_ID")}
+    if Path("/run/opengl-driver/lib").is_dir():
+        env["LD_LIBRARY_PATH"] = "/run/opengl-driver/lib"
+    env["PATH"] = "/run/current-system/sw/bin:" + env.get("PATH", "")
+    env["DISPLAY"] = disp
+    if disp.lstrip(":").split(".")[0] not in ("", "0", "1"):
+        env.update({"LIBGL_ALWAYS_SOFTWARE": "1", "__GLX_VENDOR_LIBRARY_NAME": "mesa", "MOZ_WEBRENDER": "0"})
+    return env
 STAGE_MAX_AGE_SEC = int(os.environ.get("PIPULATE_STAGE_MAX_AGE", "43200"))
 STAGE_FD_RATIO_MAX = 0.65
 STAGE_FD_ABS_MAX = int(os.environ.get("PIPULATE_STAGE_FD_MAX", "1536"))
@@ -819,9 +834,21 @@ def _clear_stage_audio_bridge() -> None:
         pass
 
 
+def _speak_local_studio(say_text: str, dry_run: bool = False) -> int:
+    clean = (say_text or "").strip()
+    if not clean or dry_run:
+        return 0
+    repo_r = str(Path(__file__).resolve().parents[1])
+    if repo_r not in sys.path:
+        sys.path.insert(0, repo_r)
+    from imports.voice_synthesis import chip_voice_system as cvs
+    return 0 if (cvs is not None and cvs.synthesize_and_play(clean, ceremony=True)) else 1
+
+
 def _wait_for_local_voice_idle(max_wait: float = 20.0) -> None:
-    """Wait until any in-flight ChipVoiceSystem SSH speech releases pipulate_voice.lock."""
-    lock_path = f"/tmp/pipulate_voice.lock.{os.getuid()}"
+    """Wait until any in-flight ChipVoiceSystem speech releases pipulate_voice.lock."""
+    sink = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.environ.get("PIPULATE_AUDIO_SINK", "").strip())
+    lock_path = f"/tmp/pipulate_voice.{sink}.lock.{os.getuid()}" if sink else f"/tmp/pipulate_voice.lock.{os.getuid()}"
     try:
         lf = open(lock_path, "w")
     except OSError:
@@ -1421,14 +1448,34 @@ def run_ytvim_demo(
         print(f"🎬 [DRY RUN] ytvim demo | surface={surface} | local_only={local_only} | fast={fast} | cast_out={cast_out}")
         return {"ok": True, "dry_run": True, "journal_text": "", "reinstalled": False, "deleted_on_air": False, "ansi_bytes": 0, "cast_file": ""}
     rows, cols, ssh_pipe, prime_proc, prime_fh, p_fifo = (32, 104, None, None, None, Path("/tmp/ytvim_prime.ansi")) if prime_window else (30, 100, None, None, None, None)
+    is_studio_vim = False
     if prime_window and p_fifo is not None:
         local_only = True
         disp = display_override or os.environ.get("DISPLAY", ":0")
-        p_fifo.unlink(missing_ok=True)
+        is_studio_vim = disp.lstrip(":").split(".")[0] not in ("", "0", "1")
+        x_env = _prime_x11_env(disp)
+        sz_p = Path("/tmp/ytvim_prime.size")
+        for fp in (p_fifo, sz_p):
+            fp.unlink(missing_ok=True)
         p_fifo.write_text("\033[2J\033[H", encoding="utf-8")
         prime_fh = open(p_fifo, "ab", buffering=0)
-        if shutil.which("alacritty") and disp:
-            prime_proc = subprocess.Popen(["alacritty", "--title", "PIPULATE_PRIME_VIM_STAGE", "-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0", "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & exec tail -f -c +1 {p_fifo}"], env={**os.environ, "DISPLAY": disp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        alac_exe = shutil.which("alacritty", path=x_env["PATH"])
+        if alac_exe and disp:
+            if is_studio_vim and shutil.which("xdotool", path=x_env["PATH"]):
+                subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
+            w_opts = ["-o", 'window.startup_mode="Fullscreen"', "-o", 'window.decorations="None"', "-o", "font.size=18.0"] if is_studio_vim else ["-o", "window.dimensions={columns=104, lines=32}", "-o", "font.size=16.0"]
+            prime_proc = subprocess.Popen([alac_exe, "--title", "PIPULATE_PRIME_VIM_STAGE", *w_opts, "-e", "bash", "-c", f"stty -echo -echoctl -icanon </dev/tty 2>/dev/null || true; cat </dev/tty >/dev/null 2>&1 & sleep 0.35; stty size </dev/tty > {sz_p} 2>/dev/null || true; exec tail -f -c +1 {p_fifo}"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            if is_studio_vim:
+                for _ in range(20):
+                    time.sleep(0.12)
+                    if shutil.which("wmctrl", path=x_env["PATH"]):
+                        subprocess.run(["wmctrl", "-r", "PIPULATE_PRIME_VIM_STAGE", "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, check=False)
+                    if sz_p.is_file() and sz_p.read_text(encoding="utf-8").strip():
+                        pts = sz_p.read_text(encoding="utf-8").strip().split()
+                        if len(pts) == 2 and all(x.isdigit() for x in pts):
+                            rows, cols = max(16, int(pts[0])), max(60, int(pts[1]))
+                        sz_p.unlink(missing_ok=True)
+                        break
     if not local_only:
         sz_f = "/tmp/ytvim.size"
         r_prep = (
@@ -1579,10 +1626,15 @@ def run_ytvim_demo(
                 time.sleep(max(0.002, dt))
             prev_ch = ch
     j_txt, sp_reborn, rm_logged = "", False, False
+    studio_audio = bool(is_studio_vim and os.environ.get("PIPULATE_AUDIO_SINK", "").strip() and not fast)
+    def _say_vim(line: str, studio_alt: str = "") -> None:
+        if not local_only:
+            speak_on_honeybot(line, dry_run=False)
+        elif studio_audio:
+            _speak_local_studio(studio_alt or line, dry_run=False)
     try:
         _wait_out(prompt_tok, 0, 4.0)
-        if not local_only:
-            speak_on_honeybot("It's time to Vim. Inspect Sun Pug dot I O in less with J and K, then install into tilde slash sunpug.", dry_run=False)
+        _say_vim("It's time to Vim. Inspect Sun Pug dot I O in less with J and K, then install into tilde slash sunpug.")
         mk = len(ansi_buf)
         _type_keys("curl -fsSL https://" + "sunpug.io | less\r")
         _wait_out(b"WELCOME", mk, 4.0)
@@ -1596,8 +1648,7 @@ def run_ytvim_demo(
         mk = len(ansi_buf)
         _type_keys("curl -fsSL https://" + "sunpug.io | bash\r")
         _wait_out(prompt_tok, mk, 4.0)
-        if not local_only:
-            speak_on_honeybot("Now type journal, press backslash J, and save your first private one-file-for-life note in Neovim.", dry_run=False)
+        _say_vim("Now type journal, press backslash J, and save your first private one-file-for-life note in Neovim.")
         mk = len(ansi_buf)
         _type_keys("journal\r")
         _wait_out(b"init.lua loaded", mk, 5.0)
@@ -1612,8 +1663,7 @@ def run_ytvim_demo(
         mk = len(ansi_buf)
         _type_keys(":wq\r")
         _wait_out(prompt_tok, mk, 5.0)
-        if not local_only:
-            speak_on_honeybot("Now watch: delete the sunpug folder and reinstall anytime. Only disposable caches vanish; your journal stays safe.", dry_run=False)
+        _say_vim("Now watch: delete the sunpug folder and reinstall anytime. Only disposable caches vanish; your journal stays safe.")
         mk = len(ansi_buf)
         _type_keys("rm -rf ~/sunpug\r")
         _wait_out(prompt_tok, mk, 4.0)
@@ -1627,8 +1677,7 @@ def run_ytvim_demo(
         mk = len(ansi_buf)
         _type_keys("head -n 12 ~/journal/journal.txt\r")
         _wait_out(prompt_tok, mk, 4.0)
-        if not local_only:
-            speak_on_honeybot("Every word survived in tilde slash journal. Returning now to Storytime.", dry_run=False)
+        _say_vim("Every word survived in tilde slash journal. Returning now to Storytime.", "Every word survived in tilde slash journal. Plain text you own, for life.")
         hold_s = 3.5 if (prime_window and not fast) else (2.0 * scale)
         time.sleep(max(0.1, hold_s))
         _type_keys("exit\r")
