@@ -754,7 +754,7 @@ def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask
         )
 
 
-def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, dry_run=False):
+def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, dry_run=False):
     """Pop a self-terminating, native-size, alpha-transparent media overlay on X11 without stealing focus."""
     target, dur, kind = resolve_media_target(spec, default_duration=duration, enroll=(not dry_run))
     if not target:
@@ -791,6 +791,17 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, dry_ru
         env["DISPLAY"] = display
     else:
         env["DISPLAY"] = env.get("DISPLAY") or ":0"
+    eff_sink = (sink or env.get("PIPULATE_AUDIO_SINK") or "").strip()
+    if eff_sink:
+        env["PULSE_SINK"] = eff_sink
+        p_sock = f"/run/user/{os.getuid()}/pulse/native"
+        if os.path.exists(p_sock) and "PULSE_SERVER" not in env:
+            env["PULSE_SERVER"] = f"unix:{p_sock}"
+    if env["DISPLAY"].lstrip(":").split(".")[0] not in ("", "0", "1"):
+        env.pop("LD_LIBRARY_PATH", None)
+        if os.path.isdir("/run/opengl-driver/lib"):
+            env["LD_LIBRARY_PATH"] = "/run/opengl-driver/lib"
+        env.update({"LIBGL_ALWAYS_SOFTWARE": "1", "__GLX_VENDOR_LIBRARY_NAME": "mesa"})
 
     orig_win = _get_active_window_id(env)
     proc = None
@@ -977,6 +988,8 @@ def main():
     parser.add_argument("--remote", action="store_true", help="Deliberately stage to Honeybot and pop on :10.0.")
     parser.add_argument("--auto-max", action="store_true", help="Mark popup as automatic Skinner trigger (requires >=2 viewers & post-boot grace).")
     parser.add_argument("--chat-max", action="store_true", help="Mark popup as viewer YouTube chat 'max' trigger.")
+    parser.add_argument("--display", default=None, help="Target X11 DISPLAY (e.g. :20.0 for Studio booth).")
+    parser.add_argument("--sink", default=None, help="Target PulseAudio/PipeWire sink (e.g. pipulate_studio).")
     parser.add_argument("--list", action="store_true", help="List available shorthand media assets.")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
     args = parser.parse_args()
@@ -1084,7 +1097,7 @@ def main():
         print(f"⚠️ Direct conjure diagnostic: {out} {(res.stderr or '').strip()}", file=sys.stderr)
         return 1
 
-    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, dry_run=args.dry_run)
+    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
