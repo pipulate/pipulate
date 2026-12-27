@@ -138,7 +138,7 @@ def _resolve_ffmpeg() -> tuple[str, bool, bool]:
             pass
     return best, best_x11, best_nv
 
-def cmd_up() -> int:
+def cmd_up(quiet: bool = False) -> int:
     env, xsock = _sys_env(), Path(f"/tmp/.X11-unix/X{STUDIO_DISP_NUM}")
     if not _scan_studio_procs()["xvfb"]:
         subprocess.Popen(["Xvfb", STUDIO_DISPLAY, "-screen", "0", STUDIO_GEOM, "+extension", "GLX", "+extension", "RENDER", "+extension", "COMPOSITE", "-nolisten", "tcp"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -146,13 +146,15 @@ def cmd_up() -> int:
     if xsock.exists() and not _scan_studio_procs()["wm"] and shutil.which("xfwm4", path=env["PATH"]):
         subprocess.Popen(["xfwm4", "--compositor=on"], env=_sys_env(DISPLAY=f"{STUDIO_DISPLAY}.0"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(0.3)
+        if shutil.which("xsetroot", path=env["PATH"]):
+            subprocess.run(["xsetroot", "-solid", "#0b0f19"], env=_sys_env(DISPLAY=f"{STUDIO_DISPLAY}.0"), check=False)
     if not _sink_module_ids() and shutil.which("pactl", path=env["PATH"]):
         prev = (subprocess.run(["pactl", "get-default-sink"], env=env, capture_output=True, text=True, check=False).stdout or "").strip()
         subprocess.run(["pactl", "load-module", "module-null-sink", f"sink_name={STUDIO_SINK}", "sink_properties=device.description=Pipulate_Studio"], env=env, capture_output=True, check=False)
         if prev and prev != STUDIO_SINK:
             subprocess.run(["pactl", "set-default-sink", prev], env=env, capture_output=True, check=False)
     _ensure_studio_server()
-    return cmd_status()
+    return 0 if quiet else cmd_status()
 
 def _ensure_studio_server(sync_head: bool = False) -> bool:
     if not sync_head and _http_alive(STUDIO_PORT):
@@ -186,7 +188,7 @@ def _ensure_studio_server(sync_head: bool = False) -> bool:
     return any(_http_alive(STUDIO_PORT) or time.sleep(0.5) for _ in range(40))
 
 def cmd_peek(interactive: bool = False) -> int:
-    cmd_up()
+    cmd_up(quiet=True)
     env = _sys_env()
     if not _scan_studio_procs()["vnc"]:
         if not shutil.which("x11vnc", path=env["PATH"]):
@@ -220,8 +222,11 @@ def cmd_stop_record() -> int:
     print(f"🎞️  Saved studio take: {out_p} ({out_p.stat().st_size if out_p.is_file() else 0:,} bytes)")
     return 0
 
-def cmd_record(seconds: int = 0, name: str = "take") -> int:
-    cmd_up()
+def cmd_record(seconds: int = 0, name: str = "take", ensure_up: bool = True) -> int:
+    if ensure_up:
+        cmd_up(quiet=True)
+    if REC_STATE_FILE.is_file():
+        cmd_stop_record()
     ff_bin, has_x11, has_nv = _resolve_ffmpeg()
     if not ff_bin or not has_x11:
         print("❌ System ffmpeg with x11grab not found. Rebuild NixOS packages (`nr`) first.", file=sys.stderr)
@@ -239,13 +244,22 @@ def cmd_record(seconds: int = 0, name: str = "take") -> int:
         rc = subprocess.run(argv, env=f_env, check=False).returncode
         print(f"🎞️  Take complete (rc={rc}, size={out_p.stat().st_size if out_p.is_file() else 0:,} B): {out_p}")
         return rc
-    proc = subprocess.Popen(argv, env=f_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    with open(FFMPEG_LOG_FILE, "wb") as log_fh:
+        proc = subprocess.Popen(argv, env=f_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log_fh, start_new_session=True)
+    for _ in range(12):
+        time.sleep(0.1)
+        if proc.poll() is not None:
+            err_t = FFMPEG_LOG_FILE.read_text(encoding="utf-8", errors="replace").strip() if FFMPEG_LOG_FILE.is_file() else ""
+            print(f"❌ ffmpeg exited early (rc={proc.returncode}): {err_t[-300:]}", file=sys.stderr)
+            return 1
+        if out_p.is_file() and out_p.stat().st_size > 0:
+            break
     REC_STATE_FILE.write_text(json.dumps({"pid": proc.pid, "out": str(out_p), "ts": time.time()}), encoding="utf-8")
     print(f"🔴 Studio recording LIVE (pid={proc.pid}) -> {out_p}\n   Stop & finalize anytime with: studio stop-record")
     return 0
 
 def cmd_obs() -> int:
-    cmd_up()
+    cmd_up(quiet=True)
     if not shutil.which("obs", path=_sys_env()["PATH"]):
         print("❌ obs not installed yet; run `nr` first.", file=sys.stderr)
         return 1
@@ -258,7 +272,7 @@ def cmd_obs() -> int:
 def cmd_down() -> int:
     cmd_stop_record()
     subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
-    procs = _scan_studio_procs()
+    procs = _scan_studio_procs(include_clients=True)
     for grp in ("vnc", "clients", "server", "wm", "xvfb"):
         for pid in procs[grp]:
             try:
@@ -292,25 +306,29 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         print(f"🎬 [DRY RUN] studio shoot {kind} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | slug={slug}")
         print(f"   • Choreography: {' '.join(d_argv)}")
         return 0
-    cmd_up()
+    cmd_up(quiet=True)
     r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
     s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
     if r_sha and r_sha != s_sha:
         _ensure_studio_server(sync_head=True)
-    if cmd_record(seconds=0, name=slug) != 0:
+    if cmd_record(seconds=0, name=slug, ensure_up=False) != 0:
         return 1
     rec_out = Path(json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))["out"])
     d_env = {**os.environ, "PIPULATE_PORT": str(STUDIO_PORT), "PIPULATE_AUDIO_SINK": STUDIO_SINK, "PULSE_SINK": STUDIO_SINK, "PIPULATE_VOICE": "yes"}
+    ding, paplay = REPO_ROOT / "assets" / "sounds" / "ding.wav", shutil.which("paplay", path=_sys_env()["PATH"])
+    if fast and ding.is_file() and paplay:
+        subprocess.Popen([paplay, f"--device={STUDIO_SINK}", str(ding)], env=_sys_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rc = 1
     try:
-        time.sleep(0.6)
+        time.sleep(0.25)
         rc = subprocess.run(d_argv, env=d_env, check=False).returncode
-        time.sleep(0.8)
+        time.sleep(0.6)
     finally:
         cmd_stop_record()
-    print(f"{'✅' if rc == 0 else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
+    ok = rc == 0 and rec_out.is_file() and rec_out.stat().st_size > 1024
+    print(f"{'✅' if ok else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
     print(f"   • Cut 16:9 MP4  : studio cut {rec_out.name} --preset yt\n   • Cut 9:16 Short: studio cut {rec_out.name} --preset short")
-    return rc
+    return 0 if ok else (rc or 1)
 
 def cmd_takes() -> int:
     files = sorted((p for p in (TAKES_DIR.iterdir() if TAKES_DIR.is_dir() else ()) if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
