@@ -120,7 +120,7 @@ def _reap_orphaned_tts_and_overlays():
                 cue_f.unlink(missing_ok=True)
         except OSError:
             pass
-    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", "/tmp/honeybot_rickroll.json", "/tmp/honeybot_spotlight_say.json"):
+    for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", "/tmp/honeybot_rickroll.json", "/tmp/honeybot_spotlight_say.json", "/tmp/honeybot_reboot_deferred.json"):
         try:
             Path(sentinel).unlink(missing_ok=True)
         except OSError:
@@ -177,6 +177,9 @@ def register_signal_handlers():
 SHOW_DURATION_MINUTES = int(os.environ.get("HONEYBOT_SHOW_DURATION_MINUTES", "720"))  # 12-hour memory refresh cycle
 REBOOT_WARN_LEAD_SECONDS = 120.0
 REBOOT_ANNOUNCE_LEAD_SECONDS = 45.0
+REBOOT_MAX_SAFE_VIEWERS = int(os.environ.get("HONEYBOT_REBOOT_MAX_VIEWERS", "1"))
+VIEWERS_CACHE_MAX_AGE_SEC = float(os.environ.get("HONEYBOT_VIEWERS_MAX_AGE_SEC", "660.0"))
+REBOOT_DEFERRED_STATUS_PATH = "/tmp/honeybot_reboot_deferred.json"
 PITCH_INTERVAL = 420        # 7-minute Copper grid: hits Markdown -> White Rabbit -> Intermission -> JS Trapdoor -> 911 Optics
 
 # Standby & wrap-up lines live canonically in forest.py (`forest` in Vim).
@@ -695,10 +698,13 @@ def run_tui_app(script_name, duration=None):
             lead_sec = REBOOT_ANNOUNCE_LEAD_SECONDS if total_sec > (REBOOT_ANNOUNCE_LEAD_SECONDS * 2) else 0.0
             deadline = start_ts + total_sec - lead_sec
             while not _shutting_down.is_set():
-                rem = deadline - time.time()
-                if rem <= 0:
-                    announce_scheduled_reboot()
-                    break
+                if (deadline - time.time()) <= 0:
+                    allowed, cur_v = can_scheduled_reboot_proceed()
+                    if allowed:
+                        _clear_reboot_deferred(cur_v)
+                        announce_scheduled_reboot()
+                        break
+                    _note_reboot_deferred(cur_v)
                 tail_proc = subprocess.Popen(
                     ["tail", "-f", "/var/log/nginx/access.log"],
                     stdout=subprocess.PIPE,
@@ -709,11 +715,26 @@ def run_tui_app(script_name, duration=None):
                     env=local_env,
                 )
                 try:
-                    proc.wait(timeout=rem)
-                except subprocess.TimeoutExpired:
-                    announce_scheduled_reboot()
-                    proc.terminate()
-                    break
+                    while proc.poll() is None and not _shutting_down.is_set():
+                        rem = deadline - time.time()
+                        if rem > 0:
+                            try:
+                                proc.wait(timeout=min(rem, 2.0))
+                                break
+                            except subprocess.TimeoutExpired:
+                                continue
+                        allowed, cur_v = can_scheduled_reboot_proceed()
+                        if allowed:
+                            _clear_reboot_deferred(cur_v)
+                            announce_scheduled_reboot()
+                            proc.terminate()
+                            break
+                        _note_reboot_deferred(cur_v)
+                        try:
+                            proc.wait(timeout=5.0)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
                 except KeyboardInterrupt:
                     if _graceful_reboot_requested:
                         announce_scheduled_reboot()
@@ -729,7 +750,7 @@ def run_tui_app(script_name, duration=None):
                                     child_p.kill()
                                 except Exception:
                                     pass
-                if _shutting_down.is_set() or (deadline - time.time()) <= 1.0:
+                if _shutting_down.is_set():
                     break
                 time.sleep(0.2)
         else:
@@ -1803,7 +1824,7 @@ POST_WEEBO_BUFFER_SEC = 1.0
 _CACHED_SCREEN_GEOM = None
 
 
-def _read_honeybot_live_viewers(viewers_path: str = "/tmp/honeybot_viewers.json", max_age: float = 180.0) -> int:
+def _read_honeybot_live_viewers(viewers_path: str = "/tmp/honeybot_viewers.json", max_age: float = VIEWERS_CACHE_MAX_AGE_SEC) -> int:
     """Return live concurrent viewer count synced by ytwatch, or 0 when stale/absent."""
     try:
         import json as _vjson
@@ -3918,12 +3939,74 @@ REBOOT_ANNOUNCEMENT_TEXT = getattr(
 _process_boot_ts = time.time()
 _reboot_warned = False
 _reboot_announced = False
+_reboot_deferred_since = None
+_reboot_guard_lock = threading.Lock()
+_reboot_announce_lock = threading.Lock()
 
 
-def maybe_warn_scheduled_reboot(remaining_sec: float, ticker_path: str = "/tmp/honeybot_ticker.txt") -> bool:
-    """Fire a single non-disruptive 2-minute ticker + spoken advance warning before the 4-hour memory refresh."""
+def can_scheduled_reboot_proceed(
+    viewers_path: str = "/tmp/honeybot_viewers.json",
+    max_age: float = VIEWERS_CACHE_MAX_AGE_SEC,
+    max_safe_viewers: int = REBOOT_MAX_SAFE_VIEWERS,
+) -> tuple[bool, int]:
+    """Allow scheduled 12h reboot only at 0 or 1 viewers (deferring whenever >= 2 are watching)."""
+    v = _read_honeybot_live_viewers(viewers_path=viewers_path, max_age=max_age)
+    return (v <= int(max_safe_viewers), v)
+
+
+def _note_reboot_deferred(
+    viewers: int,
+    ticker_path: str = "/tmp/honeybot_ticker.txt",
+    status_path: str = REBOOT_DEFERRED_STATUS_PATH,
+) -> None:
+    """Wipe any premature 2-min reset ticker and record one TQM deferral receipt while viewers >= 2."""
+    global _reboot_warned, _reboot_deferred_since
+    import json as _djson
+    with _reboot_guard_lock:
+        if _reboot_warned:
+            _reboot_warned = False
+            try:
+                tp = Path(ticker_path)
+                warn_tk = getattr(_forest_mod, "REBOOT_WARN_TICKER", "SCHEDULED RESET IN").strip()
+                if tp.is_file() and tp.read_text(encoding="utf-8", errors="ignore").lstrip().startswith(("SCHEDULED RESET IN", warn_tk[:18])):
+                    tp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if _reboot_deferred_since is None:
+            _reboot_deferred_since = time.time()
+            print(f"🛡️ [REBOOT GUARD] Deferred scheduled {SHOW_DURATION_MINUTES}m refresh ({viewers} watching > max_safe={REBOOT_MAX_SAFE_VIEWERS}).", flush=True)
+        try:
+            Path(status_path).write_text(_djson.dumps({"deferred_since": round(_reboot_deferred_since, 3), "viewers": int(viewers), "updated_at": round(time.time(), 3)}) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
+def _clear_reboot_deferred(viewers: int, status_path: str = REBOOT_DEFERRED_STATUS_PATH) -> None:
+    """Log TQM clearance receipt when audience returns to 0 or 1 viewers after a deferred reboot."""
+    global _reboot_deferred_since
+    with _reboot_guard_lock:
+        started = _reboot_deferred_since
+        _reboot_deferred_since = None
+        Path(status_path).unlink(missing_ok=True)
+    if started is not None:
+        held_m = max(0.0, (time.time() - started) / 60.0)
+        print(f"🟢 [REBOOT GUARD] Ground state ({viewers} watching after {held_m:.1f}m hold) — running scheduled refresh.", flush=True)
+
+
+def maybe_warn_scheduled_reboot(
+    remaining_sec: float,
+    ticker_path: str = "/tmp/honeybot_ticker.txt",
+    viewers_path: str = "/tmp/honeybot_viewers.json",
+) -> bool:
+    """Fire a single non-disruptive 2-minute ticker + spoken advance warning when <= 1 viewer is watching."""
     global _reboot_warned
-    if _reboot_warned or remaining_sec > REBOOT_WARN_LEAD_SECONDS or remaining_sec <= REBOOT_ANNOUNCE_LEAD_SECONDS:
+    if remaining_sec > REBOOT_WARN_LEAD_SECONDS:
+        return False
+    allowed, cur_v = can_scheduled_reboot_proceed(viewers_path=viewers_path)
+    if not allowed:
+        _note_reboot_deferred(cur_v, ticker_path=ticker_path)
+        return False
+    if _reboot_warned or remaining_sec <= REBOOT_ANNOUNCE_LEAD_SECONDS:
         return False
     _reboot_warned = True
     try:
@@ -3947,26 +4030,27 @@ def maybe_warn_scheduled_reboot(remaining_sec: float, ticker_path: str = "/tmp/h
 def announce_scheduled_reboot():
     """Launch detached transparent #ffffff Falling Alice immediately to cover TTS + process restart."""
     global _reboot_announced
-    if _reboot_announced:
-        return
-    _reboot_announced = True
-    narrator.exclusive_mode.set()
-    try:
-        Path(REBOOT_ALICE_STAMP_PATH).write_text(f"{time.time():.3f}\n", encoding="utf-8")
-        if not _bgm_is_alive():
-            start_storytime_bgm()
-        _shutting_down.set()
-        narrator.interrupt()
-        for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json"):
-            Path(sentinel).unlink(missing_ok=True)
-        for pat in ("conjure_window_overlay", "patronus_visual_shield", "[f]alling_alice_overlay", MEDIA_OVERLAY_MARKER, "HONEYBOT_LIVE_VIM", "firefox"):
-            subprocess.run(["pkill", "-f", pat], check=False)
-        _conjure_detached_alice(passes=400, duration=300.0)
-        raw_path = narrator.prep_raw(REBOOT_ANNOUNCEMENT_TEXT)
-        narrator.play_raw(raw_path, fallback_text=REBOOT_ANNOUNCEMENT_TEXT)
-        narrator.queue.join()
-    except Exception:
-        pass
+    with _reboot_announce_lock:
+        if _reboot_announced:
+            return
+        _reboot_announced = True
+        narrator.exclusive_mode.set()
+        try:
+            Path(REBOOT_ALICE_STAMP_PATH).write_text(f"{time.time():.3f}\n", encoding="utf-8")
+            if not _bgm_is_alive():
+                start_storytime_bgm()
+            _shutting_down.set()
+            narrator.interrupt()
+            for sentinel in ("/tmp/honeybot_weebo_active", "/tmp/honeybot_optics_slot.json", "/tmp/honeybot_ytstage_paused.json", REBOOT_DEFERRED_STATUS_PATH):
+                Path(sentinel).unlink(missing_ok=True)
+            for pat in ("conjure_window_overlay", "patronus_visual_shield", "[f]alling_alice_overlay", MEDIA_OVERLAY_MARKER, "HONEYBOT_LIVE_VIM", "firefox"):
+                subprocess.run(["pkill", "-f", pat], check=False)
+            _conjure_detached_alice(passes=400, duration=300.0)
+            raw_path = narrator.prep_raw(REBOOT_ANNOUNCEMENT_TEXT)
+            narrator.play_raw(raw_path, fallback_text=REBOOT_ANNOUNCEMENT_TEXT)
+            narrator.queue.join()
+        except Exception:
+            pass
 
 
 RICKROLL_TRIGGER_PATH = "/tmp/honeybot_rickroll.json"
@@ -4142,12 +4226,16 @@ def perform_show(script):
             if _shutting_down.is_set():
                 return False
 
-            # --- The Timer Interrupt (2-min warning + 45s live-HUD announcement) ---
+            # --- The Timer Interrupt (2-min warning + 45s live-HUD announcement; deferred while viewers >= 2) ---
             rem_show = duration_seconds - (time.time() - _process_boot_ts)
             maybe_warn_scheduled_reboot(rem_show)
             if rem_show <= REBOOT_ANNOUNCE_LEAD_SECONDS:
-                announce_scheduled_reboot()
-                return False
+                allowed, cur_v = can_scheduled_reboot_proceed()
+                if allowed:
+                    _clear_reboot_deferred(cur_v)
+                    announce_scheduled_reboot()
+                    return False
+                _note_reboot_deferred(cur_v)
 
             # --- Chat Rewind / Jukebox / New-Story Cutover ---
             if check_restart_request():
@@ -4358,10 +4446,11 @@ def run_logs():
 
 
 def main():
-    global _process_boot_ts, _reboot_warned, _reboot_announced
+    global _process_boot_ts, _reboot_warned, _reboot_announced, _reboot_deferred_since
     _process_boot_ts = time.time()
     _reboot_warned = False
     _reboot_announced = False
+    _reboot_deferred_since = None
     _reap_orphaned_tts_and_overlays()
     write_stage_state("narrator", "inactive", "inactive")
     atexit.register(stop_storytime_bgm)
