@@ -1428,6 +1428,34 @@ def find_active_context_stanzas(overlay_text: str) -> List[str]:
     return active
 
 
+def elide_comounted_ast_outlines(
+    files_to_process: List[Tuple[str, str]], repo_root: str = REPO_ROOT
+) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """Drop '@path/to/file.py' AST outline mounts when the same file is also mounted raw."""
+    skip_pfx = (
+        '! ', '@', 'http://', 'https://', '!http://', '!https://', '@http://', '@https://',
+        '$http://', '$https://', '%http://', '%https://', '?http://', '?https://',
+    )
+    raw_real = {
+        os.path.realpath(os.path.join(repo_root, ep) if not os.path.isabs(ep) else ep)
+        for p, _c in files_to_process
+        if p and not p.startswith(skip_pfx)
+        for ep in (os.path.expanduser(p),)
+    }
+    kept: List[Tuple[str, str]] = []
+    elided: List[str] = []
+    for p, c in files_to_process:
+        if p.startswith('@') and not p.startswith(('@http://', '@https://')):
+            raw_local = os.path.expanduser(p[1:].strip())
+            full_p = os.path.join(repo_root, raw_local) if not os.path.isabs(raw_local) else raw_local
+            if os.path.realpath(full_p) in raw_real:
+                disp_p = os.path.relpath(full_p, repo_root).replace('\\', '/') if full_p.startswith(repo_root) else full_p
+                elided.append(f"@{disp_p}")
+                continue
+        kept.append((p, c))
+    return kept, elided
+
+
 def parse_file_list_from_config(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs: dict = None) -> List[Tuple[str, str]]:
     try:
         # Explicitly bind the repo root to the path for static analysis parity
@@ -2352,7 +2380,7 @@ Before addressing the user's prompt, perform the following verification steps:
     **CHEAPEST FALSIFYING PROBE:** Before proposing any code edit, identify the single cheapest command or inspection that could disprove your key assumption. For module moves, prefer `rg` call-site/import probes. For Nix, shell, packaging, or deployment changes, include a syntax/build probe such as `nix flake check`, `nix develop .#quiet`, or the project-specific command that would have caught the failure. If the required probe output is missing and the edit could affect another runtime, ask for the probe or the missing file context instead of patching. Spin wheels never.
 
 5.  **THE SEARCH/REPLACE PROTOCOL:** When executing a code edit, encode every file mutation inside `(3) PATCHES` exclusively as SEARCH/REPLACE blocks (or `WRITE_FILE` per item 10). You MUST NOT use unified diffs, `@@` hunks, or line numbers. Reproduce the SEARCH block EXACTLY as it appears in the original file, including all whitespace, blank lines, comments, string contents, and indentation. You MUST use `[[[SEARCH]]]`, `[[[DIVIDER]]]`, and `[[[REPLACE]]]` markers. Make the minimal change necessary. If multiple similar blocks exist, make the SEARCH section long enough to be uniquely identifiable.
-6.  **RAW SOURCE IS THE EDITABLE SURFACE:** By default, Codebase file bodies are emitted as raw source with no line-number prefixes. This raw source is the only safe material for SEARCH/REPLACE patching. If `--line-numbers` was passed, the context is in review mode; line prefixes such as `1: ` or `42: ` are navigation aids only and MUST NOT appear inside SEARCH or REPLACE blocks. **SANITIZED REGIONS ARE NOT RAW SOURCE:** a compile-lane substitution table rewrites this payload AFTER assembly, so a Codebase body or a `!` receipt may contain a redaction placeholder where the file on disk contains a real email, host, or client name. Those lines are UNPATCHABLE -- a SEARCH block quoting one fails the exact-match interlock with a diagnostic that looks like an indentation error and is not one. Never quote a redaction placeholder into a SEARCH block, and never transcribe one into a deliverable; anchor the edit on a neighbouring line and say which line you skipped and why. **EMPTY LINES MAY NOT SURVIVE TRANSPORT:** the compiler emits file bodies byte-faithful, but the paste that carries this payload into a chat window can collapse empty lines while leaving whitespace-only lines intact (convicted 2026-09-05: two deletion blocks refused, four hidden blanks in one function). A body showing two statements butted together may have a blank between them on disk, and no reading of the payload can tell. Anchor SEARCH blocks on single unique lines, or on spans that cross no boundary where a blank conventionally sits (between functions, after a docstring summary, after an early return, around a comment paragraph); never span such a boundary blind. When apply.py refuses and prints a BLANK-LINE GAP receipt, re-emit exactly the lines it lists, blanks included.
+6.  **RAW SOURCE IS THE EDITABLE SURFACE:** By default, Codebase file bodies are emitted as raw source with no line-number prefixes. This raw source is the only safe material for SEARCH/REPLACE patching. If `--line-numbers` was passed, the context is in review mode; line prefixes such as `1: ` or `42: ` are navigation aids only and MUST NOT appear inside SEARCH or REPLACE blocks. **AST OUTLINES ARE READ-ONLY SKELETONS:** Codebase entries prefixed with `@` (`@path/to/file.py`, headed `# [AST OUTLINE: ...]`) expose imports, constants, classes, and `def ...: ...  # Lx-Ly` signatures at ~90% token savings for architectural awareness, NEVER raw lines for patching; mount `path/to/file.py` without `@` in `(2) NEXT CONTEXT` before patching it (the compiler auto-elides `@file.py` if both are listed). **SANITIZED REGIONS ARE NOT RAW SOURCE:** a compile-lane substitution table rewrites this payload AFTER assembly, so a Codebase body or a `!` receipt may contain a redaction placeholder where the file on disk contains a real email, host, or client name. Those lines are UNPATCHABLE -- a SEARCH block quoting one fails the exact-match interlock with a diagnostic that looks like an indentation error and is not one. Never quote a redaction placeholder into a SEARCH block, and never transcribe one into a deliverable; anchor the edit on a neighbouring line and say which line you skipped and why. **EMPTY LINES MAY NOT SURVIVE TRANSPORT:** the compiler emits file bodies byte-faithful, but the paste that carries this payload into a chat window can collapse empty lines while leaving whitespace-only lines intact (convicted 2026-09-05: two deletion blocks refused, four hidden blanks in one function). A body showing two statements butted together may have a blank between them on disk, and no reading of the payload can tell. Anchor SEARCH blocks on single unique lines, or on spans that cross no boundary where a blank conventionally sits (between functions, after a docstring summary, after an early return, around a comment paragraph); never span such a boundary blind. When apply.py refuses and prints a BLANK-LINE GAP receipt, re-emit exactly the lines it lists, blanks included.
     NOTEBOOK EDITING PROTOCOL:
     When a `.ipynb` appears in Codebase, treat it as a Jupytext-rendered view for review, not an apply-safe target. Do not emit SEARCH/REPLACE blocks against `.ipynb` unless the prompt explicitly includes raw JSON or a notebook-aware write tool/protocol. Prefer:
     1. patching imported helper modules,
@@ -2371,7 +2399,7 @@ Before addressing the user's prompt, perform the following verification steps:
     ███████ ███████ ██     ██
     ██   ██ ██   ██ ██     ██
     ██   ██ ██   ██ █████  ██
-15. **CHISEL-STRIKE & ALLEY-OOP GOVERNOR (NO OCEAN-BOILING):** `apply.py` enforces a hard pre-write fence of `<= 5` files, `<= 12` blocks, and `<= 220` replacement lines per car (refusing larger cars unless `PIPULATE_DEEP_CAR=1`). On multi-step work or payloads `>= 100k` tokens, default to **1-2 file / `<= 120` replacement-line alley-oop passes**: land the cleanest prerequisite now, shed unedited heavyweight (`>= 40k`-token) bystander files from `(2) NEXT CONTEXT`, title the new `# Context N` stanza after the single next mechanism, and pass the baton in `(4) PROMPT` so pre-output thinking buffers never time out. Once the ride's stated deliverables are witnessed green with no repo patches remaining ("none means done"), re-mount `foo_files.py` in `(2) NEXT CONTEXT` for the Notary Dismount rather than pulling an unrequested on-deck project into the current article.
+15. **CHISEL-STRIKE & ALLEY-OOP GOVERNOR (NO OCEAN-BOILING):** `apply.py` enforces a hard pre-write fence of `<= 5` files, `<= 12` blocks, and `<= 220` replacement lines per car (refusing larger cars unless `PIPULATE_DEEP_CAR=1`). On multi-step work or payloads `>= 100k` tokens, default to **1-2 file / `<= 120` replacement-line alley-oop passes**: land the cleanest prerequisite now, shed unedited heavyweight (`>= 40k`-token) bystander files from `(2) NEXT CONTEXT` (or mount read-only bystander Python modules as `@path/to/file.py` AST outlines at ~90% token savings, switching to raw `path/to/file.py` without `@` strictly on the turn you patch that file), title the new `# Context N` stanza after the single next mechanism, and pass the baton in `(4) PROMPT` so pre-output thinking buffers never time out. Once the ride's stated deliverables are witnessed green with no repo patches remaining ("none means done"), re-mount `foo_files.py` in `(2) NEXT CONTEXT` for the Notary Dismount rather than pulling an unrequested on-deck project into the current article.
 '''
 
     def _generate_summary_content(self, verified_token_count: int) -> str:
@@ -3807,6 +3835,9 @@ def main():
         })
         logger.print(f"🎯 Added bumper matrix to context payload: {args.bumper}")
 
+    files_to_process, elided_ast = elide_comounted_ast_outlines(files_to_process, REPO_ROOT)
+    for el_lbl in elided_ast:
+        logger.print(f"🪶 Elided {el_lbl} AST outline (raw '{el_lbl[1:]}' is also mounted).")
     logger.note("--- Processing Files ---")
     import time
     for path, comment in files_to_process:
@@ -4441,10 +4472,15 @@ def main():
     for f in processed_files_data:
         if f['tokens'] >= ITEM_TOKEN_WARN_THRESHOLD:
             rel_lbl = os.path.relpath(f['path'], REPO_ROOT) if f['path'].startswith(REPO_ROOT) else f['path']
+            shed_hint = (
+                f"shed or downgrade to '@{rel_lbl}' AST outline in mid-ride NEXT CONTEXT if unedited."
+                if rel_lbl.endswith('.py') and not rel_lbl.startswith(('! ', '@'))
+                else "shed from mid-ride NEXT CONTEXT if unedited."
+            )
             logger.print(
                 f"⚠️  HEAVYWEIGHT ITEM (>={ITEM_TOKEN_WARN_THRESHOLD:,} tok): {rel_lbl} "
                 f"({f['tokens']:,} tokens | {len(f['content'].encode('utf-8')):,} bytes) "
-                "— shed from mid-ride NEXT CONTEXT if unedited."
+                f"— {shed_hint}"
             )
     approx_total_tokens = (
         sum(f['tokens'] for f in processed_files_data)

@@ -624,6 +624,8 @@ def apply_search_replace_patch(payload: str) -> bool:
         abs_key = os.path.abspath(filename)
         if abs_key not in staged_contents and not os.path.exists(filename):
             print(f"❌ Error: Target file '{filename}' not found.")
+            if filename.startswith('@'):
+                print(f"    💡 '{filename}' is a read-only AST outline mount; mount '{filename[1:]}' without '@' in context.txt before patching.")
             success = False
             continue
 
@@ -728,6 +730,8 @@ def apply_search_replace_patch(payload: str) -> bool:
                 continue
 
             print(f"❌ Warning: SEARCH block not found in '{filename}'. Skipping.")
+            if '# [AST OUTLINE:' in search_block or re.search(r': \.\.\.  # L\d+', search_block):
+                print(f"    💡 AST-OUTLINE SIGNATURE DETECTED: SEARCH quotes '@{filename}' skeleton lines, not raw source. Mount '{filename}' without '@' in context.txt before patching.")
             # BLANK-LINE GAP: the block may match exactly EXCEPT for empty lines
             # the payload never showed. Say so and print the file's own lines
             # for that span, so the repair is a paste. Diagnostic only.
