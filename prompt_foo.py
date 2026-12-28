@@ -1340,12 +1340,54 @@ def fold_superseded_ai_trains(prompt_text: str) -> Tuple[str, int]:
     return folded_txt, auto_n + ai_n + pyr_n + spill_n + clog_n + diff_n + led_n + patch_n
 
 
+def build_python_ast_outline(full_path: str, display_path: str, raw_source: Optional[str] = None) -> str:
+    """Compile a compact AST signature outline for '@path/to/file.py' context mounts."""
+    import ast
+    src = raw_source if raw_source is not None else Path(full_path).read_text(encoding="utf-8")
+    n_lines, n_bytes = len(src.splitlines()), len(src.encode("utf-8"))
+    hdr = f"# [AST OUTLINE: {display_path} ({n_lines:,} lines, {n_bytes:,} B raw) — mount '{display_path}' without '@' to patch]"
+    try:
+        tree = ast.parse(src, filename=display_path)
+    except SyntaxError as exc:
+        return f"{hdr}\n# [SyntaxError at line {exc.lineno}: {exc.msg}]"
+    out = [hdr]
+    if mdoc := ast.get_docstring(tree):
+        out.append(f'"""{mdoc.strip().splitlines()[0].strip()}"""')
+    def _one(node) -> str:
+        return " ".join(ast.unparse(node).split())
+    def _fn_line(fn_node, indent: str = "") -> str:
+        kw = "async def" if isinstance(fn_node, ast.AsyncFunctionDef) else "def"
+        ret = f" -> {_one(fn_node.returns)}" if fn_node.returns else ""
+        end_ln = getattr(fn_node, "end_lineno", fn_node.lineno)
+        doc = ast.get_docstring(fn_node)
+        doc_s = f"  # {doc.strip().splitlines()[0].strip()[:80]}" if doc and doc.strip() else ""
+        return f"{indent}{kw} {fn_node.name}({_one(fn_node.args)}){ret}: ...  # L{fn_node.lineno}-L{end_ln}{doc_s}"
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            out.append(_one(node))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            lhs = _one(node.targets[0]) if isinstance(node, ast.Assign) else _one(node.target)
+            rhs = f" = {_one(node.value)[:64]}" if getattr(node, "value", None) is not None else ""
+            out.append(f"{lhs}{rhs}  # L{node.lineno}")
+        elif isinstance(node, ast.ClassDef):
+            bases = f"({', '.join(_one(b) for b in node.bases)})" if node.bases else ""
+            end_ln = getattr(node, "end_lineno", node.lineno)
+            cdoc = ast.get_docstring(node)
+            cdoc_s = f"  # {cdoc.strip().splitlines()[0].strip()[:80]}" if cdoc and cdoc.strip() else ""
+            out.append(f"class {node.name}{bases}:  # L{node.lineno}-L{end_ln}{cdoc_s}")
+            methods = [m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            out.extend(_fn_line(m, "    ") for m in methods)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append(_fn_line(node))
+    return "\n".join(out)
+
+
 def annotate_tree_with_tokens(tree_output: str, processed_files: List[Dict], repo_root: str) -> str:
     """Injects (X,XXX tokens) next to included repo files in the eza tree by exact relative path."""
     token_map = {}
     for f in processed_files:
         raw_path = f.get('path', '')
-        if not raw_path or raw_path.startswith(('! ', 'OPTICS ', 'BUMPER:')) or '://' in raw_path:
+        if not raw_path or raw_path.startswith(('! ', '@', 'OPTICS ', 'BUMPER:')) or '://' in raw_path:
             continue
         abs_path = raw_path if os.path.isabs(raw_path) else os.path.join(repo_root, raw_path)
         rel_path = os.path.relpath(abs_path, repo_root).replace('\\', '/')
@@ -3155,7 +3197,8 @@ def check_topological_integrity(chop_var: str = "AI_PHOOEY_CHOP", format_kwargs:
         if ref.startswith(('http', '!', '//', '/www/')) or '://' in ref: 
             continue
         
-        ref_expanded = os.path.expanduser(ref)
+        ref_target = ref[1:] if (ref.startswith('@') and not ref.startswith(('@http://', '@https://'))) else ref
+        ref_expanded = os.path.expanduser(ref_target)
         full_path = os.path.join(REPO_ROOT, ref_expanded) if not os.path.isabs(ref_expanded) else ref_expanded
         if not os.path.exists(full_path):
             broken_refs.append(ref)
@@ -3333,9 +3376,9 @@ _WIRE_LOG_LINE_RE = re.compile(
 _WIRE_LOCAL_IP_RE = re.compile(r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::1$|fe80:|f[cd][0-9a-f]{2}:)", re.I)
 _WIRE_PIRATE_RE = re.compile(r"(?:/wp-(?:admin|login|content|includes|json)|xmlrpc\.php|/\.(?:env|git|aws|ssh)|(?:^|/)(?:phpmyadmin|vendor/phpunit|actuator|cgi-bin)(?:$|\?|/|\.)|rest_route=|\.(?:php\d?|asp|aspx|jsp|env|sql)(?:$|\?|/))", re.I)
 _WIRE_SUBRES_RE = re.compile(r"\.(?:css|js|mjs|woff2?|ttf|eot|png|jpe?g|gif|webp|ico|svg|map)$", re.I)
-_WIRE_ALLOWED_SRC = frozenset({"youtube", "linkedin", "fb", "facebook", "x", "twitter", "discord", "a+href", "llms.txt", "link+rel", "rfc9110", "content_neg", "install"})
-_WIRE_SRC_ALIAS = {"li": "linkedin", "yt": "youtube"}
-_WIRE_BOT_RE = re.compile(r"\b(GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-Web|Googlebot|GoogleOther|Bingbot|Applebot|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|meta-externalagent|meta-webindexer|facebookexternalhit|Twitterbot|LinkedInBot|Discordbot|AhrefsBot|SemrushBot|ExaSearchBot|DesearchBot|FeedBurner|[A-Za-z0-9._-]*(?:bot|spider|crawler|fetcher|archiver|httpx|requests|aiohttp|urllib|go-http-client|python)[A-Za-z0-9._-]*)", re.I)
+_WIRE_ALLOWED_SRC = frozenset({"youtube", "linkedin", "fb", "facebook", "x", "twitter", "bluesky", "discord", "a+href", "llms.txt", "link+rel", "rfc9110", "content_neg", "install"})
+_WIRE_SRC_ALIAS = {"li": "linkedin", "yt": "youtube", "bsky": "bluesky"}
+_WIRE_BOT_RE = re.compile(r"(?<![/.])\b(GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-Web|Googlebot|GoogleOther|Bingbot|Applebot|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|meta-externalagent|meta-webindexer|facebookexternalhit|Twitterbot|LinkedInBot|Discordbot|AhrefsBot|SemrushBot|ExaSearchBot|ShapBot|KeenableBot|YandexBot|Baiduspider-render|Baiduspider|DuckDuckBot|360Spider|TikTokSpider|Cardyb|DesearchBot|FeedBurner|[A-Za-z0-9_-]*(?:bot|spider|crawler|fetcher|archiver|httpx|requests|aiohttp|urllib|go-http-client|python)[A-Za-z0-9_-]*)(?!\.[A-Za-z]{2,6}\b)", re.I)
 
 
 def _is_honeybot_wire_configured() -> bool:
@@ -3556,6 +3599,7 @@ def main():
                 "- Discover tools -- `.venv/bin/python cli.py mcp-discover`.",
                 "- Execute a tool -- `.venv/bin/python cli.py call <tool_name> --json-args '{...}'`.",
                 "- `! command` -- execute a bounded chisel-strike and compile stdout/stderr as a live receipt.",
+                "- `@path/to/file.py` -- compile a compact Python AST signature outline (mount raw path without `@` to patch).",
                 "- `!URL` -- scrape fresh (cache-bust) and stack the optics lenses.",
                 "- `?URL` -- like `!URL`, but on weblogin's persistent profile (authenticated crawl).",
                 "- `@URL` -- reuse the scrape cache and stack the same optics lenses.",
@@ -4047,7 +4091,9 @@ def main():
             continue
 
         # ABSOLUTE PATH CERTAINTY: Resolve to absolute path immediately (tilde-aware)
-        path = os.path.expanduser(path)
+        ast_outline_mode = path.startswith('@')
+        raw_local_path = path[1:].strip() if ast_outline_mode else path
+        path = os.path.expanduser(raw_local_path)
         full_path = os.path.join(REPO_ROOT, path) if not os.path.isabs(path) else path
         # Warn specifically when a missing path looks like a command that lost its leading '! '.
         if not os.path.exists(full_path) and (' ' in path or any(ch in path for ch in ';|>&$')):
@@ -4091,9 +4137,18 @@ def main():
         if args.line_numbers and ext in {'.py', '.js', '.sh', '.nix', '.lua', '.json', '.toml', '.yaml', '.yml', '.sql', '.css', '.html', '.ipynb'}:
             content = '\n'.join(f"{i}: {line}" for i, line in enumerate(content.split('\n'), start=1))
         
-        # Store using full_path for the key to ensure uniqueness and absolute reference
+        # Store using full_path for the key (or @rel_path for Python AST outlines)
+        entry_path = full_path
+        if ast_outline_mode:
+            if ext == '.py':
+                disp_p = os.path.relpath(full_path, REPO_ROOT).replace('\\', '/') if full_path.startswith(REPO_ROOT) else full_path
+                content = build_python_ast_outline(full_path, disp_p, raw_source=(None if args.line_numbers else content))
+                entry_path = f"@{disp_p}"
+                logger.note(f"   -> 🦴 AST outline: {entry_path}")
+            else:
+                logger.print(f"Warning: '@' AST outline supports .py files only ({raw_local_path}); mounting raw file.")
         processed_files_data.append({
-            "path": full_path, "comment": comment, "content": content,
+            "path": entry_path, "comment": comment, "content": content,
             "tokens": count_tokens(content), "words": count_words(content), "lang": lang
         })
 

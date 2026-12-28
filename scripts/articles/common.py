@@ -1188,7 +1188,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
         print("  4. preview           Run knowledge graph, hubs, llms.txt & post_nav (+ yt_thumb)")
         print("  5. norma next        🎭 Copy 3-Voice Storytime prompt -> web chat -> `norma save`")
         print("  6. publish \"msg\"     Commit + push trimnoir (+ _abstracts), GDocs & wire pings")
-        print("  7. tweet / ytbluesky 📋 Copy X (`tweet`/`yttweet`), Bluesky (`ytbluesky`), LinkedIn (`ytlinkedin`), FB (`ytfb`), & Discord (`ytdiscord`)")
+        print("  7. ytx / ytbluesky   📋 Copy X (`ytx`/`tweet`/`yttweet`), Bluesky (`ytbluesky`), LinkedIn (`ytlinkedin`), FB (`ytfb`), & Discord (`ytdiscord`)")
         print("  8. ytpebble          🪨 Re-run Wayback + IndexNow wire pings (`ytpebble verify`)")
         print(thin)
         print("PHASE 3: YOUTUBE LIVE CUT-AND-ROLL (Slice VOD Episode on Honeybot)")
@@ -1252,7 +1252,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
                 f"file_exists={kit.get('has_hero_file')} ({kit.get('hero_img_dest')}). "
                 f"Run `ythero` -> save JPEG -> `ytyaml` -> `publish` so {platform_lbl} scrapes the article hero card!"
             )
-    if mode == "tweet":
+    if mode in ("tweet", "x"):
         copied = _copy_to_clipboard(kit["tweet"])
         print(kit["tweet"])
         x_len = kit.get("tweet_x_len", x_tweet_length(kit["tweet"]))
@@ -1302,7 +1302,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
             print(f"   • Google Doc : {kit['gdoc_url']}")
         if yt_thumb:
             print(f"   • YT Thumb   : {yt_thumb} (1280x720 16:9)")
-        print("   • Quick Copy : tweet (yttweet) | ytbluesky | ytlinkedin | ytfb | ytdiscord | yttitle | ytdesc | ytcard (full kit)")
+        print("   • Quick Copy : ytx (tweet/yttweet) | ytbluesky | ytlinkedin | ytfb | ytdiscord | yttitle | ytdesc | ytcard (full kit)")
         return 0
     print(f"\n{bar}")
     print(f"📡 GO-GO-GADGET BROADCAST KIT ({Path(kit['path']).name})")
@@ -1314,7 +1314,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
     print(kit["hero_yaml"])
     print(thin)
     x_len = kit.get("tweet_x_len", x_tweet_length(kit["tweet"]))
-    print(f"🐦 X.COM PROMO TWEET [{x_len}/{X_TWEET_LIMIT} X chars] (type `tweet` or `yttweet` to copy):")
+    print(f"🐦 X.COM PROMO TWEET [{x_len}/{X_TWEET_LIMIT} X chars] (type `ytx`, `tweet`, or `yttweet` to copy):")
     print(kit["tweet"])
     print(thin)
     b_len = kit.get("bluesky_len", bluesky_post_length(kit["bluesky"]))
@@ -1339,7 +1339,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
     if yt_thumb:
         print(f"📺 YT STUDIO THUMBNAIL (1280x720 16:9): {yt_thumb} (Checklist: Upload thumb + Enable DVR)")
         print(thin)
-    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | tweet | yttweet | ytbluesky | ytlinkedin | ytfb | ytdiscord | ytpebble | yttitle | ytdesc | ytpin | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
+    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | ytx | tweet | yttweet | ytbluesky | ytlinkedin | ytfb | ytdiscord | ytpebble | yttitle | ytdesc | ytpin | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
     print(thin)
     print(f"🔗 Preview URL:   {kit['preview_url']}")
     print(f"✏️  Edit Command:  vim {kit['path']}")
@@ -2827,9 +2827,9 @@ if __name__ == "__main__":
     add_standard_arguments(parser)
     parser.add_argument(
         "--broadcast",
-        choices=("help", "card", "summary", "hero", "yaml", "tweet", "bluesky", "bsky", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "flippers", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
+        choices=("help", "card", "summary", "hero", "yaml", "x", "tweet", "bluesky", "bsky", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "flippers", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
         default="card",
-        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|bluesky|bsky|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|flippers|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
+        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|x|tweet|bluesky|bsky|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|flippers|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
     )
     parser.add_argument(
         "--vod",
