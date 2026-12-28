@@ -93,6 +93,9 @@ DARK_FIREFOX_PREFS = (
     'user_pref("browser.download.folderList", 2);\n'
     'user_pref("browser.download.dir", "/tmp/honeybot_ytapp_profile/downloads");\n'
     'user_pref("browser.download.useDownloadDir", true);\n'
+    'user_pref("browser.startup.page", 0);\n'
+    'user_pref("browser.startup.homepage", "about:blank");\n'
+    'user_pref("toolkit.cosmeticAnimations.enabled", false);\n'
 )
 DARK_USERCHROME_CSS = (
     ":root, window, #main-window, #navigator-toolbox, #tabbrowser-tabpanels, "
@@ -103,6 +106,54 @@ DARK_USERCONTENT_CSS = (
     '@-moz-document url("about:blank"), url("about:newtab"), url("about:home") { '
     "html, body { background: #0b0f19 !important; background-color: #0b0f19 !important; } }\n"
 )
+KIOSK_HIDE_TOOLBAR_CSS = (
+    "#navigator-toolbox, #TabsToolbar, #nav-bar, #PersonalToolbar, #titlebar "
+    "{ visibility: collapse !important; min-height: 0 !important; max-height: 0 !important; opacity: 0 !important; }\n"
+)
+def _ensure_foley_wavs() -> tuple[Path, Path]:
+    import math
+    import wave
+    key_w, ret_w = Path("/tmp/pipulate_foley_key.wav"), Path("/tmp/pipulate_foley_ret.wav")
+    for wp, f1, f2, dec, amp in ((key_w, 1450.0, 2700.0, 260.0, 4200), (ret_w, 820.0, 1350.0, 190.0, 5600)):
+        if not wp.is_file():
+            pcm = b"".join(struct.pack("<h", int(amp * math.exp(-t * dec) * (math.sin(6.28318 * f1 * t) + 0.5 * math.sin(6.28318 * f2 * t)) / 1.5)) for i in range(336) for t in (i / 24000.0,))
+            with wave.open(str(wp), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24000)
+                wf.writeframes(pcm)
+    return key_w, ret_w
+def _make_studio_foley(enabled: bool, x_env: dict[str, str]):
+    sink = os.environ.get("PIPULATE_AUDIO_SINK", "").strip()
+    paplay = shutil.which("paplay", path=x_env.get("PATH", "")) if (enabled and sink) else None
+    if not paplay:
+        return lambda _ch: None
+    key_w, ret_w, last_t = *_ensure_foley_wavs(), [0.0]
+    def _click(ch: str) -> None:
+        now = time.monotonic()
+        if ch == "\r" or (now - last_t[0]) >= 0.045:
+            last_t[0] = now
+            subprocess.Popen([paplay, f"--device={sink}", str(ret_w if ch == "\r" else key_w)], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return _click
+def _promote_kiosk_firefox(x_env: dict[str, str], cover_title: str = "") -> str:
+    if not shutil.which("wmctrl", path=x_env.get("PATH", "")):
+        return ""
+    ready_toks, first_seen, ff_wid = ("Pipulate", "Home", "Hello", "Optics", "911", "Introduction", "127.0.0.1"), 0.0, ""
+    for _ in range(36):
+        time.sleep(0.12)
+        lines = (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines()
+        cand = [ln for ln in lines if (not cover_title or cover_title not in ln) and ("Firefox" in ln or any(k in ln for k in ready_toks))]
+        if cand:
+            ff_wid, first_seen = cand[-1].split()[0], (first_seen or time.monotonic())
+            if any(k in cand[-1] for k in ready_toks) or (time.monotonic() - first_seen) >= 0.85:
+                break
+    if ff_wid:
+        time.sleep(0.28)
+        subprocess.run(["wmctrl", "-i", "-r", ff_wid, "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if cover_title:
+            subprocess.run(["wmctrl", "-r", cover_title, "-b", "remove,above"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["wmctrl", "-i", "-a", ff_wid], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return ff_wid
 VIM_ANSI_FIFO = "/tmp/ytvim.ansi"
 WEEBO_STAGE_PAUSE_FILE = "/tmp/honeybot_weebo_active"
 STREAM_LOCK_PATH = "/tmp/honeybot-stream.py.lock"
@@ -1374,23 +1425,23 @@ def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: b
     (prof / "chrome").mkdir(parents=True, exist_ok=True)
     dl_dir.mkdir(parents=True, exist_ok=True)
     (prof / "user.js").write_text(DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(dl_dir)), encoding="utf-8")
-    (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
+    (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS + (KIOSK_HIDE_TOOLBAR_CSS if is_studio else ""), encoding="utf-8")
     (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
-    ff_exe = shutil.which("firefox", path=x_env["PATH"])
+    ff_exe, alac_exe = shutil.which("firefox", path=x_env["PATH"]), shutil.which("alacritty", path=x_env["PATH"])
     win_args = ["--kiosk"] if is_studio else ["--width", "1280", "--height", "860"]
     b_cmd = [ff_exe, "--profile", str(prof), "--no-remote", "--new-instance", *win_args, url] if ff_exe else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
     if is_studio and shutil.which("xdotool", path=x_env["PATH"]):
         subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
+    curtain = subprocess.Popen([alac_exe, "--title", "PIPULATE_STUDIO_CURTAIN", "-o", 'window.startup_mode="Fullscreen"', "-o", 'colors.primary.background="#0b0f19"', "-e", "sleep", "10"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) if (is_studio and alac_exe) else None
+    if curtain and shutil.which("wmctrl", path=x_env["PATH"]):
+        time.sleep(0.25)
+        subprocess.run(["wmctrl", "-r", "PIPULATE_STUDIO_CURTAIN", "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     start_ts, deed_sealed = time.time(), None
     proc = subprocess.Popen(b_cmd, env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    if is_studio and shutil.which("wmctrl", path=x_env["PATH"]):
-        for _ in range(25):
-            time.sleep(0.15)
-            wres = subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or ""
-            wids = [ln.split()[0] for ln in wres.splitlines() if any(k in ln for k in ("Firefox", "Pipulate", "Optics"))]
-            if wids:
-                subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, check=False)
-                break
+    if is_studio:
+        _promote_kiosk_firefox(x_env, cover_title="PIPULATE_STUDIO_CURTAIN" if curtain else "")
+        if curtain:
+            curtain.terminate()
     print(f"🎬 Pipulate Prime Local Viewport ON ({disp}) -> {url}")
     if studio_audio and say_text:
         _speak_local_studio(say_text)
@@ -1407,11 +1458,15 @@ def _run_prime_local_app(clean_path: str, port: int, disp: str, wait_for_deed: b
             if not deed_sealed:
                 time.sleep(1.0)
         if deed_sealed:
-            time.sleep(4.0)
+            if is_studio:
+                takes_d = Path(os.environ.get("PIPULATE_STUDIO_VIDEOS", "~/Videos/pipulate_studio")).expanduser()
+                takes_d.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(deed_sealed, takes_d / "optics_deed_sample.zip")
+                print(f"📦 Saved Studio sample deed -> {takes_d / 'optics_deed_sample.zip'}")
+            time.sleep(3.5)
             if studio_audio:
                 _wait_for_local_voice_idle(max_wait=25.0)
-                if outro_text:
-                    _speak_local_studio(outro_text)
+                _speak_local_studio(outro_text) if outro_text else time.sleep(1.0)
     finally:
         proc.terminate()
         subprocess.run(["pkill", "-f", str(prof)], check=False)
@@ -1637,22 +1692,19 @@ def run_ytvim_demo(
                 return True
             time.sleep(0.02)
         return False
+    j_txt, sp_reborn, rm_logged = "", False, False
+    studio_audio = bool(is_studio_vim and os.environ.get("PIPULATE_AUDIO_SINK", "").strip() and not fast)
+    foley = _make_studio_foley(studio_audio, _prime_x11_env(display_override or ":20.0"))
     rng = random.Random()
     def _type_keys(s: str, delay: float | None = None) -> None:
         prev_ch = ""
         for ch in s:
-            base_dt = delay if delay is not None else _human_key_delay(ch, prev_ch, rng)
-            dt = base_dt * scale
-            if ch == "\r":
-                time.sleep(max(0.002, dt))
-                os.write(master_fd, b"\r")
-                time.sleep(max(0.002, 0.025 * scale))
-            else:
-                os.write(master_fd, ch.encode("utf-8"))
-                time.sleep(max(0.002, dt))
+            dt = (delay if delay is not None else _human_key_delay(ch, prev_ch, rng)) * scale
+            time.sleep(max(0.002, dt)) if ch == "\r" else None
+            os.write(master_fd, b"\r" if ch == "\r" else ch.encode("utf-8"))
+            foley(ch)
+            time.sleep(max(0.002, 0.025 * scale if ch == "\r" else dt))
             prev_ch = ch
-    j_txt, sp_reborn, rm_logged = "", False, False
-    studio_audio = bool(is_studio_vim and os.environ.get("PIPULATE_AUDIO_SINK", "").strip() and not fast)
     def _say_vim(line: str, studio_alt: str = "") -> None:
         if not local_only:
             speak_on_honeybot(line, dry_run=False)
@@ -1786,7 +1838,7 @@ def run_sandwich_demo(app_slug: str = "hello_workflow", port: int = 5003, displa
         for _ in range(20):
             time.sleep(0.12)
             if shutil.which("wmctrl", path=x_env["PATH"]):
-                subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             if sz_p.is_file() and sz_p.read_text(encoding="utf-8").strip():
                 pts = sz_p.read_text(encoding="utf-8").strip().split()
                 if len(pts) == 2 and all(x.isdigit() for x in pts):
@@ -1824,11 +1876,13 @@ def run_sandwich_demo(app_slug: str = "hello_workflow", port: int = 5003, displa
                 return True
             time.sleep(0.03)
         return False
+    foley = _make_studio_foley(studio_audio, x_env)
     def _type_keys(s: str) -> None:
         prev = ""
         for ch in s:
             dt = _human_key_delay(ch, prev, rng) * scale
             os.write(master_fd, b"\r" if ch == "\r" else ch.encode("utf-8"))
+            foley(ch)
             time.sleep(max(0.003, dt))
             prev = ch
     def _run_cli(cmd_str: str, limit_s: float = 4.0) -> bool:
@@ -1852,19 +1906,12 @@ def run_sandwich_demo(app_slug: str = "hello_workflow", port: int = 5003, displa
         (prof / "chrome").mkdir(parents=True, exist_ok=True)
         (prof / "downloads").mkdir(parents=True, exist_ok=True)
         (prof / "user.js").write_text(DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(prof / "downloads")), encoding="utf-8")
-        (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS, encoding="utf-8")
+        (prof / "chrome" / "userChrome.css").write_text(DARK_USERCHROME_CSS + KIOSK_HIDE_TOOLBAR_CSS, encoding="utf-8")
         (prof / "chrome" / "userContent.css").write_text(DARK_USERCONTENT_CSS, encoding="utf-8")
         ff_exe, app_t0 = shutil.which("firefox", path=x_env["PATH"]), time.time()
         b_cmd = [ff_exe, "--profile", str(prof), "--no-remote", "--new-instance", "--kiosk", url] if ff_exe else ["chromium", f"--user-data-dir={prof}", f"--app={url}"]
         ff_proc = subprocess.Popen(b_cmd, env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        if shutil.which("wmctrl", path=x_env["PATH"]):
-            for _ in range(25):
-                time.sleep(0.15)
-                wids = [ln.split()[0] for ln in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines() if any(k in ln for k in ("Firefox", "Pipulate", "Home", "Hello"))]
-                if wids:
-                    subprocess.run(["wmctrl", "-i", "-r", wids[-1], "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                    subprocess.run(["wmctrl", "-i", "-a", wids[-1]], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                    break
+        _promote_kiosk_firefox(x_env, cover_title="PIPULATE_SANDWICH_CLI")
         if studio_audio:
             _speak_local_studio("First-time launch: your local web app opens in the browser, then Ghost Driver runs Hello Workflow step by step.")
         slug_keys = dict.fromkeys((app_slug, app_slug.split("_", 1)[0]))
@@ -1889,6 +1936,7 @@ def run_sandwich_demo(app_slug: str = "hello_workflow", port: int = 5003, displa
         mk = len(ansi_buf)
         gate_p.unlink(missing_ok=True)
         if shutil.which("wmctrl", path=x_env["PATH"]):
+            subprocess.run(["wmctrl", "-r", "PIPULATE_SANDWICH_CLI", "-b", "add,fullscreen,above,skip_taskbar,skip_pager"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             subprocess.run(["wmctrl", "-a", "PIPULATE_SANDWICH_CLI"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         _wait_out(prompt_tok, mk, 5.0)
         if studio_audio:
