@@ -335,7 +335,7 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
     "This is all based on the ratified standards of the Net by Roy Fielding, Mark Nottingham, Julian Reschke in use at your CDN today. "
     "Few people know -- and fewer still are adapting from the dying field of SEO "
     "to the lucrative new higher integrity field of AI-Readiness based on RFC 9110 and RFC 9111 "
-    "-- at the CDN edge which you can read about in the free book. "
+    "-- at the CDN edge which you can read about in the free book found at Mike Lev dot I N slash brain dot zip. "
 )
 PODCAST_BRIDGE_LABEL = "MIKELEV.IN\nPODCAST"
 PODCAST_BRIDGE_LINE = (
