@@ -5,11 +5,13 @@ import argparse
 import hashlib
 import io
 import json
+import logging
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import wave
 from datetime import datetime
@@ -48,12 +50,36 @@ def ensure_voice_model(model_name: str, voice_dir: Path = VOICE_DIR) -> Path:
             tmp.replace(dest)
     return voice_dir / model_name
 
+def _ensure_clean_piper_phonemizer(voice=None):
+    """Strip espeak-ng IPA marks (e.g. U+0329 syllabic diacritic) absent from frozen ONNX phoneme_id_map."""
+    logging.getLogger("piper").setLevel(logging.ERROR)
+    cls = voice if isinstance(voice, type) else (type(voice) if voice is not None else None)
+    if cls is None:
+        try:
+            from piper.voice import PiperVoice as cls
+        except Exception:
+            return voice
+    orig = getattr(cls, "phonemize", None)
+    if callable(orig) and not getattr(orig, "_pipulate_clean", False):
+        def _clean_phonemize(self, text: str):
+            id_map = getattr(getattr(self, "config", None), "phoneme_id_map", None)
+            raw = orig(self, text)
+            if not isinstance(id_map, dict):
+                return raw
+            allowed = frozenset(id_map.keys())
+            return [[ph for ph in sent if ph in allowed] for sent in raw]
+        _clean_phonemize._pipulate_clean = True
+        cls.phonemize = _clean_phonemize
+    return voice
+
 def synthesize_s16le(model_name: str, text: str) -> bytes:
     model_p = ensure_voice_model(model_name)
     if model_name not in _VOICES:
         try:
             from piper.voice import PiperVoice
-            _VOICES[model_name] = PiperVoice.load(str(model_p), config_path=f"{model_p}.json")
+            _VOICES[model_name] = _ensure_clean_piper_phonemizer(
+                PiperVoice.load(str(model_p), config_path=f"{model_p}.json")
+            )
         except Exception:
             _VOICES[model_name] = None
     voice = _VOICES[model_name]
@@ -125,14 +151,26 @@ def _resample_s16le(pcm: bytes, in_sr: int, out_sr: int) -> bytes:
         return pcm
     return subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", str(in_sr), "-ac", "1", "-i", "pipe:0", "-f", "s16le", "-ar", str(out_sr), "-ac", "1", "pipe:1"], input=pcm, capture_output=True, check=True).stdout
 
-def render_item(md_path: Path, posts_dir: Path, mode: str, out_root: Path, manifest: dict, force: bool = False, dry_run: bool = False) -> str:
+def _fmt_clock(sec: float) -> str:
+    s = max(0, int(round(sec)))
+    return f"{s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
+
+def _prepare_item(md_path: Path, posts_dir: Path, mode: str, out_root: Path, manifest: dict, force: bool = False) -> tuple:
     raw_title, slug, plan = build_script_plan(md_path, posts_dir, mode)
     digest = hashlib.sha256(json.dumps({"v": 1, "mode": mode, "rates": CAST_SPECS, "plan": plan}, ensure_ascii=False).encode("utf-8")).hexdigest()
     mkey, mp3_p, cues_p = f"{mode}/{slug}", out_root / mode / f"{slug}.mp3", out_root / mode / f"{slug}.cues.json"
-    if not force and manifest.get(mkey, {}).get("sha256") == digest and mp3_p.is_file() and mp3_p.stat().st_size > 0 and cues_p.is_file():
+    cached = not force and manifest.get(mkey, {}).get("sha256") == digest and mp3_p.is_file() and mp3_p.stat().st_size > 0 and cues_p.is_file()
+    return raw_title, slug, plan, digest, cached
+
+def render_item(md_path: Path, posts_dir: Path, mode: str, out_root: Path, manifest: dict, force: bool = False, dry_run: bool = False, batch_progress: tuple[int, int, float] | None = None, prepared: tuple | None = None) -> str:
+    ep_t0 = time.monotonic()
+    raw_title, slug, plan, digest, cached = prepared if prepared is not None else _prepare_item(md_path, posts_dir, mode, out_root, manifest, force=force)
+    mkey, mp3_p, cues_p = f"{mode}/{slug}", out_root / mode / f"{slug}.mp3", out_root / mode / f"{slug}.cues.json"
+    if cached:
         return "skipped"
     if dry_run:
-        print(f"🧪 [DRY RUN] {mkey}: {sum(x[0] == 'UTTER' for x in plan)} utterances, {sum(x[0] == 'EVENT' for x in plan)} events")
+        tag = f"[{batch_progress[0]}/{batch_progress[1]}] " if batch_progress else ""
+        print(f"🧪 {tag}[DRY RUN] {mkey}: {sum(x[0] == 'UTTER' for x in plan)} utterances, {sum(x[0] == 'EVENT' for x in plan)} events", flush=True)
         return "dry"
     tl_sr = MP3_SR if mode == "norma" else 16000
     pcm_parts, cues, events, total_samples, prev_spk, u_idx = [], [], [], 0, "", 0
@@ -163,7 +201,15 @@ def render_item(md_path: Path, posts_dir: Path, mode: str, out_root: Path, manif
     cues_doc = {"slug": slug, "date": md_path.name[:10], "mode": mode, "title": raw_title, "sample_rate_hz": MP3_SR, "bitrate": MP3_BITRATE, "duration_ms": round(dur_s * 1000), "duration_s": dur_s, "sha256": digest, "events": events, "cues": cues}
     cues_p.write_text(json.dumps(cues_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest[mkey] = {"sha256": digest, "duration_s": dur_s, "bytes": mp3_p.stat().st_size, "updated_at": datetime.now().isoformat(timespec="seconds")}
-    print(f"🎙️  Rendered {mkey}.mp3 ({dur_s:.1f}s, {mp3_p.stat().st_size // 1024} KB, {len(cues)} cues, {len(events)} events)")
+    now_t = time.monotonic()
+    ep_s = now_t - ep_t0
+    if batch_progress:
+        idx, tot, b_t0 = batch_progress
+        eta_s = ((now_t - b_t0) / max(1, idx)) * max(0, tot - idx)
+        tag = f"[{idx}/{tot} · {round(idx * 100 / max(1, tot))}% · {ep_s:.1f}s · ETA {_fmt_clock(eta_s)}] "
+    else:
+        tag = f"({ep_s:.1f}s) "
+    print(f"🎙️  {tag}Rendered {mkey}.mp3 ({dur_s:.1f}s, {mp3_p.stat().st_size // 1024} KB, {len(cues)} cues, {len(events)} events)", flush=True)
     return "rendered"
 
 def _select_sources(src_dir: Path, posts_dir: Path, limit: int | None, slug_q: str | None) -> list[Path]:
@@ -179,6 +225,7 @@ def _select_sources(src_dir: Path, posts_dir: Path, limit: int | None, slug_q: s
     return paths[:limit] if (limit and limit > 0) else paths
 
 def sync_audio_studio(posts_dir: Path, mode: str = "norma", limit: int | None = None, slug_q: str | None = None, all_posts: bool = False, out_root: Path = AUDIO_CACHE_DIR, force: bool = False, dry_run: bool = False) -> dict:
+    studio_t0 = time.monotonic()
     pdir, oroot = Path(posts_dir).expanduser().resolve(), Path(out_root).expanduser().resolve()
     oroot.mkdir(parents=True, exist_ok=True)
     mf_path = oroot / ".manifest.json"
@@ -186,12 +233,22 @@ def sync_audio_studio(posts_dir: Path, mode: str = "norma", limit: int | None = 
     stats = {"rendered": 0, "skipped": 0, "dry": 0}
     for m in (("norma", "raw") if mode == "both" else (mode,)):
         eff_lim = limit if (limit is not None or all_posts or slug_q or m == "norma") else 1
-        for md_p in _select_sources((pdir / "_abstracts") if m == "norma" else pdir, pdir, eff_lim, slug_q):
-            st = render_item(md_p, pdir, m, oroot, manifest, force=force, dry_run=dry_run)
+        sources = _select_sources((pdir / "_abstracts") if m == "norma" else pdir, pdir, eff_lim, slug_q)
+        staged = [(md_p, _prepare_item(md_p, pdir, m, oroot, manifest, force=force)) for md_p in sources]
+        todo = [(md_p, prep) for md_p, prep in staged if not prep[4]]
+        n_skip = len(staged) - len(todo)
+        stats["skipped"] += n_skip
+        if len(todo) > 1 and not dry_run:
+            print(f"☕ Audio Studio ({m}): rendering {len(todo)}/{len(staged)} episode(s) ({n_skip} cached-skip)...", flush=True)
+        b_t0 = time.monotonic()
+        for idx, (md_p, prep) in enumerate(todo, 1):
+            st = render_item(md_p, pdir, m, oroot, manifest, force=force, dry_run=dry_run, batch_progress=(idx, len(todo), b_t0), prepared=prep)
             stats[st] = stats.get(st, 0) + 1
             if st == "rendered":
                 mf_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"✅ Audio Studio ({mode}): {stats['rendered']} rendered, {stats['skipped']} cached-skip" + (f", {stats['dry']} dry-run" if stats["dry"] else ""))
+    tot_s = time.monotonic() - studio_t0
+    dur_lbl = _fmt_clock(tot_s) if tot_s >= 60 else f"{tot_s:.1f}s"
+    print(f"✅ Audio Studio ({mode}): {stats['rendered']} rendered, {stats['skipped']} cached-skip" + (f", {stats['dry']} dry-run" if stats["dry"] else "") + f" ({dur_lbl})", flush=True)
     return stats
 
 _REMOTE_AUDIO_ORIGINS = ("https://sunpug" + ".io", "https://mikelev" + ".in")

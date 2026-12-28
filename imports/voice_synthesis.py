@@ -45,6 +45,30 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def ensure_clean_piper_phonemizer(voice=None):
+    """Strip espeak-ng IPA marks (e.g. U+0329 syllabic diacritic) absent from frozen ONNX phoneme_id_map."""
+    logging.getLogger("piper").setLevel(logging.ERROR)
+    cls = voice if isinstance(voice, type) else (type(voice) if voice is not None else None)
+    if cls is None:
+        try:
+            from piper.voice import PiperVoice as cls
+        except Exception:
+            return voice
+    orig = getattr(cls, "phonemize", None)
+    if callable(orig) and not getattr(orig, "_pipulate_clean", False):
+        def _clean_phonemize(self, text: str):
+            id_map = getattr(getattr(self, "config", None), "phoneme_id_map", None)
+            raw = orig(self, text)
+            if not isinstance(id_map, dict):
+                return raw
+            allowed = frozenset(id_map.keys())
+            return [[ph for ph in sent if ph in allowed] for sent in raw]
+
+        _clean_phonemize._pipulate_clean = True
+        cls.phonemize = _clean_phonemize
+    return voice
+
+
 @contextlib.contextmanager
 def _quiet_hub():
     """Silence the hub for the length of the one download it ever makes.
@@ -577,7 +601,9 @@ class ChipVoiceSystem:
                 downloaded = True
             
             # Load the voice model
-            self.voice = PiperVoice.load(self.model_path, config_path=self.config_path)
+            self.voice = ensure_clean_piper_phonemizer(
+                PiperVoice.load(self.model_path, config_path=self.config_path)
+            )
             self.voice_ready = True
             logger.info("🎤 Voice model loaded successfully")
             if downloaded:
