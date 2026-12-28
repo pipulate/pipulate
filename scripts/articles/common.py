@@ -431,6 +431,45 @@ def _enforce_x_tweet_limit(tweet, limit=X_TWEET_LIMIT):
     return candidate
 
 
+BLUESKY_POST_LIMIT = 300
+
+
+def bluesky_post_length(text):
+    """Compute Bluesky NFC character ceiling (keeps pasted post <= 300 Unicode graphemes)."""
+    import unicodedata
+    return len(unicodedata.normalize("NFC", text or ""))
+
+
+def _enforce_bluesky_limit(post, limit=BLUESKY_POST_LIMIT):
+    """Keep Bluesky promo copy <= 300 chars/graphemes while preserving ?src=bluesky link."""
+    if bluesky_post_length(post) <= limit:
+        return post
+    prose_lines, link_lines, tag_tokens = [], [], []
+    for raw in (post or "").strip().splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith(("📖", "🔴")) or re.search(r"https?://\S+", s):
+            link_lines.append(s)
+        elif all(_HASHTAG_RE.fullmatch(tok) for tok in s.split()):
+            tag_tokens.extend(s.split())
+        else:
+            prose_lines.append(s)
+    def _asm(p_txt, l_lst, t_lst):
+        return "\n".join(b for b in (p_txt, "\n".join(l_lst), " ".join(t_lst)) if b).strip()
+    prose, kept_tags = " ".join(prose_lines).strip(), list(tag_tokens[:2])
+    while kept_tags and bluesky_post_length(_asm(prose, link_lines, kept_tags)) > limit:
+        kept_tags.pop()
+    if bluesky_post_length(_asm(prose, link_lines, kept_tags)) <= limit:
+        return _asm(prose, link_lines, kept_tags)
+    words = prose.split()
+    while words and bluesky_post_length(_asm(" ".join(words).rstrip(".,;:!?-") + "...", link_lines, kept_tags)) > limit:
+        words.pop()
+    trimmed = (" ".join(words).rstrip(".,;:!?-") + "...") if words else ""
+    cand = _asm(trimmed, link_lines, kept_tags)
+    return _asm(trimmed, link_lines[:1], []) if (bluesky_post_length(cand) > limit and len(link_lines) > 1) else cand
+
+
 def _yt_sanitize(text):
     """YouTube rejects '<' and '>' in both titles and descriptions."""
     return (text or "").replace("<", "[").replace(">", "]")
@@ -641,6 +680,11 @@ def get_broadcast_kit(target_key="1", slug_match=None):
     tags = " ".join(dict.fromkeys(_HASHTAG_RE.findall(tweet)))
     tweet = _enforce_x_tweet_limit(tweet)
     tweet_x_len = x_tweet_length(tweet)
+    bsky_parts = [tweet_hook, f"📖 Read: {canonical_url}?src=bluesky", f"🔴 24/7 ({live_x_cue}): {yt_live_text}"]
+    if raw_tweet_tags:
+        bsky_parts.append(raw_tweet_tags)
+    bluesky_post = _enforce_bluesky_limit("\n".join(bsky_parts))
+    bluesky_len = bluesky_post_length(bluesky_post)
     clean_title = _strip_inline_markdown(title)
     yt_meta = _strip_inline_markdown(meta_desc)
     yt_take = _strip_inline_markdown(ai_take)
@@ -763,6 +807,8 @@ def get_broadcast_kit(target_key="1", slug_match=None):
         "preview_url": preview_url,
         "tweet": tweet,
         "tweet_x_len": tweet_x_len,
+        "bluesky": bluesky_post,
+        "bluesky_len": bluesky_len,
         "linkedin": linkedin_post,
         "fb": fb_post,
         "discord": discord_post,
@@ -1142,7 +1188,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
         print("  4. preview           Run knowledge graph, hubs, llms.txt & post_nav (+ yt_thumb)")
         print("  5. norma next        🎭 Copy 3-Voice Storytime prompt -> web chat -> `norma save`")
         print("  6. publish \"msg\"     Commit + push trimnoir (+ _abstracts), GDocs & wire pings")
-        print("  7. tweet / discord   📋 Copy X (`tweet`), LinkedIn (`linkedin`), FB (`fb`), & Discord (`discord`)")
+        print("  7. tweet / ytbluesky 📋 Copy X (`tweet`/`yttweet`), Bluesky (`ytbluesky`), LinkedIn (`ytlinkedin`), FB (`ytfb`), & Discord (`ytdiscord`)")
         print("  8. ytpebble          🪨 Re-run Wayback + IndexNow wire pings (`ytpebble verify`)")
         print(thin)
         print("PHASE 3: YOUTUBE LIVE CUT-AND-ROLL (Slice VOD Episode on Honeybot)")
@@ -1213,6 +1259,13 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
         print(f"\n{'📋 Copied X.com Promo Tweet to clipboard!' if copied else 'ℹ️  (Non-TTY: printed only)'} ({x_len}/{X_TWEET_LIMIT} X chars)")
         _warn_missing_hero("X")
         return 0
+    if mode in ("bluesky", "bsky"):
+        copied = _copy_to_clipboard(kit["bluesky"])
+        print(kit["bluesky"])
+        b_len = kit.get("bluesky_len", bluesky_post_length(kit["bluesky"]))
+        print(f"\n{'📋 Copied Bluesky Promo Post to clipboard!' if copied else 'ℹ️  (Non-TTY: printed only)'} ({b_len}/{BLUESKY_POST_LIMIT} chars)")
+        _warn_missing_hero("Bluesky")
+        return 0
     if mode == "linkedin":
         copied = _copy_to_clipboard(kit["linkedin"])
         print(kit["linkedin"])
@@ -1249,7 +1302,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
             print(f"   • Google Doc : {kit['gdoc_url']}")
         if yt_thumb:
             print(f"   • YT Thumb   : {yt_thumb} (1280x720 16:9)")
-        print("   • Quick Copy : tweet | linkedin | fb | discord | yttitle | ytdesc | ytcard (full kit)")
+        print("   • Quick Copy : tweet (yttweet) | ytbluesky | ytlinkedin | ytfb | ytdiscord | yttitle | ytdesc | ytcard (full kit)")
         return 0
     print(f"\n{bar}")
     print(f"📡 GO-GO-GADGET BROADCAST KIT ({Path(kit['path']).name})")
@@ -1261,16 +1314,20 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
     print(kit["hero_yaml"])
     print(thin)
     x_len = kit.get("tweet_x_len", x_tweet_length(kit["tweet"]))
-    print(f"🐦 X.COM PROMO TWEET [{x_len}/{X_TWEET_LIMIT} X chars] (type `tweet` to copy):")
+    print(f"🐦 X.COM PROMO TWEET [{x_len}/{X_TWEET_LIMIT} X chars] (type `tweet` or `yttweet` to copy):")
     print(kit["tweet"])
     print(thin)
-    print("💼 LINKEDIN PROMO POST (type `linkedin` to copy):")
+    b_len = kit.get("bluesky_len", bluesky_post_length(kit["bluesky"]))
+    print(f"🦋 BLUESKY PROMO POST [{b_len}/{BLUESKY_POST_LIMIT} chars] (type `ytbluesky` to copy):")
+    print(kit["bluesky"])
+    print(thin)
+    print("💼 LINKEDIN PROMO POST (type `ytlinkedin` to copy):")
     print(kit["linkedin"])
     print(thin)
-    print("📘 FACEBOOK MIKELEVINUX POST (type `fb` to copy):")
+    print("📘 FACEBOOK MIKELEVINUX POST (type `ytfb` to copy):")
     print(kit["fb"])
     print(thin)
-    print(f"🟣 DISCORD FOUNDING 1,000 POST [{len(kit['discord'])}/{DISCORD_MSG_LIMIT} chars] (type `discord` to copy):")
+    print(f"🟣 DISCORD FOUNDING 1,000 POST [{len(kit['discord'])}/{DISCORD_MSG_LIMIT} chars] (type `ytdiscord` to copy):")
     print(kit["discord"])
     print(thin)
     print(f"📺 YOUTUBE LIVE TITLE [{len(kit['yt_title'])}/{YT_TITLE_LIMIT} chars] (type `yttitle` to copy):")
@@ -1282,7 +1339,7 @@ def print_broadcast_kit(target_key="1", mode="card", slug_match=None):
     if yt_thumb:
         print(f"📺 YT STUDIO THUMBNAIL (1280x720 16:9): {yt_thumb} (Checklist: Upload thumb + Enable DVR)")
         print(thin)
-    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | tweet | linkedin | fb | discord | ytpebble | yttitle | ytdesc | ytpin | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
+    print("🎛️  Quick Words:  yt (help) | norma | ythero | ytyaml | tweet | yttweet | ytbluesky | ytlinkedin | ytfb | ytdiscord | ytpebble | yttitle | ytdesc | ytpin | ytfeature | ytcard | yttop | markov | radar | ytoutro | ytbgm | ytreboot | ytsay | ytticker | ytapp | ytvim | ytbreaks | weeboh | stage | ytwatch | ytlog | chime | ytmax | ytping | ytroll | ytbell | ytstatus")
     print(thin)
     print(f"🔗 Preview URL:   {kit['preview_url']}")
     print(f"✏️  Edit Command:  vim {kit['path']}")
@@ -2770,9 +2827,9 @@ if __name__ == "__main__":
     add_standard_arguments(parser)
     parser.add_argument(
         "--broadcast",
-        choices=("help", "card", "summary", "hero", "yaml", "tweet", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "flippers", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
+        choices=("help", "card", "summary", "hero", "yaml", "tweet", "bluesky", "bsky", "linkedin", "fb", "facebook", "discord", "pebble", "title", "desc", "top", "outro", "bgm", "flippers", "max", "pin", "reboot", "feature", "status", "bell", "stop", "start", "roll", "enable-ws", "say", "ticker", "ping", "watch"),
         default="card",
-        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|flippers|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
+        help="Print/copy broadcast kit or control Honeybot (help|card|summary|hero|yaml|tweet|bluesky|bsky|linkedin|fb|facebook|discord|pebble|title|desc|top|outro|bgm|flippers|max|pin|reboot|feature|status|bell|stop|start|roll|enable-ws|say|ticker|ping|watch).",
     )
     parser.add_argument(
         "--vod",
