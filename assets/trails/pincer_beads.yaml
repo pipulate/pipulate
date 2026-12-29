@@ -28,7 +28,7 @@ beats:
       content-type: text/markdown; charset=utf-8
       vary: Accept
     sound: assets/sounds/ding.wav
-    say: "Clean R F C 9110 Markdown, served straight from SunPug.io."
+    say: "Clean RFC 9110 Markdown, served straight from SunPug.io."
     weebo:
       asset: sunpug-ermine-diptych
       pos: top-right
