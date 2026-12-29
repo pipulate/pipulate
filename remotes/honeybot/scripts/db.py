@@ -137,9 +137,10 @@ class HoneyDB:
 
     def get_conn(self):
         if not self.conn:
-            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            # Enable WAL mode for concurrency (readers don't block writers)
+            self.conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+            # Enable WAL mode + 30s busy timeout for multi-process startup migrations
             self.conn.execute("PRAGMA journal_mode=WAL;")
+            self.conn.execute("PRAGMA busy_timeout=30000;")
         return self.conn
 
     def init_db(self):
@@ -461,13 +462,13 @@ class HoneyDB:
     def verify_fcrdns_ip(self, ip_str, ua_str):
         """Verify Forward-Confirmed Reverse DNS (FCrDNS) for major crawlers (Googlebot, bingbot, Applebot)."""
         import socket
-        ua = ua_str or ""
+        ua_low = (ua_str or "").lower()
         expected_suffixes = None
-        if "Googlebot" in ua or "GoogleOther" in ua:
+        if "googlebot" in ua_low or "googleother" in ua_low:
             expected_suffixes = (".googlebot.com", ".google.com", ".googleusercontent.com")
-        elif "bingbot" in ua.lower():
+        elif "bingbot" in ua_low:
             expected_suffixes = (".search.msn.com",)
-        elif "Applebot" in ua:
+        elif "applebot" in ua_low:
             expected_suffixes = (".applebot.apple.com",)
         if not expected_suffixes:
             return None
@@ -505,24 +506,17 @@ class HoneyDB:
             return None
 
     def backfill_dns_audit(self):
-        """Audit existing Googlebot/bingbot/Applebot IPs in daily_logs and telemetry via FCrDNS."""
+        """One-time bounded FCrDNS seed; steady-state crawler hits are audited live in log_request."""
         try:
-            conn = self.get_conn()
-            cur = conn.cursor()
-            cur.execute(
-                """
-                SELECT DISTINCT i.id, i.value, ua.value
-                FROM daily_logs l
-                JOIN ips i ON l.ip_id = i.id
-                JOIN user_agents ua ON l.ua_id = ua.id
-                LEFT JOIN dns_audit d ON d.ip_id = i.id
-                WHERE d.ip_id IS NULL
-                  AND (ua.value LIKE '%Googlebot%' OR ua.value LIKE '%bingbot%' OR ua.value LIKE '%Applebot%')
-                LIMIT 40
-                """
-            )
-            for _, ip_val, ua_val in cur.fetchall():
+            if self.get_counter("dns_audit_v1") >= 1:
+                return
+            cur = self.get_conn().cursor()
+            rows = cur.execute(
+                "SELECT DISTINCT i.id, i.value, ua.value FROM daily_logs l JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id LEFT JOIN dns_audit d ON d.ip_id = i.id WHERE d.ip_id IS NULL AND (ua.value LIKE '%Googlebot%' OR ua.value LIKE '%bingbot%' OR ua.value LIKE '%Applebot%') LIMIT 8"
+            ).fetchall()
+            for _, ip_val, ua_val in rows:
                 self.verify_fcrdns_ip(ip_val, ua_val)
+            self.increment_counter("dns_audit_v1", 1)
         except Exception:
             pass
 
@@ -700,7 +694,7 @@ class HoneyDB:
 
         self._record_request_funnel_metrics(date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=ip_id, ts=ts, accept=accept)
         conn.commit()
-        if ua and ("Googlebot" in ua or "bingbot" in ua.lower() or "Applebot" in ua):
+        if ua and any(k in ua.lower() for k in ("googlebot", "googleother", "bingbot", "applebot")):
             self.verify_fcrdns_ip(ip, ua)
 
     def is_likely_human_ua(self, ua_str: str | None) -> bool:
