@@ -339,6 +339,7 @@ class HoneyDB:
         self.migrate_quest_and_installer_v1()
         self.backfill_agent_radar()
         self.migrate_wire_demand_v1()
+        self.migrate_wire_demand_v2()
 
     def migrate_quest_and_installer_v1(self) -> None:
         """One-time idempotent P0.61 installer gate cleanup + 7d daily_quests backfill."""
@@ -1320,7 +1321,7 @@ class HoneyDB:
             _pulse("web", f"social:{slug}", dom)
             return
         if 200 <= st < 400 and (door_p == "/tip" or clean_p.startswith("/tip/")):
-            sku = self._verified_tip_sku(date_str, ip_s, ua_s, raw_p, clean_p, referrer, accept, atag)
+            sku = self._verified_tip_sku(date_str, ip_s, ua_s, raw_p, clean_p, referrer, accept, atag, ip_id=eff_ip)
             if not sku:
                 return
             norm_ref = normalize_external_referrer(referrer, raw_p)
@@ -1477,32 +1478,40 @@ class HoneyDB:
         m = _POST_DIM_SLUG_RE.search(clean)
         return m.group(1).lower() if m else ""
 
-    def _verified_tip_sku(self, date_str: str, ip_s: str, ua_s: str, raw_p: str, clean_p: str, referrer, accept, atag: str) -> str:
+    def _verified_tip_sku(self, date_str: str, ip_s: str, ua_s: str, raw_p: str, clean_p: str, referrer, accept, atag: str, ip_id: int | None = None) -> str:
         if not self.is_likely_human_ua(ua_s) or "text/markdown" in str(accept or "").lower() or self._is_markdown_fetch(raw_p, "0"):
+            return ""
+        conn = self.get_conn()
+        if ip_id is not None and conn.execute("SELECT 1 FROM daily_metric_ip_gate WHERE day = ? AND metric = 'stealth_md' AND ip_id = ? LIMIT 1", (date_str, int(ip_id))).fetchone():
+            return ""
+        q_row = conn.execute("SELECT entry_ref, pages, flags FROM daily_quests WHERE day = ? AND actor_tag = ?", (date_str, atag)).fetchone() if atag else None
+        q_pgs, q_flags = (int(q_row[1] or 0) if q_row else 0), (str(q_row[2] or "") if q_row else "")
+        if q_pgs > 12 or "md" in q_flags.split(","):
             return ""
         door_p = clean_p.rstrip("/") or "/"
         sku = "coin" if door_p == "/tip" else (clean_p[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
+        m_ref = re.search(r"(?:^|[?&])ref=([A-Za-z0-9_+-]+)", raw_p or "")
+        ref_v = m_ref.group(1).lower() if m_ref else ""
+        art_tok = sku if sku.isdigit() else (ref_v if ref_v.isdigit() else "")
         if getattr(self, "_tip_subnet_day", None) != date_str:
             self._tip_subnet_day, self._tip_subnet_skus = date_str, {}
-        if sku.isdigit():
+        if art_tok:
             net_k = ".".join(ip_s.split(".")[:2]) if ip_s.count(".") == 3 else ip_s[:19]
             seen_s = self._tip_subnet_skus.setdefault(net_k, set())
-            seen_s.add(sku)
+            seen_s.add(art_tok)
             if len(seen_s) >= 2:
                 return ""
-            has_prov = bool(_TIP_PROV_QUERY_RE.search(raw_p) or "/patronage" in str(referrer or "").lower() or normalize_external_referrer(referrer, raw_p) is not None)
-            if not has_prov and Path("/tmp/honeybot_stage.json").is_file():
-                try:
-                    st_id = str((json.loads(Path("/tmp/honeybot_stage.json").read_text("utf-8")) or {}).get("article_id") or "")
-                    has_prov = st_id.lstrip("#").split()[0] == sku
-                except Exception:
-                    pass
-            if not has_prov and atag:
-                q_row = self.get_conn().execute("SELECT entry_ref, pages FROM daily_quests WHERE day = ? AND actor_tag = ?", (date_str, atag)).fetchone()
-                has_prov = bool(q_row and q_row[0] and int(q_row[1] or 0) <= 12)
-            if not has_prov:
-                return ""
-        return sku
+        ref_s = str(referrer or "").replace(r"\x22", "").strip().strip('"').strip()
+        has_http_ref = ref_s.lower().startswith(("http://", "https://")) or normalize_external_referrer(referrer, raw_p) is not None
+        has_named_q = bool(_TIP_PROV_QUERY_RE.search(raw_p) or (ref_v and not ref_v.isdigit()))
+        has_prov = has_http_ref or has_named_q or (1 <= q_pgs <= 12)
+        if not has_prov and art_tok and Path("/tmp/honeybot_stage.json").is_file():
+            try:
+                st_id = str((json.loads(Path("/tmp/honeybot_stage.json").read_text("utf-8")) or {}).get("article_id") or "")
+                has_prov = st_id.lstrip("#").split()[0] == art_tok
+            except Exception:
+                pass
+        return sku if has_prov else ""
 
     def migrate_wire_demand_v1(self) -> None:
         """One-time idempotent backfill of stealth_md metrics/radar & <=12-page human post->post Markov hops."""
@@ -1562,6 +1571,20 @@ class HoneyDB:
                 cur.execute("INSERT INTO daily_transitions (day, from_state, to_state, count) VALUES (?, ?, ?, ?) ON CONFLICT(day, from_state, to_state) DO UPDATE SET count = daily_transitions.count + excluded.count", (dy_s, f_st, t_st, int(c_n)))
             conn.commit()
             self.increment_counter("wire_demand_v1", 1)
+        except Exception:
+            pass
+
+    def migrate_wire_demand_v2(self) -> None:
+        """One-time purge of unreferred pre-clamp /tip/optics prefetch rows written before wire_demand_v2."""
+        try:
+            if self.get_counter("wire_demand_v2") >= 1:
+                return
+            conn = self.get_conn()
+            conn.execute("DELETE FROM daily_metrics WHERE metric = 'tip_click'")
+            conn.execute("DELETE FROM pulse_events WHERE event LIKE 'tip:%'")
+            conn.execute("DELETE FROM daily_transitions WHERE to_state LIKE 'tip:%'")
+            conn.commit()
+            self.increment_counter("wire_demand_v2", 1)
         except Exception:
             pass
 
