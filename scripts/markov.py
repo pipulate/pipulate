@@ -233,7 +233,54 @@ except Exception:
     pass
 archive_dl = {"n14": arch_n14, "p14": arch_p14, "n30": arch_30n, "p30": arch_30p}
 compound_cracks = {"agent_rows": ar_tot, "new_sources": new_src, "multi_day_referrals": multi_ref, "agent_cracks": ag_cracks, "convergent_paths": conv}
-print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks}))
+ai_md_p, named_md_n, stealth_md_n, rag_md_n, post_hops, post_convs, tip_skus, tip_n, tip_p = {}, 0, 0, 0, [], [], [], 0, 0
+try:
+    tbls_w = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if has_ar:
+        for agk, pv, mdc, isr in conn.execute("SELECT ar.agent_key, p.value, ar.md_count, ar.is_rag FROM agent_radar ar JOIN domains d ON ar.domain_id = d.id JOIN paths p ON ar.path_id = p.id WHERE d.value = 'mikelev.in' AND substr(ar.last_seen, 1, 10) >= ? AND ar.md_count > 0", (cut,)):
+            mc, sl = int(mdc or 0), ai_md_p.setdefault(pv, [0, 0, 0])
+            if agk == "stealth-browser-md":
+                stealth_md_n, sl[1] = stealth_md_n + mc, sl[1] + mc
+            else:
+                named_md_n, sl[0] = named_md_n + mc, sl[0] + mc
+                if int(isr or 0):
+                    rag_md_n, sl[2] = rag_md_n + mc, sl[2] + mc
+    if "daily_transitions" in tbls_w:
+        for fs, ts_v, cnt in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day >= ? AND from_state LIKE 'post:%' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 40", (cut,)):
+            (post_hops if str(ts_v).startswith("post:") else post_convs).append([fs[5:], ts_v[5:] if str(ts_v).startswith("post:") else ts_v, int(cnt or 0)])
+    dm_tip_days, sku_np = set(), {}
+    if "daily_metrics" in tbls_w:
+        for dy, dm_s, cv, uv in conn.execute("SELECT day, dim, count, unique_ips FROM daily_metrics WHERE metric = 'tip_click' AND day >= ?", (cut,)):
+            dm_tip_days.add(str(dy))
+            prev_s = sku_np.get(dm_s, [0, 0])
+            sku_np[dm_s] = [prev_s[0] + int(cv or 0), prev_s[1] + int(uv or 0)]
+    if {"daily_logs", "paths", "ips", "user_agents"} <= tbls_w:
+        heavy_ips = {f"{r[0]}:{r[1]}" for r in conn.execute("SELECT date, ip_id FROM daily_logs WHERE date >= ? GROUP BY date, ip_id HAVING COUNT(DISTINCT path_id) > 15", (cut,))}
+        t_rows = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date >= ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (cut,)).fetchall()
+        net_skus, ok_t, sku_ips = {}, [], {}
+        for dy, ipv, uav, pv, cv, ipi in t_rows:
+            dip = f"{dy}:{ipi}"
+            cp = str(pv or "").split("?", 1)[0].rstrip("/") or "/"
+            sk = "coin" if cp == "/tip" else (cp[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
+            if str(dy) in dm_tip_days or (sk.isdigit() and dip in heavy_ips) or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
+                continue
+            n16 = ".".join(str(ipv).split(".")[:2]) if str(ipv).count(".") == 3 else str(ipv)[:19]
+            if sk.isdigit():
+                net_skus.setdefault(n16, set()).add(sk)
+            ok_t.append((sk, n16, int(cv or 0), dip))
+        for sk, n16, cv, dip in ok_t:
+            if not sk.isdigit() or len(net_skus.get(n16, ())) <= 1:
+                prev_s = sku_np.get(sk, [0, 0])
+                sku_np[sk] = [prev_s[0] + cv, prev_s[1]]
+                sku_ips.setdefault(sk, set()).add(dip)
+        for sk, ips_s in sku_ips.items():
+            sku_np[sk][1] += len(ips_s)
+    tip_skus = sorted(([k, v[0], max(1, v[1])] for k, v in sku_np.items() if v[0] > 0), key=lambda x: (x[1], x[2]), reverse=True)[:8]
+    tip_n, tip_p = sum(x[1] for x in tip_skus), sum(x[2] for x in tip_skus)
+except Exception:
+    pass
+wire_demand = {"named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
+print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks, "wire_demand": wire_demand}))
 """
 
 
@@ -246,7 +293,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached:
+            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and "wire_demand" in cached:
                 return cached
         except Exception:
             pass
@@ -398,6 +445,50 @@ def format_archive_dl_line(ext: dict) -> str:
         f"  • [brain.zip 14d   | N={int(st_z['total']):3d}, P={p14:2d} IPs (30d N={int(adl.get('n30') or 0):3d})] "
         f"{(render_sparkline(n14, width=14) or '—'):<14s} {st_z['arrow']} {st_z['slope']:+.2f}/d | river_t+1={_river_next_day(n14):.1f}/d"
     )
+
+
+def _topic_demand_boosts(slug_map: dict, ext: dict, gsc_c: dict) -> dict[str, float]:
+    pull: Counter = Counter()
+    for row in (ext or {}).get("demand") or []:
+        for k in _match_path_keywords(row[2], slug_map)[:3]:
+            pull[k] += float(row[4] or 0)
+    wd = (ext or {}).get("wire_demand") or {}
+    for pv, n_md, s_md, r_md in wd.get("ai_md_paths") or []:
+        for k in _match_path_keywords(pv, slug_map)[:3]:
+            pull[k] += 0.6 * float(n_md or 0) + 0.25 * float(s_md or 0) + 1.5 * float(r_md or 0)
+    for sl_a, sl_b, cnt in wd.get("post_hops") or []:
+        for sl in (sl_a, sl_b):
+            for k in (slug_map.get(str(sl).lower()) or {}).get("kws", [])[:3]:
+                pull[k] += 1.5 * float(cnt or 0)
+    for sl_a, _, cnt in wd.get("post_convs") or []:
+        for k in (slug_map.get(str(sl_a).lower()) or {}).get("kws", [])[:3]:
+            pull[k] += 3.0 * float(cnt or 0)
+    for p_s, im_n, cl_n, _, pos_f in (gsc_c or {}).get("pages") or []:
+        if 1.0 <= float(pos_f or 99.0) <= 25.0:
+            for k in _match_path_keywords(p_s, slug_map)[:3]:
+                pull[k] += max(0, int(im_n or 0) - int(cl_n or 0)) / 40.0
+    return {k: round(1.0 + 0.35 * math.log2(1.0 + v), 2) for k, v in pull.items() if v > 0 and not _is_internal_artifact(k)}
+
+
+def _format_wire_demand_lines(ext: dict) -> list[str]:
+    wd = (ext or {}).get("wire_demand")
+    if not isinstance(wd, dict):
+        return []
+    lines = []
+    n_md, s_md, r_md = int(wd.get("named_md") or 0), int(wd.get("stealth_md") or 0), int(wd.get("rag_md") or 0)
+    if n_md or s_md:
+        top_p = (wd.get("ai_md_paths") or [["/", 0, 0, 0]])[0]
+        lines.append(f"  • [md-appetite 30d | named_ai={n_md}, stealth_browser={s_md}, live_rag={r_md}] top: mikelev.in{top_p[0]} (ai={top_p[1]}, stealth={top_p[2]})")
+    hops, convs = wd.get("post_hops") or [], wd.get("post_convs") or []
+    if hops or convs:
+        h_s = ", ".join(f"{a[:22]}->{b[:22]}({c})" for a, b, c in hops[:2])
+        c_s = ", ".join(f"{a[:22]}->{e}({c})" for a, e, c in convs[:2])
+        lines.append(f"  • [reader-hops 7d  | post_edges={sum(x[2] for x in hops)}, conv_edges={sum(x[2] for x in convs)}] " + " | ".join(x for x in (h_s, c_s) if x))
+    tips = wd.get("tips") or {}
+    if int(tips.get("n") or 0) > 0:
+        sk_s = ", ".join(f"/tip/{k}(N={n},P={p})" for k, n, p in (tips.get("skus") or [])[:3])
+        lines.append(f"  • [tip-jar 30d     | N={int(tips['n']):3d}, P={int(tips.get('p') or 0):2d} IPs] {sk_s}")
+    return lines
 
 
 def run_gsc_portal_radar(target_spec: str = "1", days: int = 28, top_k: int = 12, offline: bool = False) -> int:
