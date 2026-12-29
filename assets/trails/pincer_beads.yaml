@@ -1,0 +1,65 @@
+# Undeniable Forensic Theater — 5-Bead Multi-Modal Showcase on :20.0
+# Shoot live with Control Glass + 1-way speaker monitor:
+#   .venv/bin/python scripts/studio.py shoot assets/trails/pincer_beads.yaml --watch
+schema_version: 1
+name: pincer_beads
+description: >-
+  Demonstrates Neovim-speed YAML beading: 14ms PCM keystroke Foley, shared t0
+  audio + visual downbeats, non-blocking corner Weebos, colored Figlet/ASCII
+  diagrams, and pre-cached zero-jitter Piper TTS speech.
+defaults:
+  bg: "#162238"
+  prompt: "\n  \e[1;32m(nix) pipulate $\e[0m "
+  foley: true
+beats:
+  - beat: desktop
+    bg: "#162238"
+    hold: 0.6
+
+  - beat: terminal
+    title: "Command Line — Undeniable Forensic Theater"
+    sound: assets/sounds/pinball_flipper.wav
+    hold: 0.4
+
+  - beat: type
+    text: 'curl -sI -H "Accept: text/markdown" https://sunpug.io'
+    output: |-
+      HTTP/2 200
+      content-type: text/markdown; charset=utf-8
+      vary: Accept
+    sound: assets/sounds/ding.wav
+    say: "Clean R F C 9110 Markdown, served straight from SunPug.io."
+    weebo:
+      asset: sunpug-ermine-diptych
+      pos: top-right
+      duration: 2.8
+      wait: false
+    hold: 0.4
+
+  - beat: ascii
+    clear: true
+    color: bold_cyan
+    figlet: "PINCER"
+    line_delay_ms: 35
+    text: |-
+      +-----------------------------+   +-----------------------------+
+      | FRONT DOOR: 99.8% 0-CLICK   |   | BACK DOOR: 82,604 .MD PULLS |
+      | 20,756 views -> 44 clicks   |   | Apple, OpenAI, Exa, ShapBot |
+      +-----------------------------+   +-----------------------------+
+    sound: assets/sounds/pinball_flipper_l.wav
+    say: "Front door rationed. Back door wide open."
+    weebo:
+      asset: seal
+      pos: bottom-right
+      duration: 2.4
+      wait: false
+    hold: 0.5
+
+  - beat: weebo
+    asset: google-pincer-illustrated
+    pos: center
+    duration: 3.0
+    sound: assets/sounds/pinball_flipper_r.wav
+    say: "Dog-pile on the rabbit."
+    wait: true
+    hold: 0.6
