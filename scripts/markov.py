@@ -233,18 +233,31 @@ except Exception:
     pass
 archive_dl = {"n14": arch_n14, "p14": arch_p14, "n30": arch_30n, "p30": arch_30p}
 compound_cracks = {"agent_rows": ar_tot, "new_sources": new_src, "multi_day_referrals": multi_ref, "agent_cracks": ag_cracks, "convergent_paths": conv}
-ai_md_p, named_md_n, stealth_md_n, rag_md_n, post_hops, post_convs, tip_skus, tip_n, tip_p = {}, 0, 0, 0, [], [], [], 0, 0
+ai_md_p, door_md, ag_y, dp_tot, top_md_dp, named_md_n, stealth_md_n, rag_md_n, post_hops, post_convs, tip_skus, tip_n, tip_p = {}, {}, {}, {}, ["mikelev.in/", 0, 0], 0, 0, 0, [], [], [], 0, 0
+_DOORS_19 = {"mikelev.in", "pipulate.com", "pipulate.org", "npvg.org", "lpvg.org", "qamy.ai", "levinix.org", "levinix.com", "levinux.com", "sunpug.io", "guerillatech.com", "rfc9110.org", "rfc9110.com", "rfc9110.io", "rfc9111.io", "rfc9111.com", "rfc9111.org", "mike-levin.com", "mikelevinseo.com"}
 try:
     tbls_w = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     if has_ar:
-        for agk, pv, mdc, isr in conn.execute("SELECT ar.agent_key, p.value, ar.md_count, ar.is_rag FROM agent_radar ar JOIN domains d ON ar.domain_id = d.id JOIN paths p ON ar.path_id = p.id WHERE d.value = 'mikelev.in' AND substr(ar.last_seen, 1, 10) >= ? AND ar.md_count > 0", (cut,)):
-            mc, sl = int(mdc or 0), ai_md_p.setdefault(pv, [0, 0, 0])
+        hum_dp = {(str(r[0] or "").strip().lower().rstrip(".").removeprefix("www."), str(r[1] or "").rstrip("/")): (str(r[2] or ""), int(r[3] or 0)) for r in conn.execute("SELECT d.value, p.value, MAX(rdl.date), SUM(rdl.human_count) FROM referrer_daily_logs rdl JOIN domains d ON rdl.domain_id = d.id JOIN paths p ON rdl.path_id = p.id WHERE rdl.date >= ? AND rdl.human_count > 0 GROUP BY 1, 2", (cut,))} if "referrer_daily_logs" in tbls_w else {}
+        for agk, dv, pv, mdc, isr, fs_s in conn.execute("SELECT ar.agent_key, d.value, p.value, ar.md_count, ar.is_rag, substr(ar.first_seen, 1, 10) FROM agent_radar ar JOIN domains d ON ar.domain_id = d.id JOIN paths p ON ar.path_id = p.id WHERE substr(ar.last_seen, 1, 10) >= ? AND ar.md_count > 0", (cut,)):
+            dm_c = (dv or "").strip().lower().rstrip(".").removeprefix("www.")
+            if dm_c not in _DOORS_19:
+                continue
+            mc, sl, dpc = int(mdc or 0), ai_md_p.setdefault(pv, [0, 0, 0]), dp_tot.setdefault(f"{dm_c}{pv}", [0, 0])
+            door_md[dm_c] = door_md.get(dm_c, 0) + mc
             if agk == "stealth-browser-md":
-                stealth_md_n, sl[1] = stealth_md_n + mc, sl[1] + mc
+                stealth_md_n, sl[1], dpc[1] = stealth_md_n + mc, sl[1] + mc, dpc[1] + mc
             else:
-                named_md_n, sl[0] = named_md_n + mc, sl[0] + mc
-                if int(isr or 0):
-                    rag_md_n, sl[2] = rag_md_n + mc, sl[2] + mc
+                named_md_n, sl[0], dpc[0] = named_md_n + mc, sl[0] + mc, dpc[0] + mc
+                rag_md_n, sl[2] = (rag_md_n + mc, sl[2] + mc) if int(isr or 0) else (rag_md_n, sl[2])
+            if pv not in ("/", "/llms.txt", "/feed.xml", "/sitemap.xml", "/robots.txt"):
+                ay, hl = ag_y.setdefault(agk, [0, 0, 0, 0, 0]), hum_dp.get((dm_c, str(pv or "").rstrip("/")))
+                ay[0], ay[1], ay[4] = ay[0] + mc, ay[1] + 1, max(ay[4], int(isr or 0))
+                if hl and str(fs_s or "") <= hl[0]:
+                    ay[2], ay[3] = ay[2] + 1, ay[3] + hl[1]
+        if dp_tot:
+            bk, bv = max(dp_tot.items(), key=lambda kv: (kv[1][0] + kv[1][1], kv[1][0]))
+            top_md_dp = [bk, bv[0], bv[1]]
     if "daily_transitions" in tbls_w:
         for fs, ts_v, cnt in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day >= ? AND from_state LIKE 'post:%' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 40", (cut,)):
             (post_hops if str(ts_v).startswith("post:") else post_convs).append([fs[5:], ts_v[5:] if str(ts_v).startswith("post:") else ts_v, int(cnt or 0)])
@@ -295,7 +308,9 @@ try:
     tip_n, tip_p = sum(x[1] for x in tip_skus), sum(x[2] for x in tip_skus)
 except Exception:
     pass
-wire_demand = {"tip_filter": 2, "named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
+feeders = sorted(([a, v[0], v[2], v[3], v[4]] for a, v in ag_y.items() if a != "stealth-browser-md" and (v[4] == 1 or (v[2] >= 1 and (v[1] < 25 or v[2] / max(1, v[1]) >= 0.02)))), key=lambda x: (x[4], x[3], x[2], x[1]), reverse=True)[:5]
+vacuums = sorted(([a, v[0], v[1], v[2]] for a, v in ag_y.items() if v[4] == 0 and v[0] >= 5 and (a == "stealth-browser-md" or v[2] == 0 or (v[1] >= 25 and v[2] / max(1, v[1]) < 0.02))), key=lambda x: x[1], reverse=True)[:5]
+wire_demand = {"tip_filter": 3, "named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "top_md_target": top_md_dp, "door_md": sorted(door_md.items(), key=lambda x: x[1], reverse=True), "feeders": feeders, "vacuums": vacuums, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
 print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks, "wire_demand": wire_demand}))
 """
 
@@ -309,7 +324,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and (cached.get("wire_demand") or {}).get("tip_filter") == 2:
+            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and (cached.get("wire_demand") or {}).get("tip_filter") == 3:
                 return cached
         except Exception:
             pass
@@ -494,7 +509,15 @@ def _format_wire_demand_lines(ext: dict) -> list[str]:
     n_md, s_md, r_md = int(wd.get("named_md") or 0), int(wd.get("stealth_md") or 0), int(wd.get("rag_md") or 0)
     if n_md or s_md:
         top_p = (wd.get("ai_md_paths") or [["/", 0, 0, 0]])[0]
-        lines.append(f"  • [md-appetite 30d | named_ai={n_md}, stealth_browser={s_md}, live_rag={r_md}] top: mikelev.in{top_p[0]} (ai={top_p[1]}, stealth={top_p[2]})")
+        top_t, d_md = (wd.get("top_md_target") or [f"mikelev.in{top_p[0]}", top_p[1], top_p[2]]), (wd.get("door_md") or [])
+        oth_s = ", ".join(f"{d}={c}" for d, c in d_md if d != "mikelev.in")[:48]
+        d_tag = (f", doors={len(d_md)}" + (f" ({oth_s})" if oth_s else "")) if d_md else ""
+        lines.append(f"  • [md-appetite 30d | named_ai={n_md}, stealth_browser={s_md}, live_rag={r_md}{d_tag}] top: {top_t[0]} (ai={top_t[1]}, stealth={top_t[2]})")
+    fds, vcs = wd.get("feeders") or [], wd.get("vacuums") or []
+    if fds or vcs:
+        f_s = ", ".join(f"{a}(md={m},{'rag' if ir else f'hum={h}'})" for a, m, _, h, ir in fds[:3]) or "none"
+        v_s = ", ".join(f"{a}(md={m},hum={fp}p)" for a, m, _, fp in vcs[:2]) or "none"
+        lines.append(f"  • [md-yield 30d    | feeders: {f_s} | vacuums: {v_s}]")
     hops, convs = wd.get("post_hops") or [], wd.get("post_convs") or []
     if hops or convs:
         h_s = ", ".join(f"{a[:22]}->{b[:22]}({c})" for a, b, c in hops[:2])
