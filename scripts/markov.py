@@ -478,7 +478,24 @@ def format_archive_dl_line(ext: dict) -> str:
     )
 
 
-def _topic_demand_boosts(slug_map: dict, ext: dict, gsc_c: dict) -> dict[str, float]:
+_ART_ID_FM_RE = re.compile(r"(?m)^article_id:\s*['\"]?(\d+)['\"]?\s*$")
+
+
+def _resolve_story_id_slugs(records: list[dict], story_ids) -> dict[str, str]:
+    wanted, found = {str(x).lstrip("#") for x in (story_ids or ()) if str(x).lstrip("#").isdigit()}, {}
+    for rec in (reversed(records) if wanted else ()):
+        mp = rec.get("md_path")
+        if isinstance(mp, Path) and mp.is_file():
+            with mp.open("r", encoding="utf-8", errors="ignore") as fh:
+                m = _ART_ID_FM_RE.search(fh.read(2048))
+            if m and m.group(1) in wanted:
+                found[m.group(1)] = str(rec["slug"]).lower()
+                if len(found) >= len(wanted):
+                    break
+    return found
+
+
+def _topic_demand_boosts(slug_map: dict, ext: dict, gsc_c: dict, yt: dict | None = None, id_slugs: dict[str, str] | None = None) -> dict[str, float]:
     pull: Counter = Counter()
     for row in (ext or {}).get("demand") or []:
         for k in _match_path_keywords(row[2], slug_map)[:3]:
@@ -498,6 +515,10 @@ def _topic_demand_boosts(slug_map: dict, ext: dict, gsc_c: dict) -> dict[str, fl
         if 1.0 <= float(pos_f or 99.0) <= 25.0:
             for k in _match_path_keywords(p_s, slug_map)[:3]:
                 pull[k] += max(0, int(im_n or 0) - int(cl_n or 0)) / 40.0
+    for aid, mins in ((yt or {}).get("story_ear_min") or {}).items():
+        sl_y = (id_slugs or {}).get(str(aid).lstrip("#"), "")
+        for k in (slug_map.get(sl_y) or {}).get("kws", [])[:3]:
+            pull[k] += 0.5 * float(mins or 0.0)
     return {k: round(1.0 + 0.35 * math.log2(1.0 + v), 2) for k, v in pull.items() if v > 0 and not _is_internal_artifact(k)}
 
 
@@ -628,7 +649,7 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
         mp = str(mf)
         so = int(fm_cache[mp][1] or 0) if (mp in fm_cache and len(fm_cache[mp]) >= 2) else fb_ord
         tok = int(token_cache[mp][1] or 0) if (mp in token_cache and len(token_cache[mp]) >= 2) else (max(1, mf.stat().st_size // 4) if mf.is_file() else 0)
-        records.append({"stem": mf.stem, "date": m_obj.group(1), "slug": m_obj.group(2), "alias": alias, "sort_order": so, "tokens": tok, "kws": kws, "subs": subs, "lead": kws[0] if kws else subs[0]})
+        records.append({"stem": mf.stem, "date": m_obj.group(1), "slug": m_obj.group(2), "md_path": mf, "alias": alias, "sort_order": so, "tokens": tok, "kws": kws, "subs": subs, "lead": kws[0] if kws else subs[0]})
     for t_cfg in targets_list:
         p_dir, c_dir, seen = t_cfg["posts_dir"], t_cfg["posts_dir"] / "_context", set()
         for jf in (c_dir.glob("*.json") if c_dir.is_dir() else ()):
@@ -743,7 +764,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     slug_map = {r["slug"].lower(): r for r in records}
     ext = _fetch_honeybot_referrals(days=30, limit=max(25, top_k * 5), force_refresh=False) if pub_doms else {}
     gsc_c = _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}
-    demand_mults = _topic_demand_boosts(slug_map, ext, gsc_c) if pub_doms else {}
+    yt_snap = summarize_ytlog_cybernetics(max_events=top_k)
+    demand_mults = _topic_demand_boosts(slug_map, ext, gsc_c, yt=yt_snap, id_slugs=_resolve_story_id_slugs(records, (yt_snap.get("story_ear_min") or {}).keys())) if pub_doms else {}
     # HitTail "Step Into Traffic" Bridges: connected to current state, demand-weighted,
     # not visited in the last 8 articles
     bridges = []
@@ -818,7 +840,7 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
             print(wd_line)
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
     yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
-    _print_ytlog_section(sec_num=yt_sec, top_k=top_k)
+    _print_ytlog_section(sec_num=yt_sec, top_k=top_k, yt_snap=yt_snap)
     return 0
 
 
@@ -1421,6 +1443,13 @@ def _annotate_ghost_light_heartbeat(hb_line: str, house_floor: int | None = None
     return hb_line
 
 
+def _parse_yt_dur_sec(raw_s: str) -> float:
+    s = str(raw_s or "").lower()
+    h = sum(float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*h(?:our)?s?\b", s))
+    m = sum(float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?\b", s))
+    return h * 3600.0 + m * 60.0 + sum(float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?\b", s))
+
+
 def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: int = 8) -> dict:
     p = Path(log_path or os.environ.get("PIPULATE_YTLOG_FILE", "/tmp/ytwatch.log")).expanduser()
     if not p.is_file():
@@ -1437,12 +1466,19 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
     first_ts = last_ts = hb = ground_tick = cur_art = last_drop_ph = ""
     ba_bing = bing_ba = max_saw = wire_n = chat_n = arcade_n = rot_n = 0
     last_ground_dt: datetime | None = None
-    waves, drops, events, reentry_gaps = [], [], [], []
+    last_arrive_dt: datetime | None = None
+    pend_drop: tuple | None = None
+    waves, drops, bounces, events, reentry_gaps, story_ear, ear_min_tot = [], [], [], [], [], Counter(), 0.0
     for ln in raw_lines:
         m = _YTLOG_LINE_RE.match(ln.strip())
         if not m:
             continue
         ts, body = m.group(1), m.group(2).strip()
+        cur_dt = datetime.fromisoformat(ts)
+        if pend_drop and "🟢 [GROUND STATE]" not in body and (cur_dt - pend_drop[0]).total_seconds() > 2:
+            if pend_drop[3] or (last_arrive_dt and 0 <= (pend_drop[0] - last_arrive_dt).total_seconds() <= 45):
+                bounces.append(f"{pend_drop[1]}->{pend_drop[2]}")
+            pend_drop = None
         first_ts = first_ts or ts
         last_ts = ts
         hm = ts[11:]
@@ -1463,29 +1499,37 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
             events.append(f"[{hm}] {clean_b[:108]}")
         else:
             if "🔵 [VIEWER ARRIVE]" in body:
-                ba_bing += 1
+                if pend_drop and (pend_drop[3] or (last_arrive_dt and 0 <= (pend_drop[0] - last_arrive_dt).total_seconds() <= 45)):
+                    bounces.append(f"{pend_drop[1]}->{pend_drop[2]}")
+                pend_drop, last_arrive_dt, ba_bing = None, cur_dt, ba_bing + 1
                 if last_ground_dt is not None:
-                    try:
-                        gap_s = int((datetime.fromisoformat(ts) - last_ground_dt).total_seconds())
-                        if 0 <= gap_s <= 180:
-                            reentry_gaps.append(gap_s)
-                    except ValueError:
-                        pass
+                    gap_s = int((cur_dt - last_ground_dt).total_seconds())
+                    if 0 <= gap_s <= 180:
+                        reentry_gaps.append(gap_s)
                     last_ground_dt = None
             elif any(k in body for k in ("📉 [FAST VIEWER -", "📉 [VIEWER -", "🔄 [YTREBOOT]")):
+                if pend_drop and (pend_drop[3] or (last_arrive_dt and 0 <= (pend_drop[0] - last_arrive_dt).total_seconds() <= 45)):
+                    bounces.append(f"{pend_drop[1]}->{pend_drop[2]}")
+                pend_drop = None
                 if m_dp := re.search(r"\bphase=([^\s()\[\]]+(?:\([^\s()\[\]]*\))?)", body):
                     last_drop_ph = m_dp.group(1)
                     drops.append(f"{hm[:5]}->{last_drop_ph}")
+                    if "🔄 [YTREBOOT]" not in body:
+                        pend_drop = (cur_dt, hm[:5], last_drop_ph, "FAST VIEWER" in body)
             elif "🟢 [GROUND STATE]" in body:
-                bing_ba += 1
-                try:
-                    last_ground_dt = datetime.fromisoformat(ts)
-                except ValueError:
-                    last_ground_dt = None
+                bing_ba, last_ground_dt, pend_drop = bing_ba + 1, cur_dt, None
                 m_gp = re.search(r"\[phase=([^\]]+)\]", body)
                 g_ph = m_gp.group(1).strip() if m_gp else last_drop_ph
                 if m_w := re.search(r"Solo after ([^.(\[]+?)\.", body):
-                    waves.append(f"{m_w.group(1).strip()}@{g_ph}" if g_ph else m_w.group(1).strip())
+                    w_raw = m_w.group(1).strip()
+                    w_lbl, dur_s = (f"{w_raw}@{g_ph}" if g_ph else w_raw), _parse_yt_dur_sec(w_raw)
+                    if 0 < dur_s <= 45:
+                        bounces.append(w_lbl)
+                    else:
+                        waves.append(w_lbl)
+                        ear_min_tot += dur_s / 60.0
+                        if m_id := re.search(r"#(\d+)", f"{g_ph} {cur_art}"):
+                            story_ear[m_id.group(1)] += dur_s / 60.0
                 last_drop_ph = ""
             elif "🪚 [SAWTOOTH #" in body:
                 m_s = re.search(r"\[SAWTOOTH #(\d+)\]", body)
@@ -1500,12 +1544,22 @@ def summarize_ytlog_cybernetics(log_path: str | Path | None = None, max_events: 
             events.append(f"[{hm}] {clean_b[:132]}")
     if not last_ts:
         return {"status": "empty", "path": str(p)}
+    if pend_drop and (pend_drop[3] or (last_arrive_dt and 0 <= (pend_drop[0] - last_arrive_dt).total_seconds() <= 45)):
+        bounces.append(f"{pend_drop[1]}->{pend_drop[2]}")
+    if m_act := re.search(r"\bwave=([^,)]+)", hb):
+        act_s = _parse_yt_dur_sec(m_act.group(1))
+        if act_s > 45:
+            ear_min_tot += act_s / 60.0
+            if m_aid := re.search(r"#(\d+)", cur_art):
+                story_ear[m_aid.group(1)] += act_s / 60.0
+    ear_sorted = {k: round(v, 1) for k, v in sorted(story_ear.items(), key=lambda kv: kv[1], reverse=True)}
     span_s = f"{first_ts}..{last_ts[11:]}" if first_ts[:10] == last_ts[:10] else f"{first_ts}..{last_ts}"
     tail_ev = events[-max(1, int(max_events)):] or ([ground_tick] if ground_tick else [])
     return {
         "status": "ok", "path": str(p), "span": span_s, "heartbeat": _annotate_ghost_light_heartbeat(hb), "article": cur_art,
         "ba_bing": ba_bing, "bing_ba": bing_ba, "double_takes": len(reentry_gaps), "reentry_gaps": reentry_gaps[-5:],
-        "max_sawtooth": max_saw, "waves": waves[-6:], "drops": drops[-6:],
+        "max_sawtooth": max_saw, "waves": waves[-6:], "drops": drops[-6:], "bounces": bounces[-6:], "bounce_count": len(bounces),
+        "ear_min": round(ear_min_tot, 1), "story_ear_min": ear_sorted,
         "wire_clicks": wire_n, "chat_cmds": chat_n, "arcade_hits": arcade_n, "rotations": rot_n, "events": tail_ev,
     }
 
@@ -1521,18 +1575,20 @@ def format_arcade_leaderboard_line(ledger_path: str | Path | None = None, today_
     rows, key, scope = (d_rows, "daily_pts", day) if d_rows else (sorted([p for p in pls if int(p.get("total_pts") or 0) > 0], key=lambda r: -int(r.get("total_pts") or 0)), "total_pts", "all-time")
     return f"🕹️ Arcade Top Scores ({scope}): " + " · ".join(f"#{i + 1} {r.get('tag', 'PLY')} {int(r.get(key) or 0):,} pts" + (f" [{r['last_cmd']}]" if d_rows and r.get("last_cmd") else "") for i, r in enumerate(rows[:3])) if rows else ""
 
-def _print_ytlog_section(sec_num: int, top_k: int = 5) -> None:
-    yt = summarize_ytlog_cybernetics(max_events=top_k)
+def _print_ytlog_section(sec_num: int, top_k: int = 5, yt_snap: dict | None = None) -> None:
+    yt = yt_snap or summarize_ytlog_cybernetics(max_events=top_k)
     if yt.get("status") != "ok":
         return
     print(f"\n## {sec_num}. Live Broadcast Cybernetics (ytlog ba-BING / BING-ba | {yt['span']})")
     art_s = f" | story={yt['article']}" if yt.get("article") else ""
     if yt.get("heartbeat"):
         print(f"  • {yt['heartbeat']}{art_s}")
-    wv_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
+    top_e = ", ".join(f"#{k}:{v:.0f}m" for k, v in list((yt.get("story_ear_min") or {}).items())[:3])
+    ear_s = f", ear={yt.get('ear_min', 0.0):.0f}m" + (f"({top_e})" if top_e else "") + f", bounces<=45s={yt.get('bounce_count', 0)}"
+    wv_s = (f" | waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | bounces=[{', '.join(yt.get('bounces') or [])}]" if yt.get("bounces") else "")
     arc_s = f", arcade={yt['arcade_hits']}" if yt.get("arcade_hits") else ""
     dt_s = f", double_takes={yt['double_takes']}" if yt.get("double_takes") else ""
-    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}{dt_s}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
+    print(f"  • [ba-BING={yt['ba_bing']}, BING-ba={yt['bing_ba']}{dt_s}{ear_s}, max_saw=#{yt['max_sawtooth']}, wire={yt['wire_clicks']}, chat={yt['chat_cmds']}{arc_s}, rot={yt['rotations']}]{wv_s}")
     if arc_ln := format_arcade_leaderboard_line():
         print(f"  • {arc_ln}")
     for ev in yt.get("events") or []:
@@ -1548,9 +1604,11 @@ def run_ytlog_compass(log_path: str | None = None, top_k: int = 15) -> int:
     print(f"# 🔔 HONEYBOT LIVE BROADCAST CYBERNETICS — ytlog ({yt['span']}{art_s})")
     if yt.get("heartbeat"):
         print(f"# {yt['heartbeat']}")
-    wv_s = (f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | drops=[{', '.join(yt['drops'])}]" if yt.get("drops") else "")
+    top_e = ", ".join(f"#{k}:{v:.0f}m" for k, v in list((yt.get("story_ear_min") or {}).items())[:4])
+    ear_s = f" | ear_min={yt.get('ear_min', 0.0):.1f}m" + (f"({top_e})" if top_e else "") + f" | cold_bounces<=45s={yt.get('bounce_count', 0)}"
+    wv_s = (f" | completed_waves=[{', '.join(yt['waves'])}]" if yt.get("waves") else "") + (f" | bounces=[{', '.join(yt.get('bounces') or [])}]" if yt.get("bounces") else "")
     dt_s = f" | double_takes={yt['double_takes']}(gaps_s={yt.get('reentry_gaps', [])})" if yt.get("double_takes") else ""
-    print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']}{dt_s} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
+    print(f"# Summary: ba-BING={yt['ba_bing']} | BING-ba={yt['bing_ba']}{dt_s}{ear_s} | max_sawtooth=#{yt['max_sawtooth']} | wire_clicks={yt['wire_clicks']} | chat_cmds={yt['chat_cmds']} | story_rotations={yt['rotations']}{wv_s}")
     for ev in yt.get("events") or []:
         print(f"  • {ev}")
     return 0
