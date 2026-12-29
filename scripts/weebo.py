@@ -710,13 +710,15 @@ def _find_overlay_window_id(env, attempts=8, delay=0.05):
     return ""
 
 
-def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=None):
-    overlay_wid = _find_overlay_window_id(env)
+def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=None, cue_fn=None):
+    overlay_wid = _find_overlay_window_id(env, attempts=30, delay=0.02)
     if not overlay_wid:
-        time.sleep(0.20)
-        overlay_wid = _find_overlay_window_id(env, attempts=3, delay=0.04)
+        time.sleep(0.08)
+        overlay_wid = _find_overlay_window_id(env, attempts=5, delay=0.03)
     if overlay_wid:
         _apply_x11_shape_mask(overlay_wid, mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
+        if cue_fn:
+            cue_fn()
         if shutil.which("xdotool"):
             subprocess.run(
                 [
@@ -754,9 +756,13 @@ def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask
         )
 
 
-def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, dry_run=False):
+def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, cue_sound=None, dry_run=False):
     """Pop a self-terminating, native-size, alpha-transparent media overlay on X11 without stealing focus."""
     target, dur, kind = resolve_media_target(spec, default_duration=duration, enroll=(not dry_run))
+    cue_p = Path(str(cue_sound)).expanduser() if cue_sound else None
+    if cue_p and not cue_p.is_file():
+        cue_p = Path(__file__).resolve().parents[1] / str(cue_sound).lstrip("/")
+    cue_wav = str(cue_p.resolve()) if (cue_p and cue_p.is_file()) else ""
     if not target:
         print(f"⚠️ Weebo asset not found: {spec!r} (run `weebol` to list enrolled assets, or pass a file path)", file=sys.stderr)
         return 1
@@ -803,10 +809,18 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             env["LD_LIBRARY_PATH"] = "/run/opengl-driver/lib"
         env.update({"LIBGL_ALWAYS_SOFTWARE": "1", "__GLX_VENDOR_LIBRARY_NAME": "mesa"})
 
+    env["PATH"] = "/run/current-system/sw/bin:" + env.get("PATH", "")
+    cue_done = [False]
+    def _play_cue():
+        if cue_wav and not cue_done[0]:
+            cue_done[0] = True
+            pa = shutil.which("paplay", path=env["PATH"])
+            if pa:
+                subprocess.Popen([pa, *([f"--device={eff_sink}"] if eff_sink else []), cue_wav], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     orig_win = _get_active_window_id(env)
     proc = None
     try:
-        if _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env):
+        if not cue_wav and _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env):
             if orig_win and shutil.which("xdotool"):
                 subprocess.run(
                     ["xdotool", "windowactivate", orig_win],
@@ -843,7 +857,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             cmd = [*base_cmd, *alpha_flags, *tail_cmd]
             t0 = time.time()
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes)
+            _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue)
             proc.wait(timeout=dur + 5.0)
             if proc.returncode not in (0, None) and (time.time() - t0) < 1.0:
                 err_txt = (proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else "").strip()
@@ -851,7 +865,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
                     print(f"ℹ️ mpv rejected {alpha_flags} ({err_txt}); retrying with XShape cutout...", file=sys.stderr)
                     retry_cmd = [*base_cmd, *tail_cmd]
                     proc = subprocess.Popen(retry_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                    _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes)
+                    _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue)
                     proc.wait(timeout=dur + 2.0)
                 elif err_txt:
                     print(f"⚠️ mpv error (exit {proc.returncode}): {err_txt}", file=sys.stderr)
@@ -990,6 +1004,7 @@ def main():
     parser.add_argument("--chat-max", action="store_true", help="Mark popup as viewer YouTube chat 'max' trigger.")
     parser.add_argument("--display", default=None, help="Target X11 DISPLAY (e.g. :20.0 for Studio booth).")
     parser.add_argument("--sink", default=None, help="Target PulseAudio/PipeWire sink (e.g. pipulate_studio).")
+    parser.add_argument("--cue-sound", default=None, help="WAV file played on the exact X11 window-map frame.")
     parser.add_argument("--list", action="store_true", help="List available shorthand media assets.")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
     args = parser.parse_args()
@@ -1097,7 +1112,7 @@ def main():
         print(f"⚠️ Direct conjure diagnostic: {out} {(res.stderr or '').strip()}", file=sys.stderr)
         return 1
 
-    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, dry_run=args.dry_run)
+    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
