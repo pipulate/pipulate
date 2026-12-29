@@ -700,14 +700,20 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
                 if topic_counts[target_st] >= min_topic_hits and target_st.lower() not in cur_pool_lower and not _is_internal_artifact(target_st):
                     next_candidates[target_st] += cnt / denom
 
-    # HitTail "Step Into Traffic" Bridges: connected to current state, high corpus weight,
+    pub_doms = _target_public_domains(targets_list)
+    slug_map = {r["slug"].lower(): r for r in records}
+    ext = _fetch_honeybot_referrals(days=30, limit=max(25, top_k * 5), force_refresh=False) if pub_doms else {}
+    gsc_c = _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}
+    demand_mults = _topic_demand_boosts(slug_map, ext, gsc_c) if pub_doms else {}
+    # HitTail "Step Into Traffic" Bridges: connected to current state, demand-weighted,
     # not visited in the last 8 articles
     bridges = []
     for target_st, score in next_candidates.items():
         age = (total_recs - 1) - last_seen_idx.get(target_st, 0)
         if age >= 8 and topic_counts[target_st] >= 3:
-            bridge_score = score * math.log2(1 + topic_counts[target_st]) * min(3.0, age / 10.0)
-            bridges.append((bridge_score, age, topic_counts[target_st], target_st))
+            d_mult = demand_mults.get(target_st, 1.0)
+            bridge_score = score * math.log2(1 + topic_counts[target_st]) * min(3.0, age / 10.0) * d_mult
+            bridges.append((bridge_score, d_mult, age, topic_counts[target_st], target_st))
     bridges.sort(reverse=True)
 
     print(f"# 🎲 MARKOV & RIVER ONLINE COMPASS — {target_name} ({total_recs:,} shards)")
@@ -738,10 +744,11 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
         p2_str = ", ".join(f"{k} ({v})" for k, v in p2_top)
         print(f"  • 2nd-Order Chain [{pair_key[0]} -> {pair_key[1]}] => {p2_str}")
 
-    print("\n## 3. HitTail 'Step Into Traffic' Bridges (Connected + Unvisited >= 8 Turns)")
+    print("\n## 3. HitTail 'Step Into Traffic' Bridges (Connected + Unvisited >= 8 Turns, Demand-Weighted)")
     if bridges:
-        for b_score, age, hits, st in bridges[:top_k]:
-            print(f"  • [lift={b_score:4.2f} | idle={age:3d} turns | hits={hits:3d}] {st}")
+        for b_score, d_mult, age, hits, st in bridges[:top_k]:
+            d_tag = f" | pull={d_mult:4.2f}x" if d_mult > 1.0 else ""
+            print(f"  • [lift={b_score:4.2f}{d_tag} | idle={age:3d} turns | hits={hits:3d}] {st}")
     else:
         print("  • (All immediate neighbor states visited within last 8 turns)")
 
@@ -750,13 +757,10 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     for lift, r_cnt, topic in momentum[:top_k]:
         print(f"  • [+{lift:5.1f}x surge | {r_cnt:2d}/{win_n} recent posts] {topic}")
 
-    pub_doms = _target_public_domains(targets_list)
     if not pub_doms:
         print("\n## 5. Post-GSC HitTail External Demand & Shard Intent (local/air-gapped)")
         print("  • (Local-only target — external Honeybot wire referrals omitted by design)")
     else:
-        slug_map = {r["slug"].lower(): r for r in records}
-        ext = _fetch_honeybot_referrals(days=30, limit=max(25, top_k * 5), force_refresh=False)
         dem_rows = [row for row in (ext.get("demand") or []) if str(row[1] or "").lower().rstrip(".").removeprefix("www.") in pub_doms]
         print(f"\n## 5. Post-GSC HitTail External Demand & Shard Intent (30d | {ext.get('status', 'offline')})")
         if dem_rows:
@@ -771,6 +775,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
             _print_gsc_portal_subblock(ext, slug_map, top_k=min(3, top_k))
         if z_line := format_archive_dl_line(ext):
             print(z_line)
+        for wd_line in _format_wire_demand_lines(ext):
+            print(wd_line)
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
     yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
     _print_ytlog_section(sec_num=yt_sec, top_k=top_k)
@@ -955,7 +961,7 @@ span = [(end_d - datetime.timedelta(days=days - 1 - i)).isoformat() for i in ran
 d0, d1, idx_m = span[0], span[-1], {d: i for i, d in enumerate(span)}
 tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
 _VALID_DOORS = {"mikelev.in", "pipulate.com", "pipulate.org", "npvg.org", "lpvg.org", "qamy.ai", "levinix.org", "levinix.com", "levinux.com", "sunpug.io", "guerillatech.com", "rfc9110.org", "rfc9110.com", "rfc9110.io", "rfc9111.io", "rfc9111.com", "rfc9111.org", "mike-levin.com", "mikelevinseo.com"}
-metrics, doors, trans = {}, {}, []
+metrics, doors, trans, post_trans = {}, {}, [], []
 def _clean_door(dom):
     h = str(dom or "").strip().lower().split(":", 1)[0].rstrip(".").removeprefix("www.")
     return h if h in _VALID_DOORS else ""
@@ -981,7 +987,28 @@ if has_dm:
         else:
             _bump(m, dy, c, u)
     if "daily_transitions" in tbls:
-        trans = [[f, t, int(c)] for f, t, c in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day BETWEEN ? AND ? GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20", (d0, d1))]
+        trans = [[f, t, int(c)] for f, t, c in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day BETWEEN ? AND ? AND from_state NOT LIKE 'post:%' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20", (d0, d1))]
+        post_trans = [[f, t, int(c)] for f, t, c in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day BETWEEN ? AND ? AND from_state LIKE 'post:%' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 10", (d0, d1))]
+    dm_td = {r[0] for r in conn.execute("SELECT DISTINCT day FROM daily_metrics WHERE metric = 'tip_click' AND day BETWEEN ? AND ?", (d0, d1))}
+    if {"daily_logs", "paths", "ips", "user_agents"} <= tbls:
+        hv = {f"{r[0]}:{r[1]}" for r in conn.execute("SELECT date, ip_id FROM daily_logs WHERE date BETWEEN ? AND ? GROUP BY date, ip_id HAVING COUNT(DISTINCT path_id) > 15", (d0, d1))}
+        trw = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date BETWEEN ? AND ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (d0, d1)).fetchall()
+        ns_m, okt, dy_n, dy_ip = {}, [], {}, {}
+        for dy, ipv, uav, pv, cv, ipi in trw:
+            cp = str(pv or "").split("?", 1)[0].rstrip("/") or "/"
+            sk = "coin" if cp == "/tip" else (cp[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
+            if str(dy) in dm_td or (sk.isdigit() and f"{dy}:{ipi}" in hv) or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
+                continue
+            n16 = ".".join(str(ipv).split(".")[:2]) if str(ipv).count(".") == 3 else str(ipv)[:19]
+            if sk.isdigit():
+                ns_m.setdefault(n16, set()).add(sk)
+            okt.append((str(dy), sk, n16, int(cv or 0), int(ipi)))
+        for dy, sk, n16, cv, ipi in okt:
+            if not sk.isdigit() or len(ns_m.get(n16, ())) <= 1:
+                dy_n[dy] = dy_n.get(dy, 0) + cv
+                dy_ip.setdefault(dy, set()).add(ipi)
+        for dy, cnt_t in dy_n.items():
+            _bump("tip_click", dy, cnt_t, len(dy_ip.get(dy, ())))
     mode = "live_metrics"
 else:
     if "pirate_logs" in tbls:
@@ -1013,7 +1040,7 @@ if "pulse_events" in tbls:
             bundles = h_ro.get_hot_bundles(window_sec=120, days=min(7, days), limit=8)
     except Exception:
         bundles = []
-print(json.dumps({"status": mode, "span": span, "metrics": metrics, "doors": doors, "transitions": trans, "bundles": bundles}))
+print(json.dumps({"status": mode, "span": span, "metrics": metrics, "doors": doors, "transitions": trans, "post_transitions": post_trans, "bundles": bundles}))
 """
 
 
@@ -1040,8 +1067,8 @@ def run_funnel_compass(days: int = 14, top_k: int = 5) -> int:
     air_n, air_p = _np("curl_airlock")
     exe_n, exe_p = _np("curl_exec")
     less_n, less_p = [max(0, a - e) for a, e in zip(air_n, exe_n)], [max(0, a - e) for a, e in zip(air_p, exe_p)]
-    cmd_np, paid_np = _np("yt_chat_cmd"), _np("paid_click")
-    tracks = [("yt_arrive", *_np("yt_arrive")), ("yt_chat", *_np("yt_chat")), *([("yt_chat_cmd", *cmd_np)] if sum(cmd_np[0]) > 0 else []), ("yt_referral_human", *_np("yt_referral_human")), ("archive_dl", *_np("archive_dl")), ("curl_less_inspect", less_n, less_p), ("curl_bash_exec", exe_n, exe_p), ("social_in", *_np("social_in")), ("social_out", *_np("social_out")), *([("paid_click", *paid_np)] if sum(paid_np[0]) > 0 else []), ("md_negotiated", *_np("md_negotiated")), ("ids_pirate", *_np("ids_pirate"))]
+    cmd_np, paid_np, tip_np, stealth_np = _np("yt_chat_cmd"), _np("paid_click"), _np("tip_click"), _np("stealth_md")
+    tracks = [("yt_arrive", *_np("yt_arrive")), ("yt_chat", *_np("yt_chat")), *([("yt_chat_cmd", *cmd_np)] if sum(cmd_np[0]) > 0 else []), ("yt_referral_human", *_np("yt_referral_human")), ("archive_dl", *_np("archive_dl")), *([("tip_click", *tip_np)] if sum(tip_np[0]) > 0 else []), ("curl_less_inspect", less_n, less_p), ("curl_bash_exec", exe_n, exe_p), ("social_in", *_np("social_in")), ("social_out", *_np("social_out")), *([("paid_click", *paid_np)] if sum(paid_np[0]) > 0 else []), ("md_negotiated", *_np("md_negotiated")), *([("stealth_md", *stealth_np)] if sum(stealth_np[0]) > 0 else []), ("ids_pirate", *_np("ids_pirate"))]
     print(f"# 🧭 PIPULATE DIRECTIONAL VELOCITY & RIVER FUNNEL ({n_d}d: {span[0] + '..' + span[-1] if span else n_d} | status={snap.get('status')})")
     print("\n## 1. Daily Directional Counters (Sparkline, OLS Slope, N Hits / P Daily IPs, River t+1)")
     slopes = {}
@@ -1062,6 +1089,8 @@ def run_funnel_compass(days: int = 14, top_k: int = 5) -> int:
         f_tot[f_s] += int(cnt)
     for f_s, t_s, cnt in (snap.get("transitions") or [])[:top_k]:
         print(f"  • P({t_s} | {f_s}) = {(100.0 * int(cnt) / max(1, f_tot[f_s])):5.1f}% (n={cnt})")
+    for f_s, t_s, cnt in (snap.get("post_transitions") or [])[: min(4, top_k)]:
+        print(f"  • [reader-hop] {f_s} -> {t_s} (n={cnt})")
     acts = []
     if sum(less_n) > sum(exe_n) and sum(less_n) >= 1:
         acts.append(f"Inspect-only `curl | less` leads `curl | bash` ({sum(less_n)} vs {sum(exe_n)}) -> run `markov --quests` to inspect door -> L3 trails.")
@@ -1535,13 +1564,15 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
         for tgt, cnt in (trans_1[st].items() if rt > 0 else ()):
             if topic_counts[tgt] >= min_th and tgt.lower() not in cur_low and not _is_internal_artifact(tgt):
                 next_c[tgt] += cnt / (rt + 8.0)
-    bridges = sorted(((sc * math.log2(1 + topic_counts[t]) * min(3.0, ((total_n - 1) - last_idx.get(t, 0)) / 10.0), (total_n - 1) - last_idx.get(t, 0), topic_counts[t], t) for t, sc in next_c.items() if ((total_n - 1) - last_idx.get(t, 0)) >= 8 and topic_counts[t] >= 3), reverse=True)[:top_k]
+    out, pub_doms = [], _target_public_domains(targets_list)
+    ext = _fetch_honeybot_referrals(days=30, limit=max(30, top_k * 6), force_refresh=False) if pub_doms else {}
+    d_mults = _topic_demand_boosts(slug_map, ext, _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}) if pub_doms else {}
+    bridges = sorted(((sc * math.log2(1 + topic_counts[t]) * min(3.0, ((total_n - 1) - last_idx.get(t, 0)) / 10.0) * d_mults.get(t, 1.0), (total_n - 1) - last_idx.get(t, 0), topic_counts[t], t) for t, sc in next_c.items() if ((total_n - 1) - last_idx.get(t, 0)) >= 8 and topic_counts[t] >= 3), reverse=True)[:top_k]
     rec_w, pri_w = (records[-30:], records[-120:-30]) if total_n > 30 else (records, [])
     rc_c, pr_c = Counter(k for r in rec_w for k in r["kws"]), Counter(k for r in pri_w for k in r["kws"])
     surges = sorted((((rc / max(1, len(rec_w)) - pr_c.get(t, 0) / max(1, len(pri_w))) / max(0.01, pr_c.get(t, 0) / max(1, len(pri_w)))), rc, t) for t, rc in rc_c.items() if rc >= 2)[::-1][:top_k]
-    out, pub_doms = [], _target_public_domains(targets_list)
     if pub_doms:
-        ext, cracks, kw_14 = _fetch_honeybot_referrals(days=30, limit=max(30, top_k * 6), force_refresh=False), [], {}
+        cracks, kw_14 = [], {}
         cc, span14 = (ext.get("compound_cracks") or {}), (ext.get("span14") or [])
         s14_0, s14_7 = (span14[0] if len(span14) >= 14 else ""), (span14[7] if len(span14) >= 14 else "")
         new_src_rows = cc.get("new_sources") or []
@@ -1568,12 +1599,14 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
         ag_lines = [f"  - [{'LIVE-RAG' if int(isr) else 'AI-MD RADAR'} {agk} | {int(ad)}d, md={int(mdc)}/{int(tot)}] {ps} -> ({', '.join(_match_path_keywords(ps, slug_map)[:3]) or 'surface'})" for agk, dm, ps, _, _, tot, mdc, ad, isr in (cc.get("agent_cracks") or []) if str(dm or "").lower().rstrip(".").removeprefix("www.") in pub_doms][:min(4, top_k)]
         cv_lines = [f"  - [CONVERGENT B-TREE | {int(rn)} ref ({int(hn)} hum) x {int(an)} AI ({int(mn)} md)] {ps} -> ({', '.join(_match_path_keywords(ps, slug_map)[:3]) or 'surface'})" for dm, ps, rn, hn, an, mn in (cc.get("convergent_paths") or []) if str(dm or "").lower().rstrip(".").removeprefix("www.") in pub_doms][:min(3, top_k)]
         kw_vel = sorted(((compute_ols_velocity(v)["slope"], sum(v[7:]), k, v) for k, v in kw_14.items() if sum(v[-3:]) > 0 and compute_ols_velocity(v)["slope"] > 0 and sum(v) >= 2), reverse=True)[:min(4, top_k)]
-        if ns_lines or cracks or ag_lines or cv_lines or kw_vel:
+        wd_lines = [f"  -{ln[3:]}" for ln in _format_wire_demand_lines(ext)]
+        if ns_lines or cracks or ag_lines or cv_lines or kw_vel or wd_lines:
             out.append("1. ORTHOGONAL COMPOUND-KEY RADAR & RIGHT-EDGE DIRECTIONAL CRACKS (72h Active):")
             out.extend(ns_lines)
             out.extend(c[4] for c in sorted(cracks, reverse=True)[:min(4, top_k)])
             out.extend(ag_lines)
             out.extend(cv_lines)
+            out.extend(wd_lines)
             out.extend(f"  - [RISING WIRE TOPIC] {k_nm}: {render_sparkline(v_arr, width=14)} ↗ {slp:+.2f}/d (7d {sum(v_arr[:7])}->{r7_k}, t+1={_river_next_day(v_arr):.1f})" for slp, r7_k, k_nm, v_arr in kw_vel)
         if "mikelev.in" in pub_doms:
             gsc_c = _load_gsc_portal_cache()
