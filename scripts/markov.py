@@ -255,21 +255,37 @@ try:
             prev_s = sku_np.get(dm_s, [0, 0])
             sku_np[dm_s] = [prev_s[0] + int(cv or 0), prev_s[1] + int(uv or 0)]
     if {"daily_logs", "paths", "ips", "user_agents"} <= tbls_w:
-        heavy_ips = {f"{r[0]}:{r[1]}" for r in conn.execute("SELECT date, ip_id FROM daily_logs WHERE date >= ? GROUP BY date, ip_id HAVING COUNT(DISTINCT path_id) > 15", (cut,))}
-        t_rows = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date >= ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (cut,)).fetchall()
+        import re as _re
+        ip_prof = {
+            f"{r[0]}:{r[1]}": (int(r[2] or 0), int(r[3] or 0), int(r[4] or 0))
+            for r in conn.execute(
+                "SELECT l.date, l.ip_id, COUNT(DISTINCT l.path_id), "
+                "COUNT(DISTINCT CASE WHEN l.status BETWEEN 200 AND 299 AND p.value NOT LIKE '/tip%' AND p.value NOT LIKE '/patronage%' AND lower(p.value) NOT LIKE '%.md%' AND lower(p.value) NOT LIKE '%src=llms.txt%' AND lower(p.value) NOT LIKE '%src=link+rel%' AND p.value NOT LIKE '/assets/%' AND p.value NOT IN ('/robots.txt', '/llms.txt', '/feed.xml', '/favicon.ico') AND p.value NOT LIKE '%.xml%' AND p.value NOT LIKE '%.json%' AND p.value NOT LIKE '%.txt%' THEN l.path_id END), "
+                "SUM(CASE WHEN lower(p.value) LIKE '%.md%' OR lower(p.value) LIKE '%src=llms.txt%' OR lower(p.value) LIKE '%src=link+rel%' THEN 1 ELSE 0 END) "
+                "FROM daily_logs l JOIN paths p ON l.path_id = p.id WHERE l.date >= ? AND l.ip_id IN (SELECT DISTINCT l2.ip_id FROM daily_logs l2 JOIN paths p2 ON l2.path_id = p2.id WHERE l2.date >= ? AND (p2.value = '/tip' OR p2.value = '/tip/' OR p2.value LIKE '/tip?%' OR p2.value LIKE '/tip/%')) GROUP BY l.date, l.ip_id",
+                (cut, cut),
+            )
+        }
+        ref_ok = {f"{r[0]}:{r[1]}:{r[2]}" for r in conn.execute("SELECT t.date, t.ip_id, t.path_id FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN referrers r ON t.referrer_id = r.id WHERE t.date >= ? AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND (lower(r.value) LIKE 'http://%' OR lower(r.value) LIKE 'https://%')", (cut,))} if {"telemetry", "referrers"} <= tbls_w else set()
+        t_rows = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id, l.path_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date >= ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (cut,)).fetchall()
         net_skus, ok_t, sku_ips = {}, [], {}
-        for dy, ipv, uav, pv, cv, ipi in t_rows:
-            dip = f"{dy}:{ipi}"
-            cp = str(pv or "").split("?", 1)[0].rstrip("/") or "/"
+        for dy, ipv, uav, pv, cv, ipi, pid in t_rows:
+            dip, pvs = f"{dy}:{ipi}", str(pv or "")
+            tot_p, html_p, md_p = ip_prof.get(dip, (0, 0, 0))
+            cp = pvs.split("?", 1)[0].rstrip("/") or "/"
             sk = "coin" if cp == "/tip" else (cp[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
-            if str(dy) in dm_tip_days or (sk.isdigit() and dip in heavy_ips) or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
+            m_rf = _re.search(r"(?:^|[?&])ref=([A-Za-z0-9_+-]+)", pvs)
+            rf_v = m_rf.group(1).lower() if m_rf else ""
+            art_k = sk if sk.isdigit() else (rf_v if rf_v.isdigit() else "")
+            has_prov = (f"{dy}:{ipi}:{pid}" in ref_ok) or bool(_re.search(r"(?:^|[?&])(?:src|tag|utm_source)=[A-Za-z0-9_+-]+", pvs) or (rf_v and not rf_v.isdigit())) or (1 <= html_p <= 12)
+            if str(dy) in dm_tip_days or tot_p > 15 or md_p > 0 or not has_prov or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
                 continue
             n16 = ".".join(str(ipv).split(".")[:2]) if str(ipv).count(".") == 3 else str(ipv)[:19]
-            if sk.isdigit():
-                net_skus.setdefault(n16, set()).add(sk)
-            ok_t.append((sk, n16, int(cv or 0), dip))
-        for sk, n16, cv, dip in ok_t:
-            if not sk.isdigit() or len(net_skus.get(n16, ())) <= 1:
+            if art_k:
+                net_skus.setdefault(n16, set()).add(art_k)
+            ok_t.append((sk, art_k, n16, int(cv or 0), dip))
+        for sk, art_k, n16, cv, dip in ok_t:
+            if not art_k or len(net_skus.get(n16, ())) <= 1:
                 prev_s = sku_np.get(sk, [0, 0])
                 sku_np[sk] = [prev_s[0] + cv, prev_s[1]]
                 sku_ips.setdefault(sk, set()).add(dip)
@@ -279,7 +295,7 @@ try:
     tip_n, tip_p = sum(x[1] for x in tip_skus), sum(x[2] for x in tip_skus)
 except Exception:
     pass
-wire_demand = {"named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
+wire_demand = {"tip_filter": 2, "named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
 print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks, "wire_demand": wire_demand}))
 """
 
@@ -293,7 +309,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and "wire_demand" in cached:
+            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and (cached.get("wire_demand") or {}).get("tip_filter") == 2:
                 return cached
         except Exception:
             pass
@@ -991,20 +1007,37 @@ if has_dm:
         post_trans = [[f, t, int(c)] for f, t, c in conn.execute("SELECT from_state, to_state, SUM(count) FROM daily_transitions WHERE day BETWEEN ? AND ? AND from_state LIKE 'post:%' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 10", (d0, d1))]
     dm_td = {r[0] for r in conn.execute("SELECT DISTINCT day FROM daily_metrics WHERE metric = 'tip_click' AND day BETWEEN ? AND ?", (d0, d1))}
     if {"daily_logs", "paths", "ips", "user_agents"} <= tbls:
-        hv = {f"{r[0]}:{r[1]}" for r in conn.execute("SELECT date, ip_id FROM daily_logs WHERE date BETWEEN ? AND ? GROUP BY date, ip_id HAVING COUNT(DISTINCT path_id) > 15", (d0, d1))}
-        trw = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date BETWEEN ? AND ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (d0, d1)).fetchall()
+        import re as _re
+        ip_p = {
+            f"{r[0]}:{r[1]}": (int(r[2] or 0), int(r[3] or 0), int(r[4] or 0))
+            for r in conn.execute(
+                "SELECT l.date, l.ip_id, COUNT(DISTINCT l.path_id), "
+                "COUNT(DISTINCT CASE WHEN l.status BETWEEN 200 AND 299 AND p.value NOT LIKE '/tip%' AND p.value NOT LIKE '/patronage%' AND lower(p.value) NOT LIKE '%.md%' AND lower(p.value) NOT LIKE '%src=llms.txt%' AND lower(p.value) NOT LIKE '%src=link+rel%' AND p.value NOT LIKE '/assets/%' AND p.value NOT IN ('/robots.txt', '/llms.txt', '/feed.xml', '/favicon.ico') AND p.value NOT LIKE '%.xml%' AND p.value NOT LIKE '%.json%' AND p.value NOT LIKE '%.txt%' THEN l.path_id END), "
+                "SUM(CASE WHEN lower(p.value) LIKE '%.md%' OR lower(p.value) LIKE '%src=llms.txt%' OR lower(p.value) LIKE '%src=link+rel%' THEN 1 ELSE 0 END) "
+                "FROM daily_logs l JOIN paths p ON l.path_id = p.id WHERE l.date BETWEEN ? AND ? AND l.ip_id IN (SELECT DISTINCT l2.ip_id FROM daily_logs l2 JOIN paths p2 ON l2.path_id = p2.id WHERE l2.date BETWEEN ? AND ? AND (p2.value = '/tip' OR p2.value = '/tip/' OR p2.value LIKE '/tip?%' OR p2.value LIKE '/tip/%')) GROUP BY l.date, l.ip_id",
+                (d0, d1, d0, d1),
+            )
+        }
+        rf_ok = {f"{r[0]}:{r[1]}:{r[2]}" for r in conn.execute("SELECT t.date, t.ip_id, t.path_id FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN referrers r ON t.referrer_id = r.id WHERE t.date BETWEEN ? AND ? AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND (lower(r.value) LIKE 'http://%' OR lower(r.value) LIKE 'https://%')", (d0, d1))} if {"telemetry", "referrers"} <= tbls else set()
+        trw = conn.execute("SELECT l.date, i.value, ua.value, p.value, l.count, l.ip_id, l.path_id FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id JOIN user_agents ua ON l.ua_id = ua.id WHERE l.date BETWEEN ? AND ? AND l.status BETWEEN 301 AND 308 AND (p.value = '/tip' OR p.value = '/tip/' OR p.value LIKE '/tip?%' OR p.value LIKE '/tip/%') AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'", (d0, d1)).fetchall()
         ns_m, okt, dy_n, dy_ip = {}, [], {}, {}
-        for dy, ipv, uav, pv, cv, ipi in trw:
-            cp = str(pv or "").split("?", 1)[0].rstrip("/") or "/"
+        for dy, ipv, uav, pv, cv, ipi, pid in trw:
+            dip, pvs = f"{dy}:{ipi}", str(pv or "")
+            tot_p, html_p, md_p = ip_p.get(dip, (0, 0, 0))
+            cp = pvs.split("?", 1)[0].rstrip("/") or "/"
             sk = "coin" if cp == "/tip" else (cp[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
-            if str(dy) in dm_td or (sk.isdigit() and f"{dy}:{ipi}" in hv) or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
+            m_rf = _re.search(r"(?:^|[?&])ref=([A-Za-z0-9_+-]+)", pvs)
+            rf_v = m_rf.group(1).lower() if m_rf else ""
+            art_k = sk if sk.isdigit() else (rf_v if rf_v.isdigit() else "")
+            has_prov = (f"{dy}:{ipi}:{pid}" in rf_ok) or bool(_re.search(r"(?:^|[?&])(?:src|tag|utm_source)=[A-Za-z0-9_+-]+", pvs) or (rf_v and not rf_v.isdigit())) or (1 <= html_p <= 12)
+            if str(dy) in dm_td or tot_p > 15 or md_p > 0 or not has_prov or not str(uav or "").startswith("Mozilla/5.0 ") or "HeadlessChrome" in str(uav) or any(b in str(uav).lower() for b in ("bot", "spider", "crawler", "scraper", "inspectiontool", "nexus 5x")):
                 continue
             n16 = ".".join(str(ipv).split(".")[:2]) if str(ipv).count(".") == 3 else str(ipv)[:19]
-            if sk.isdigit():
-                ns_m.setdefault(n16, set()).add(sk)
-            okt.append((str(dy), sk, n16, int(cv or 0), int(ipi)))
-        for dy, sk, n16, cv, ipi in okt:
-            if not sk.isdigit() or len(ns_m.get(n16, ())) <= 1:
+            if art_k:
+                ns_m.setdefault(n16, set()).add(art_k)
+            okt.append((str(dy), art_k, n16, int(cv or 0), int(ipi)))
+        for dy, art_k, n16, cv, ipi in okt:
+            if not art_k or len(ns_m.get(n16, ())) <= 1:
                 dy_n[dy] = dy_n.get(dy, 0) + cv
                 dy_ip.setdefault(dy, set()).add(ipi)
         for dy, cnt_t in dy_n.items():
