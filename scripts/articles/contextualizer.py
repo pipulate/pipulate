@@ -74,6 +74,24 @@ _PUBLIC_SHARD_FILES = frozenset({
     "llms.txt", "robots.txt", "sitemap.xml", "feed.xml",
     "agents.md", "skill.md", ".zshrc", ".bashrc",
 })
+_SHARD_FENCE_RE = re.compile(r"^```([^\n]*)\n(.*?)^```[ \t]*$\n?", re.MULTILINE | re.DOTALL)
+_SHARD_RAW_RE = re.compile(r"^\s*\{%\s*(?:raw|endraw)\s*%\}\s*$", re.MULTILINE)
+_SHARD_LEDGER_RE = re.compile(r'<div class="commit-ledger"[\s\S]*?</div>\s*', re.IGNORECASE)
+
+
+def _build_shard_excerpt(raw_content: str, budget: int = 15000) -> str:
+    """Strip fences/Liquid wrappers and sample opening thesis + closing Bonus Round / Book Analysis."""
+    cleaned = _SHARD_LEDGER_RE.sub("", _SHARD_RAW_RE.sub("", raw_content or ""))
+    lean = _SHARD_FENCE_RE.sub(
+        lambda m: f"[fenced {(m.group(1).strip() or 'text')} block, {m.group(2).count(chr(10))} lines]\n",
+        cleaned,
+    ).strip()
+    if len(lean) <= budget:
+        return lean
+    marker = "\n\n[... middle dialogue condensed for shard ...]\n\n"
+    head_n = max(1000, int((budget - len(marker)) * 0.62))
+    tail_n = max(800, budget - len(marker) - head_n)
+    return lean[:head_n].rstrip() + marker + lean[-tail_n:].lstrip()
 
 
 def _normalize_shard(raw_obj, article_data):
@@ -126,7 +144,7 @@ def generate_context_json(article_data, token_count, api_key=None):
     - Meta Description: {article_data['frontmatter'].get('meta_description', '')}
     - Author Keywords: {article_data['frontmatter'].get('meta_keywords', '')}
     - Content: 
-    {article_data['content'][:15000]} 
+    {_build_shard_excerpt(article_data['content'], 15000)} 
 
     **Instructions:**
     1. **Analyze:** Prioritize the opening macro thesis and reader-facing industry shift, using downstream code diffs as supporting receipts.
@@ -282,7 +300,7 @@ def process_batch(batch_files, key_name, api_key, context_dir, dry_run):
         data = extract_metadata_and_content(post)
         if not data: continue
 
-        input_tokens = count_tokens(data['content'][:15000])
+        input_tokens = count_tokens(_build_shard_excerpt(data['content'], 15000))
         print(f"     ↳ Input Tokens: {input_tokens} ... ", end='', flush=True)
 
         # CRITICAL FIX: Pass the api_key to the generator function
