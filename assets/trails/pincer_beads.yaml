@@ -58,8 +58,7 @@ beats:
   - beat: weebo
     asset: google-pincer-illustrated
     pos: center
-    duration: 3.0
-    sound: assets/sounds/pinball_flipper_r.wav
+    duration: 3.2
     say: "Dog-pile on the rabbit."
     wait: true
     hold: 0.6
