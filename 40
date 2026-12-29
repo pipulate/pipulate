@@ -147,3 +147,10 @@ walk
 scripts/mother_cat.py
 scripts/walk_compile.py
 scripts/walk.py
+
+# Context N: Bonus Round!
+context.txt
+scripts/markov.py
+remotes/honeybot/scripts/logs.py
+remotes/honeybot/scripts/db.py
+
