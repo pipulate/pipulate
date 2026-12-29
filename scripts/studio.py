@@ -2,8 +2,10 @@
 """studio.py — Project Pipulate Local Video Production Studio (:20.0 / :5003)."""
 
 import argparse
+import hashlib
 import json
 import os
+import wave
 from pathlib import Path
 import re
 import shutil
@@ -340,6 +342,114 @@ def cmd_sync() -> int:
     ok = _ensure_studio_server(sync_head=True)
     print(f"{'✅' if ok else '❌'} Studio :{STUDIO_PORT} worktree synced to HEAD ({STUDIO_DIR}).")
     return 0 if ok else 1
+
+TTS_CACHE_DIR = Path(f"/tmp/pipulate_studio_tts_{os.getuid()}")
+_BEAD_VERBS = frozenset({"desktop", "terminal", "type", "ascii", "clear", "weebo", "browser"})
+_ANSI_COLORS = {
+    "cyan": "\x1b[36m", "bold_cyan": "\x1b[1;36m", "green": "\x1b[32m", "bold_green": "\x1b[1;32m",
+    "amber": "\x1b[33m", "bold_amber": "\x1b[1;33m", "yellow": "\x1b[1;33m", "magenta": "\x1b[1;35m",
+    "red": "\x1b[1;31m", "blue": "\x1b[1;34m", "white": "\x1b[1;37m", "dim": "\x1b[2m",
+}
+
+def _unescape_ansi(text: str) -> str:
+    return re.sub(r"\\(?:e|033|x1[bB])\[", "\x1b[", str(text or ""))
+
+def _resolve_repo_file(rel: str | None) -> Path | None:
+    s = str(rel or "").strip()
+    if not s:
+        return None
+    for cand in (Path(s).expanduser(), REPO_ROOT / s.lstrip("/")):
+        if cand.is_file():
+            return cand.resolve()
+    return None
+
+def _load_beats_doc(target: str) -> tuple[dict, list[dict], str]:
+    if (target or "kittyhawk").strip().lower() == "kittyhawk":
+        return {}, list(KITTYHAWK_BEATS), ""
+    import yaml
+    raw_t = target.strip()
+    yp = next((c for c in (Path(raw_t).expanduser(), REPO_ROOT / raw_t, REPO_ROOT / "assets" / "trails" / raw_t, REPO_ROOT / "assets" / "trails" / f"{raw_t}.yaml") if c.is_file()), None)
+    if yp is None:
+        return {}, [], f"Cue sheet not found: {target}"
+    doc = yaml.safe_load(yp.read_text(encoding="utf-8")) or {}
+    beats = [b for b in (doc.get("beats") or []) if isinstance(b, dict)]
+    return (doc.get("defaults") or {}), beats, ("" if beats else f"No beats found in {yp}")
+
+def _validate_studio_beats(beats: list[dict]) -> list[str]:
+    if str(REPO_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import weebo as wb
+    errs: list[str] = []
+    for i, b in enumerate(beats, 1):
+        op = str(b.get("beat") or "").strip().lower()
+        if op not in _BEAD_VERBS:
+            errs.append(f"beat #{i}: unknown verb {op!r} (expected {sorted(_BEAD_VERBS)})")
+        if b.get("sound") and _resolve_repo_file(b.get("sound")) is None:
+            errs.append(f"beat #{i} ({op}): sound not found: {b.get('sound')!r}")
+        if b.get("file") and _resolve_repo_file(b.get("file")) is None:
+            errs.append(f"beat #{i} ({op}): ascii file not found: {b.get('file')!r}")
+        w_specs = [b] if op == "weebo" else ([b["weebo"]] if b.get("weebo") else [])
+        for ws in w_specs:
+            wd = ws if isinstance(ws, dict) else {"asset": str(ws)}
+            w_asset = str(wd.get("asset") or "seal")
+            if not wb.resolve_media_target(w_asset, enroll=False)[0]:
+                errs.append(f"beat #{i} ({op}): weebo asset not found: {w_asset!r}")
+            if wd.get("sound") and _resolve_repo_file(wd.get("sound")) is None:
+                errs.append(f"beat #{i} ({op}): weebo sound not found: {wd.get('sound')!r}")
+    return errs
+
+def _precache_beat_tts(beats: list[dict]) -> dict[str, tuple[Path, float]]:
+    phrases = list(dict.fromkeys(str(b.get("say") or "").strip() for b in beats if str(b.get("say") or "").strip()))
+    if not phrases:
+        return {}
+    TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    for p_dir in (REPO_ROOT, REPO_ROOT / "scripts" / "articles", REPO_ROOT / "remotes" / "honeybot" / "scripts"):
+        if str(p_dir) not in sys.path:
+            sys.path.insert(0, str(p_dir))
+    try:
+        import terms as _terms
+        norm_fn = _terms.apply_inline_tts_terms
+    except Exception:
+        def norm_fn(s: str) -> str:
+            return s
+    out: dict[str, tuple[Path, float]] = {}
+    voice = None
+    for raw_s in phrases:
+        norm_s = str(norm_fn(raw_s)).strip() or raw_s
+        wav_p = TTS_CACHE_DIR / f"{hashlib.sha256(norm_s.encode('utf-8')).hexdigest()[:12]}.wav"
+        if not wav_p.is_file() or wav_p.stat().st_size <= 44:
+            if voice is None:
+                import audioizer as _az
+                from imports.voice_synthesis import ensure_clean_piper_phonemizer
+                from piper.voice import PiperVoice
+                local_m = [m for m in sorted((REPO_ROOT / "piper_models").glob("*.onnx")) if Path(f"{m}.json").is_file()]
+                mp = next((m for m in local_m if "amy" in m.name.lower()), local_m[0] if local_m else _az.ensure_voice_model("en_US-amy-low.onnx"))
+                voice = ensure_clean_piper_phonemizer(PiperVoice.load(str(mp), config_path=f"{mp}.json"))
+            tmp_w = wav_p.with_suffix(".tmp.wav")
+            with wave.open(str(tmp_w), "wb") as wf:
+                voice.synthesize_wav(norm_s, wf)
+            tmp_w.replace(wav_p)
+        with wave.open(str(wav_p), "rb") as rf:
+            dur_s = rf.getnframes() / float(max(1, rf.getframerate()))
+        out[raw_s] = (wav_p, dur_s)
+    return out
+
+def _render_ascii_bead(b: dict) -> list[bytes]:
+    parts: list[str] = []
+    if b.get("figlet"):
+        import pyfiglet
+        parts.append(pyfiglet.figlet_format(str(b["figlet"]), font=str(b.get("font") or "standard")).rstrip("\n"))
+    if fp := _resolve_repo_file(b.get("file")):
+        parts.append(fp.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
+    if b.get("text"):
+        parts.append(str(b["text"]).rstrip("\n"))
+    body = _unescape_ansi("\n".join(p for p in parts if p))
+    if not body:
+        return []
+    c_pfx = _ANSI_COLORS.get(str(b.get("color") or "").strip().lower(), "")
+    c_sfx = "\x1b[0m" if c_pfx else ""
+    pad = "  " if b.get("indent", True) else ""
+    return [f"{pad}{c_pfx}{ln}{c_sfx}\n".encode("utf-8") for ln in body.splitlines()]
 
 KITTYHAWK_BEATS = [
     {"beat": "desktop", "bg": "#162238", "hold": 1.1},
