@@ -105,7 +105,9 @@ def cmd_status() -> int:
                 rec_s = f"RECORDING pid={rd['pid']} -> {rd.get('out')}"
         except Exception:
             pass
-    print(f"   • Control Glass  : {'LIVE (127.0.0.1:' + str(STUDIO_VNC_PORT) + ')' if procs['vnc'] else 'STANDBY (`studio peek`)'}")
+    l_ids, v_pids = _loopback_module_ids(), _viewer_pids()
+    print(f"   • Control Glass  : {'LIVE (127.0.0.1:' + str(STUDIO_VNC_PORT) + (', viewer=' + ','.join(map(str, v_pids)) if v_pids else '') + ')' if procs['vnc'] else 'STANDBY (`studio monitor`)'}")
+    print(f"   • Speaker Monitor: {'LIVE (1-way -> ' + (_default_desk_sink() or 'desk') + ', mod=' + ','.join(l_ids) + ')' if l_ids else 'MUTED (`studio monitor`)'}")
     print(f"   • Recorder Gear  : {rec_s} | ffmpeg={'READY' if (ff_bin and has_x11) else 'MISSING_X11GRAB'} nvenc={has_nv} | obs={'READY' if obs_ok else 'ABSENT'}")
     print(f"   • Lane Isolation : Desk :5001={'LIVE' if _http_alive(5001) else 'DOWN'} | Broadcast Stage :5002={'LIVE' if _http_alive(5002) else 'DOWN'}")
     return 0
@@ -196,13 +198,58 @@ def cmd_peek(interactive: bool = False) -> int:
             return 1
         subprocess.Popen(["x11vnc", "-display", STUDIO_DISPLAY, "-localhost", "-rfbport", str(STUDIO_VNC_PORT), "-forever", "-shared", "-nopw", "-quiet"], env=_sys_env(DISPLAY=STUDIO_DISPLAY), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(0.4)
-    viewer = shutil.which("vncviewer", path=env["PATH"])
+    viewer, existing = shutil.which("vncviewer", path=env["PATH"]), _viewer_pids()
     if not viewer:
         print(f"📡 VNC listening on 127.0.0.1:{STUDIO_VNC_PORT}")
+        return 0
+    if existing and not interactive:
+        print(f"🪟 VIEW-ONLY Studio Control Glass already open (pid={','.join(map(str, existing))}) -> 127.0.0.1:{STUDIO_VNC_PORT}")
         return 0
     desk = ":1" if os.environ.get("DISPLAY", ":1").startswith(STUDIO_DISPLAY) else os.environ.get("DISPLAY", ":1")
     subprocess.Popen([viewer, *([] if interactive else ["-ViewOnly"]), f"127.0.0.1::{STUDIO_VNC_PORT}"], env=_sys_env(DISPLAY=desk), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(f"🪟 Opened {'INTERACTIVE' if interactive else 'VIEW-ONLY'} Studio Control Glass on {desk} -> 127.0.0.1:{STUDIO_VNC_PORT}")
+    return 0
+
+def _viewer_pids() -> list[int]:
+    uid, out = os.getuid(), []
+    for e in (Path("/proc").iterdir() if Path("/proc").is_dir() else ()):
+        if e.name.isdigit():
+            try:
+                cmd = (e / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore") if e.stat().st_uid == uid else ""
+                if "vncviewer" in cmd and str(STUDIO_VNC_PORT) in cmd:
+                    out.append(int(e.name))
+            except OSError:
+                pass
+    return out
+
+def _default_desk_sink() -> str:
+    env = _sys_env()
+    pa = shutil.which("pactl", path=env["PATH"])
+    s = (subprocess.run(["pactl", "get-default-sink"], env=env, capture_output=True, text=True, check=False).stdout or "").strip() if pa else ""
+    if s and s != STUDIO_SINK:
+        return s
+    rows = [ln.split()[1] for ln in (subprocess.run(["pactl", "list", "short", "sinks"], env=env, capture_output=True, text=True, check=False).stdout or "").splitlines() if len(ln.split()) > 1 and ln.split()[1] != STUDIO_SINK] if pa else []
+    return next((r for r in rows if "analog" in r), rows[0] if rows else "")
+
+def _loopback_module_ids() -> list[str]:
+    env = _sys_env()
+    out = (subprocess.run(["pactl", "list", "short", "modules"], env=env, capture_output=True, text=True, check=False).stdout or "") if shutil.which("pactl", path=env["PATH"]) else ""
+    return [ln.split()[0] for ln in out.splitlines() if "module-loopback" in ln and f"source={STUDIO_SINK}.monitor" in ln and ln.split()[:1]]
+
+def cmd_monitor(enable: bool = True, dry_run: bool = False) -> int:
+    desk_sink, env = _default_desk_sink(), _sys_env()
+    if dry_run:
+        print(f"🎛️  [DRY RUN] studio {'monitor' if enable else 'unmonitor'} | glass=127.0.0.1:{STUDIO_VNC_PORT} (-ViewOnly) | audio={STUDIO_SINK}.monitor -> {desk_sink or 'NONE'}")
+        return 0
+    if not enable:
+        for mid in _loopback_module_ids():
+            subprocess.run(["pactl", "unload-module", mid], env=env, capture_output=True, check=False)
+        print("🔇 Studio Speaker Monitor OFF (booth isolated; Control Glass untouched).")
+        return 0
+    cmd_peek(interactive=False)
+    if not _loopback_module_ids() and desk_sink and shutil.which("pactl", path=env["PATH"]):
+        subprocess.run(["pactl", "load-module", "module-loopback", f"source={STUDIO_SINK}.monitor", f"sink={desk_sink}", "latency_msec=40", "source_dont_move=true", "sink_dont_move=true"], env=env, capture_output=True, check=False)
+    print(f"🔊 Studio Speaker Monitor LIVE (1-way: {STUDIO_SINK}.monitor -> {desk_sink or 'NONE'}, mod={','.join(_loopback_module_ids()) or 'none'})")
     return 0
 
 def cmd_stop_record() -> int:
@@ -279,8 +326,13 @@ def cmd_down() -> int:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
-    for mid in _sink_module_ids():
+    for mid in [*_loopback_module_ids(), *_sink_module_ids()]:
         subprocess.run(["pactl", "unload-module", mid], env=_sys_env(), capture_output=True, check=False)
+    for pid in _viewer_pids():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
     print(f"🛑 Studio {STUDIO_DISPLAY} / :{STUDIO_PORT} stopped cleanly (Desk :1/:5001 & Honeybot :10.0/:5002 untouched).")
     return 0
 
@@ -289,15 +341,101 @@ def cmd_sync() -> int:
     print(f"{'✅' if ok else '❌'} Studio :{STUDIO_PORT} worktree synced to HEAD ({STUDIO_DIR}).")
     return 0 if ok else 1
 
-def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", dry_run: bool = False) -> int:
-    kind = (demo or "vim").strip().lower()
-    if kind not in ("vim", "optics", "hello", "sandwich"):
-        print("❌ Expected `studio shoot vim`, `studio shoot optics`, or `studio shoot hello` (`sandwich`).", file=sys.stderr)
+KITTYHAWK_BEATS = [
+    {"beat": "desktop", "bg": "#162238", "hold": 1.1},
+    {"beat": "terminal", "title": "Pipulate Kitty Hawk (:20.0)", "sound": "assets/sounds/pinball_flipper.wav", "hold": 0.7},
+    {"beat": "type", "text": 'echo "Hello World"', "output": "Hello World", "say": "Hello World.", "sound": "assets/sounds/ding.wav", "hold": 0.4},
+    {"beat": "weebo", "asset": "seal", "sound": "assets/sounds/pinball_flipper_l.wav", "duration": 2.2, "hold": 0.25},
+    {"beat": "weebo", "asset": "assets/images/ai-seo-software.png", "sound": "assets/sounds/ding.wav", "duration": 2.4, "hold": 0.7},
+]
+
+def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
+    beats = KITTYHAWK_BEATS
+    if target.lower() != "kittyhawk":
+        import yaml
+        yp = Path(target).expanduser()
+        if not yp.is_file():
+            print(f"❌ Cue sheet not found: {target}", file=sys.stderr)
+            return 2
+        beats = (yaml.safe_load(yp.read_text(encoding="utf-8")) or {}).get("beats") or []
+    if dry_run:
+        for i, b in enumerate(beats, 1):
+            print(f"   [{i}/{len(beats)}] {b.get('beat')}: {json.dumps({k: v for k, v in b.items() if k != 'beat'})}")
+        return 0
+    x_env = _sys_env(DISPLAY=f"{STUDIO_DISPLAY}.0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa", PIPULATE_AUDIO_SINK=STUDIO_SINK, PULSE_SINK=STUDIO_SINK, PIPULATE_VOICE="yes")
+    pa, py_bin = shutil.which("paplay", path=x_env["PATH"]), str(REPO_ROOT / ".venv" / "bin" / "python")
+    def _sfx(rel: str | None) -> None:
+        ep = Path(str(rel)).expanduser() if rel else None
+        wp = (ep if ep.is_absolute() else (REPO_ROOT / ep)) if ep else None
+        if pa and wp and wp.is_file():
+            subprocess.Popen([pa, f"--device={STUDIO_SINK}", str(wp)], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fifo_p, alac_proc, fifo_fd = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None
+    try:
+        for b in beats:
+            op = str(b.get("beat", "")).lower()
+            if op == "desktop" and shutil.which("xsetroot", path=x_env["PATH"]):
+                subprocess.run(["xsetroot", "-solid", str(b.get("bg", "#162238"))], env=x_env, check=False)
+            elif op == "terminal":
+                ttl, alac = str(b.get("title", "Pipulate Kitty Hawk (:20.0)")), shutil.which("alacritty", path=x_env["PATH"])
+                fifo_p.unlink(missing_ok=True)
+                os.mkfifo(fifo_p)
+                alac_proc = subprocess.Popen([alac, "--title", ttl, "-o", "window.dimensions.columns=82", "-o", "window.dimensions.lines=20", "-o", "font.size=21.0", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                for _ in range(35):
+                    try:
+                        fifo_fd = os.open(str(fifo_p), os.O_WRONLY | os.O_NONBLOCK)
+                        break
+                    except OSError:
+                        time.sleep(0.08)
+                if shutil.which("wmctrl", path=x_env["PATH"]):
+                    any((ttl in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(12))
+                    subprocess.run(["wmctrl", "-r", ttl, "-e", "0,210,130,1500,820"], env=x_env, check=False)
+                    subprocess.run(["wmctrl", "-a", ttl], env=x_env, check=False)
+                _sfx(b.get("sound"))
+                if fifo_fd is not None:
+                    os.write(fifo_fd, b"\n  \x1b[1;32m(nix) pipulate $\x1b[0m ")
+            elif op == "type" and fifo_fd is not None:
+                for ch in str(b.get("text", "")):
+                    os.write(fifo_fd, ch.encode("utf-8"))
+                    _sfx("assets/sounds/tick.wav")
+                    time.sleep(0.065)
+                time.sleep(0.18)
+                _sfx("assets/sounds/tick.wav")
+                os.write(fifo_fd, f"\n  {b.get('output', '')}\n  \x1b[1;32m(nix) pipulate $\x1b[0m ".encode("utf-8"))
+                _sfx(b.get("sound"))
+                if b.get("say"):
+                    try:
+                        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+                        import ytstage
+                        ytstage._speak_local_studio(str(b["say"]))
+                        ytstage._wait_for_local_voice_idle(max_wait=10.0)
+                    except Exception:
+                        time.sleep(0.6)
+            elif op == "weebo":
+                subprocess.run([py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(b.get("asset", "seal")), "-d", str(b.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, *(["--cue-sound", str(b["sound"])] if b.get("sound") else [])], env=x_env, check=False)
+            time.sleep(float(b.get("hold", 0.3)))
+    finally:
+        if fifo_fd is not None:
+            os.close(fifo_fd)
+        if alac_proc and alac_proc.poll() is None:
+            alac_proc.terminate()
+        fifo_p.unlink(missing_ok=True)
+        if shutil.which("xsetroot", path=x_env["PATH"]):
+            subprocess.run(["xsetroot", "-solid", "#0b0f19"], env=x_env, check=False)
+    return 0
+
+def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", watch: bool = False, dry_run: bool = False) -> int:
+    raw_demo = (demo or "vim").strip()
+    kind = raw_demo.lower()
+    is_beats = kind == "kittyhawk" or kind.endswith((".yaml", ".yml"))
+    if not is_beats and kind not in ("vim", "optics", "hello", "sandwich"):
+        print("❌ Expected `studio shoot kittyhawk` (or `.yaml`), `vim`, `optics`, or `hello` (`sandwich`).", file=sys.stderr)
         return 2
-    default_slugs = {"vim": "its_time_to_vim", "optics": "911_llm_optics", "hello": "hello_sandwich", "sandwich": "hello_sandwich"}
-    slug = name if (name and name != "take") else default_slugs[kind]
+    default_slugs = {"vim": "its_time_to_vim", "optics": "911_llm_optics", "hello": "hello_sandwich", "sandwich": "hello_sandwich", "kittyhawk": "kittyhawk_maiden_flight"}
+    slug = name if (name and name != "take") else default_slugs.get(kind, Path(raw_demo).stem or "beats_take")
     py_bin, yt_py = str(REPO_ROOT / ".venv" / "bin" / "python"), str(REPO_ROOT / "scripts" / "ytstage.py")
-    if kind == "vim":
+    if is_beats:
+        d_argv = [py_bin, str(Path(__file__).resolve()), "beats", raw_demo]
+    elif kind == "vim":
         d_argv = [py_bin, yt_py, "vim", "demo", "--prime", "--display", f"{STUDIO_DISPLAY}.0", *(["--fast"] if fast else [])]
     elif kind in ("hello", "sandwich"):
         d_argv = [py_bin, yt_py, "vim", "sandwich", "--prime", "--display", f"{STUDIO_DISPLAY}.0", "--port", str(STUDIO_PORT), *(["--fast"] if fast else [])]
@@ -305,14 +443,18 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         q_u = f"&url={urllib.parse.quote(url, safe='')}" if url else ""
         d_argv = [py_bin, yt_py, "app", f"/optics_workflow?demo=1{q_u}", "--prime", "--display", f"{STUDIO_DISPLAY}.0", "--port", str(STUDIO_PORT), "--wait"]
     if dry_run:
-        print(f"🎬 [DRY RUN] studio shoot {kind} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | slug={slug}")
+        print(f"🎬 [DRY RUN] studio shoot {raw_demo} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | watch={watch} | slug={slug}")
         print(f"   • Choreography: {' '.join(d_argv)}")
-        return 0
+        return run_studio_beats(raw_demo, dry_run=True) if is_beats else 0
     cmd_up(quiet=True)
-    r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
-    s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
-    if r_sha and r_sha != s_sha:
-        _ensure_studio_server(sync_head=True)
+    if watch:
+        cmd_monitor(enable=True)
+        time.sleep(0.5)
+    if not is_beats:
+        r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
+        s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
+        if r_sha and r_sha != s_sha:
+            _ensure_studio_server(sync_head=True)
     if cmd_record(seconds=0, name=slug, ensure_up=False) != 0:
         return 1
     rec_out = Path(json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))["out"])
@@ -385,8 +527,9 @@ def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", lo
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Pipulate Local Video Production Studio (:20.0 / :5003).")
-    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "record", "stop-record", "obs", "shoot", "cut", "takes", "list"))
-    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, `vim`|`optics`|`hello`|`sandwich` for `shoot`, or `.mkv` path for `cut`.")
+    p.add_argument("action", nargs="?", default="status", choices=("status", "up", "down", "sync", "peek", "monitor", "unmonitor", "beats", "record", "stop-record", "obs", "shoot", "cut", "takes", "list"))
+    p.add_argument("target", nargs="?", default="", help="Seconds for `record`, `kittyhawk`|`.yaml`|`vim`|`optics`|`hello` for `shoot`, or `.mkv` path for `cut`.")
+    p.add_argument("--watch", action="store_true", help="Open view-only Control Glass + 1-way speaker monitor during `studio shoot`.")
     p.add_argument("--name", default="take", help="Filename slug for `record` or `shoot`.")
     p.add_argument("--url", default="", help="Target URL for `studio shoot optics --url ...`.")
     p.add_argument("--fast", action="store_true", help="Fast typing cadence for `studio shoot vim --fast`.")
@@ -401,8 +544,12 @@ def main() -> int:
         return cmd_peek(interactive=args.interactive)
     if args.action == "record":
         return cmd_record(seconds=int(args.target) if str(args.target).isdigit() else 0, name=args.name)
+    if args.action in ("monitor", "unmonitor"):
+        return cmd_monitor(enable=(args.action == "monitor" and str(args.target).lower() != "off"), dry_run=args.dry_run)
+    if args.action == "beats":
+        return run_studio_beats(target=args.target or "kittyhawk", dry_run=args.dry_run)
     if args.action == "shoot":
-        return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, dry_run=args.dry_run)
+        return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, watch=args.watch, dry_run=args.dry_run)
     if args.action == "cut":
         return cmd_cut(source=args.target, preset=args.preset, ss=args.ss, to=args.to, loudnorm=not args.no_loudnorm, dry_run=args.dry_run)
     if args.action in ("takes", "list"):
