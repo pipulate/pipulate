@@ -338,6 +338,7 @@ class HoneyDB:
         self.migrate_social_referrers()
         self.migrate_quest_and_installer_v1()
         self.backfill_agent_radar()
+        self.migrate_wire_demand_v1()
 
     def migrate_quest_and_installer_v1(self) -> None:
         """One-time idempotent P0.61 installer gate cleanup + 7d daily_quests backfill."""
@@ -1502,6 +1503,67 @@ class HoneyDB:
             if not has_prov:
                 return ""
         return sku
+
+    def migrate_wire_demand_v1(self) -> None:
+        """One-time idempotent backfill of stealth_md metrics/radar & <=12-page human post->post Markov hops."""
+        try:
+            if self.get_counter("wire_demand_v1") >= 1:
+                return
+            conn, cur = self.get_conn(), self.get_conn().cursor()
+            cur.execute("DELETE FROM pulse_events WHERE event = 'visit:human' AND (lower(dim) LIKE '%.md' OR lower(dim) LIKE '%.markdown')")
+            hum_uas = {int(uid) for uid, uval in cur.execute("SELECT id, value FROM user_agents").fetchall() if self.is_likely_human_ua(uval)}
+            if hum_uas:
+                dom_id, st_day_n, st_day_ips, st_agg = self._get_or_create_id("domains", "mikelev.in"), Counter(), {}, {}
+                q_md = (
+                    "SELECT l.date, l.ua_id, l.ip_id, p.value, l.count FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id "
+                    "WHERE l.status BETWEEN 200 AND 299 AND (lower(p.value) LIKE '%.md%' OR lower(p.value) LIKE '%src=llms.txt%' OR lower(p.value) LIKE '%src=link+rel%') "
+                    "AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' "
+                    "UNION ALL "
+                    "SELECT t.date, t.ua_id, t.ip_id, p.value, t.count FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN ips i ON t.ip_id = i.id "
+                    "WHERE t.served_md = 1 AND lower(p.value) NOT LIKE '%.md%' AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%'"
+                )
+                for d_s, uid, ip_i, p_v, cnt in cur.execute(q_md).fetchall():
+                    if int(uid) not in hum_uas or _STATIC_SUBRESOURCE_RE.search(p_v or "") or _PIRATE_TARGET_RE.search(p_v or ""):
+                        continue
+                    c_i = int(cnt or 0)
+                    st_day_n[d_s] += c_i
+                    st_day_ips.setdefault(d_s, set()).add(int(ip_i))
+                    cp = self._canonical_radar_path(p_v or "/")
+                    if cp not in ("/robots.txt", "/favicon.ico"):
+                        rec = st_agg.setdefault(cp, [d_s, d_s, 0, set()])
+                        rec[0], rec[1], rec[2] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + c_i
+                        rec[3].add(d_s)
+                for d_s, tot_n in st_day_n.items():
+                    cur.execute("INSERT INTO daily_metrics (metric, dim, day, count, unique_ips) VALUES ('stealth_md', 'mikelev.in', ?, ?, ?) ON CONFLICT(metric, dim, day) DO UPDATE SET count = MAX(daily_metrics.count, excluded.count), unique_ips = MAX(daily_metrics.unique_ips, excluded.unique_ips)", (d_s, int(tot_n), len(st_day_ips.get(d_s, ()))))
+                for cp, (f_s, l_s, tot, dset) in st_agg.items():
+                    pid = self._get_or_create_id("paths", cp)
+                    cur.execute("INSERT OR REPLACE INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES ('stealth-browser-md', ?, ?, ?, ?, ?, ?, ?, 0)", (dom_id, pid, f_s, l_s, tot, tot, len(dset)))
+            by_act: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            for ts_v, ev_v, dm_v, tg_v in cur.execute("SELECT ts, event, dim, actor_tag FROM pulse_events WHERE actor_tag != '' ORDER BY ts ASC, id ASC").fetchall():
+                by_act.setdefault((datetime.date.fromtimestamp(int(ts_v)).isoformat(), tg_v), []).append((str(ev_v), str(dm_v or "")))
+            edges: Counter = Counter()
+            for (dy_s, _), evs in by_act.items():
+                v_pages = {dm for ev, dm in evs if ev == "visit:human" and dm}
+                if not (1 <= len(v_pages) <= 12):
+                    continue
+                seen_d, seen_c, last_sl = set(), set(), ""
+                for ev, dm in evs:
+                    if ev == "visit:human" and dm and dm not in seen_d:
+                        seen_d.add(dm)
+                        sl = self._extract_post_slug(dm)
+                        if last_sl and sl and sl != last_sl:
+                            edges[(dy_s, f"post:{last_sl}", f"post:{sl}")] += 1
+                        if sl:
+                            last_sl = sl
+                    elif last_sl and ev not in seen_c and (ev in ("curl:airlock", "curl:exec") or ev.startswith(("dl:", "social:", "tip:"))):
+                        seen_c.add(ev)
+                        edges[(dy_s, f"post:{last_sl}", ev)] += 1
+            for (dy_s, f_st, t_st), c_n in edges.items():
+                cur.execute("INSERT INTO daily_transitions (day, from_state, to_state, count) VALUES (?, ?, ?, ?) ON CONFLICT(day, from_state, to_state) DO UPDATE SET count = daily_transitions.count + excluded.count", (dy_s, f_st, t_st, int(c_n)))
+            conn.commit()
+            self.increment_counter("wire_demand_v1", 1)
+        except Exception:
+            pass
 
 # Global Instance
 db = HoneyDB()
