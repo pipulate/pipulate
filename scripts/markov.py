@@ -136,6 +136,20 @@ def _is_internal_artifact(topic: str) -> bool:
     return bool(_INTERNAL_FILE_RE.search(low))
 
 
+def _stem_state_tokens(text: str) -> set[str]:
+    return {w[:-1] if (len(w) >= 4 and w.endswith("s") and not w.endswith("ss")) else w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 2}
+
+
+def _is_state_echo(candidate: str, active_pool) -> bool:
+    c_low = _norm_topic(candidate).lower()
+    c_toks = _stem_state_tokens(c_low)
+    for act in active_pool:
+        a_low = _norm_topic(act).lower()
+        if a_low and (c_low == a_low or c_low.startswith(a_low + " ") or a_low.startswith(c_low + " ") or (c_toks and c_toks == _stem_state_tokens(a_low))):
+            return True
+    return False
+
+
 _REMOTE_REF_PY = r"""
 import datetime, json, sqlite3, sys
 days, lim = int(sys.argv[1]), int(sys.argv[2])
@@ -308,9 +322,11 @@ try:
     tip_n, tip_p = sum(x[1] for x in tip_skus), sum(x[2] for x in tip_skus)
 except Exception:
     pass
-feeders = sorted(([a, v[0], v[2], v[3], v[4]] for a, v in ag_y.items() if a != "stealth-browser-md" and (v[4] == 1 or (v[2] >= 1 and (v[1] < 25 or v[2] / max(1, v[1]) >= 0.02)))), key=lambda x: (x[4], x[3], x[2], x[1]), reverse=True)[:5]
-vacuums = sorted(([a, v[0], v[1], v[2]] for a, v in ag_y.items() if v[4] == 0 and v[0] >= 5 and (a == "stealth-browser-md" or v[2] == 0 or (v[1] >= 25 and v[2] / max(1, v[1]) < 0.02))), key=lambda x: x[1], reverse=True)[:5]
-wire_demand = {"tip_filter": 3, "named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "top_md_target": top_md_dp, "door_md": sorted(door_md.items(), key=lambda x: x[1], reverse=True), "feeders": feeders, "vacuums": vacuums, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
+rag_fds = sorted(([a, v[0], v[2], v[3], 1] for a, v in ag_y.items() if a != "stealth-browser-md" and v[4] == 1), key=lambda x: (x[3], x[2], x[1]), reverse=True)
+bot_fds = sorted(([a, v[0], v[2], v[3], 0] for a, v in ag_y.items() if a != "stealth-browser-md" and v[4] == 0 and v[2] >= 1 and (v[3] >= 5 or v[1] < 25 or v[2] / max(1, v[1]) >= 0.01)), key=lambda x: (x[3], x[2], x[1]), reverse=True)
+feeders = [*rag_fds[:2], *bot_fds[:2], *rag_fds[2:3], *bot_fds[2:3]][:6]
+vacuums = sorted(([a, v[0], v[1], v[2]] for a, v in ag_y.items() if v[4] == 0 and v[0] >= 5 and (a == "stealth-browser-md" or v[2] == 0 or (v[1] >= 25 and v[2] / max(1, v[1]) < 0.01 and v[3] < 5))), key=lambda x: x[1], reverse=True)[:5]
+wire_demand = {"tip_filter": 4, "named_md": named_md_n, "stealth_md": stealth_md_n, "rag_md": rag_md_n, "top_md_target": top_md_dp, "door_md": sorted(door_md.items(), key=lambda x: x[1], reverse=True), "feeders": feeders, "vacuums": vacuums, "ai_md_paths": sorted(([p, v[0], v[1], v[2]] for p, v in ai_md_p.items()), key=lambda x: (x[1] + x[2], x[3]), reverse=True)[:60], "post_hops": post_hops[:15], "post_convs": post_convs[:15], "tips": {"n": tip_n, "p": tip_p, "skus": tip_skus}}
 print(json.dumps({"status": "live", "obs_days": obs_days, "total_edges": tot, "bucket_edges": len(edges), "bucket_domains": len(doms), "bucket_hits": sum(x[4] for x in edges), "demand": dem, "radar": rad, "edges": edges[:lim], "domains": doms[:lim], "span14": span14, "daily14": daily14, "archive_dl": archive_dl, "compound_cracks": compound_cracks, "wire_demand": wire_demand}))
 """
 
@@ -324,7 +340,7 @@ def _fetch_honeybot_referrals(days: int = 30, limit: int = 20, force_refresh: bo
     if not force_refresh and bucket == "all" and cache_p.is_file() and (time.time() - cache_p.stat().st_mtime) < 300:
         try:
             cached = json.loads(cache_p.read_text(encoding="utf-8"))
-            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and (cached.get("wire_demand") or {}).get("tip_filter") == 3:
+            if "daily14" in cached and "compound_cracks" in cached and "archive_dl" in cached and (cached.get("wire_demand") or {}).get("tip_filter") == 4:
                 return cached
         except Exception:
             pass
@@ -485,13 +501,20 @@ def _resolve_story_id_slugs(records: list[dict], story_ids) -> dict[str, str]:
     wanted, found = {str(x).lstrip("#") for x in (story_ids or ()) if str(x).lstrip("#").isdigit()}, {}
     for rec in (reversed(records) if wanted else ()):
         mp = rec.get("md_path")
-        if isinstance(mp, Path) and mp.is_file():
-            with mp.open("r", encoding="utf-8", errors="ignore") as fh:
-                m = _ART_ID_FM_RE.search(fh.read(2048))
-            if m and m.group(1) in wanted:
-                found[m.group(1)] = str(rec["slug"]).lower()
-                if len(found) >= len(wanted):
-                    break
+        if isinstance(mp, Path):
+            for cp in (mp, mp.parent / "_abstracts" / mp.name):
+                if cp.is_file():
+                    with cp.open("r", encoding="utf-8", errors="ignore") as fh:
+                        m = _ART_ID_FM_RE.search(fh.read(8192))
+                    if m and m.group(1) in wanted:
+                        found[m.group(1)] = str(rec["slug"]).lower()
+                        break
+            if len(found) >= len(wanted):
+                break
+    for aid in wanted - set(found):
+        idx = int(aid) - 1
+        if 0 <= idx < len(records) and records[idx].get("slug"):
+            found[aid] = str(records[idx]["slug"]).lower()
     return found
 
 
@@ -536,7 +559,7 @@ def _format_wire_demand_lines(ext: dict) -> list[str]:
         lines.append(f"  • [md-appetite 30d | named_ai={n_md}, stealth_browser={s_md}, live_rag={r_md}{d_tag}] top: {top_t[0]} (ai={top_t[1]}, stealth={top_t[2]})")
     fds, vcs = wd.get("feeders") or [], wd.get("vacuums") or []
     if fds or vcs:
-        f_s = ", ".join(f"{a}(md={m},{'rag' if ir else f'hum={h}'})" for a, m, _, h, ir in fds[:3]) or "none"
+        f_s = ", ".join(f"{a}(md={m},{'rag' if ir else f'hum={h}'})" for a, m, _, h, ir in fds[:4]) or "none"
         v_s = ", ".join(f"{a}(md={m},hum={fp}p)" for a, m, _, fp in vcs[:2]) or "none"
         lines.append(f"  • [md-yield 30d    | feeders: {f_s} | vacuums: {v_s}]")
     hops, convs = wd.get("post_hops") or [], wd.get("post_convs") or []
@@ -747,18 +770,18 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     connected = [k for k in raw_pool if topic_counts[k] >= 2 and len(trans_1.get(k, ())) > 0]
     cur_states = (connected + [k for k in raw_pool if k not in connected])[:4]
 
-    cur_pool_lower = {k.lower() for k in raw_pool}
+    echo_pool = raw_pool[:6]
     # Aggregate 1st-order predictions with Dirichlet prior smoothing + recurrent-state floor
     min_topic_hits = 2 if total_recs >= 6 else 1
-    next_candidates: Counter = Counter()
+    raw_next: Counter = Counter()
     for st in cur_states:
         row = trans_1.get(st, Counter())
         row_total = sum(row.values())
         if row_total > 0:
             denom = row_total + 8.0
             for target_st, cnt in row.items():
-                if topic_counts[target_st] >= min_topic_hits and target_st.lower() not in cur_pool_lower and not _is_internal_artifact(target_st):
-                    next_candidates[target_st] += cnt / denom
+                if topic_counts[target_st] >= min_topic_hits and not _is_state_echo(target_st, echo_pool) and not _is_internal_artifact(target_st):
+                    raw_next[target_st] += cnt / denom
 
     pub_doms = _target_public_domains(targets_list)
     slug_map = {r["slug"].lower(): r for r in records}
@@ -766,10 +789,16 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     gsc_c = _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}
     yt_snap = summarize_ytlog_cybernetics(max_events=top_k)
     demand_mults = _topic_demand_boosts(slug_map, ext, gsc_c, yt=yt_snap, id_slugs=_resolve_story_id_slugs(records, (yt_snap.get("story_ear_min") or {}).keys())) if pub_doms else {}
+    n_docs = max(4.0, float(total_recs))
+    idf_denom = math.log(2.0 + n_docs)
+    next_candidates: Counter = Counter({
+        t_st: r_sc * (math.log(1.0 + n_docs / (1.0 + topic_counts[t_st])) / idf_denom) * math.sqrt(demand_mults.get(t_st, 1.0))
+        for t_st, r_sc in raw_next.items()
+    })
     # HitTail "Step Into Traffic" Bridges: connected to current state, demand-weighted,
     # not visited in the last 8 articles
     bridges = []
-    for target_st, score in next_candidates.items():
+    for target_st, score in raw_next.items():
         age = (total_recs - 1) - last_seen_idx.get(target_st, 0)
         if age >= 8 and topic_counts[target_st] >= 3:
             d_mult = demand_mults.get(target_st, 1.0)
@@ -797,7 +826,8 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
     for st, raw_p in top_next:
         pct = (raw_p / norm_sum) * 100.0
         ent = _shannon_entropy(trans_1[st])
-        print(f"  • {pct:5.1f}% -> {st:<28s} (corpus_hits={topic_counts[st]}, H={ent:.2f} bits)")
+        p_s = f", pull={demand_mults[st]:.2f}x" if demand_mults.get(st, 1.0) > 1.05 else ""
+        print(f"  • {pct:5.1f}% -> {st:<28s} (corpus_hits={topic_counts[st]}, H={ent:.2f} bits{p_s})")
 
     pair_key = (prev_rec["lead"], cur_rec["lead"])
     if pair_key in trans_2:
@@ -1652,7 +1682,7 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
                     mp = str(p_dir / f"{jf.stem}.md")
                     so = int(fm_c[mp][1] or 0) if (mp in fm_c and len(fm_c[mp]) >= 2) else 0
                     if kws or subs:
-                        records.append({"date": m.group(1), "sort_order": so, "stem": jf.stem, "slug": m.group(2), "kws": kws, "subs": subs})
+                        records.append({"date": m.group(1), "sort_order": so, "stem": jf.stem, "slug": m.group(2), "md_path": Path(mp), "kws": kws, "subs": subs})
                 except Exception:
                     continue
     if not records:
@@ -1672,15 +1702,16 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
     cur_rec, total_n = records[-1], len(records)
     raw_pool = list(dict.fromkeys([*cur_rec["kws"], *cur_rec["subs"]]))
     min_th = 2 if total_n >= 6 else 1
-    cur_states, cur_low, next_c = ([k for k in raw_pool if topic_counts[k] >= 2 and trans_1.get(k)] + raw_pool)[:4], {k.lower() for k in raw_pool}, Counter()
+    cur_states, next_c = ([k for k in raw_pool if topic_counts[k] >= 2 and trans_1.get(k)] + raw_pool)[:4], Counter()
     for st in cur_states:
         rt = sum(trans_1[st].values())
         for tgt, cnt in (trans_1[st].items() if rt > 0 else ()):
-            if topic_counts[tgt] >= min_th and tgt.lower() not in cur_low and not _is_internal_artifact(tgt):
+            if topic_counts[tgt] >= min_th and not _is_state_echo(tgt, raw_pool[:6]) and not _is_internal_artifact(tgt):
                 next_c[tgt] += cnt / (rt + 8.0)
     out, pub_doms = [], _target_public_domains(targets_list)
     ext = _fetch_honeybot_referrals(days=30, limit=max(30, top_k * 6), force_refresh=False) if pub_doms else {}
-    d_mults = _topic_demand_boosts(slug_map, ext, _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}) if pub_doms else {}
+    yt_b = summarize_ytlog_cybernetics(max_events=top_k)
+    d_mults = _topic_demand_boosts(slug_map, ext, _load_gsc_portal_cache() if "mikelev.in" in pub_doms else {}, yt=yt_b, id_slugs=_resolve_story_id_slugs(records, (yt_b.get("story_ear_min") or {}).keys())) if pub_doms else {}
     bridges = sorted(((sc * math.log2(1 + topic_counts[t]) * min(3.0, ((total_n - 1) - last_idx.get(t, 0)) / 10.0) * d_mults.get(t, 1.0), (total_n - 1) - last_idx.get(t, 0), topic_counts[t], t) for t, sc in next_c.items() if ((total_n - 1) - last_idx.get(t, 0)) >= 8 and topic_counts[t] >= 3), reverse=True)[:top_k]
     rec_w, pri_w = (records[-30:], records[-120:-30]) if total_n > 30 else (records, [])
     rc_c, pr_c = Counter(k for r in rec_w for k in r["kws"]), Counter(k for r in pri_w for k in r["kws"])
