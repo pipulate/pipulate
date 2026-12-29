@@ -287,12 +287,46 @@ def score_pillars(title_text: str, meta_text: str) -> tuple[int, list[str]]:
     return score, matched
 
 
-def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False, csuite: bool = False) -> list[dict]:
-    """Return un-minted Storytime or C-Suite backfill candidates (newest-first or 3-Pillar ranked)."""
+def _wire_demand_by_slug() -> dict[str, tuple[int, int, int]]:
+    """Return {slug_lower: (human_ips_P, reader_hops_and_convs, ai_plus_stealth_md)} from markov cache/SSH."""
+    scripts_dir = str(Path(__file__).resolve().parents[1])
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        import markov as _markov
+        ext = _markov._fetch_honeybot_referrals(days=30, limit=120, force_refresh=False)
+    except Exception:
+        return {}
+    p_by_s, h_by_s, m_by_s = {}, {}, {}
+    for row in (ext.get("demand") or []):
+        if str(row[1] or "").lower().rstrip(".").removeprefix("www.") == "mikelev.in":
+            sl = re.sub(r"(?:/index\.md|\.html)$", "", str(row[2] or "").split("?", 1)[0]).strip("/").rsplit("/", 1)[-1].lower()
+            if sl:
+                p_by_s[sl] = p_by_s.get(sl, 0) + int(row[5] or 0)
+    wd = ext.get("wire_demand") or {}
+    for pv, n_md, s_md, _ in (wd.get("ai_md_paths") or []):
+        sl = re.sub(r"(?:/index\.md|\.html)$", "", str(pv or "").split("?", 1)[0]).strip("/").rsplit("/", 1)[-1].lower()
+        if sl:
+            m_by_s[sl] = m_by_s.get(sl, 0) + int(n_md or 0) + int(s_md or 0)
+    for sa, sb, cnt in (wd.get("post_hops") or []):
+        for s_k in (str(sa).lower(), str(sb).lower()):
+            if s_k:
+                h_by_s[s_k] = h_by_s.get(s_k, 0) + int(cnt or 0)
+    for sa, _, cnt in (wd.get("post_convs") or []):
+        s_k = str(sa).lower()
+        if s_k:
+            h_by_s[s_k] = h_by_s.get(s_k, 0) + 2 * int(cnt or 0)
+    keys = set(p_by_s) | set(h_by_s) | set(m_by_s)
+    return {k: (p_by_s.get(k, 0), h_by_s.get(k, 0), m_by_s.get(k, 0)) for k in keys}
+
+
+def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False, csuite: bool = False, demand: bool = False) -> list[dict]:
+    """Return un-minted Storytime or C-Suite backfill candidates (newest-first, wire-demand, or 3-Pillar ranked)."""
     pdir = Path(posts_dir).expanduser().resolve()
     if not pdir.is_dir():
         return []
     ctx_dir = pdir / "_context"
+    wire_map = _wire_demand_by_slug() if demand else {}
     candidates = []
     for fname in sorted(os.listdir(pdir)):
         if not common._DATED_POST_RE.match(fname):
@@ -343,16 +377,22 @@ def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False
         score, pillars = score_pillars(title, meta_blob)
         if pillars_only and score <= 0:
             continue
+        w_p, w_h, w_m = wire_map.get(slug.lower(), (0, 0, 0))
         candidates.append({
             "article_id": aid,
             "score": score,
             "pillars": pillars,
+            "wire_p": w_p,
+            "wire_hops": w_h,
+            "wire_md": w_m,
             "date": fname[:10],
             "slug": slug,
             "title": title,
             "path": str(md_path),
         })
-    if pillars_only:
+    if demand:
+        candidates.sort(key=lambda c: (-c["wire_p"], -c["wire_hops"], -c["wire_md"], -c["score"], -c["article_id"], c["slug"]))
+    elif pillars_only:
         candidates.sort(key=lambda c: (-c["score"], -c["article_id"], c["slug"]))
     else:
         candidates.sort(key=lambda c: (c["date"], c["article_id"], c["slug"]), reverse=True)
@@ -557,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-s", "--slug", type=str, default=None, help="Post #ID (e.g. #1652) or slug substring.")
     parser.add_argument("-n", "--next", "--best", dest="best", action="store_true", help="Pull the plunger on the newest un-minted post (or #1 with --pillars).")
     parser.add_argument("--pillars", action="store_true", help="Filter and rank strictly by 3-Pillar commercial score instead of newest-first backfill.")
+    parser.add_argument("--demand", action="store_true", help="Rank un-minted candidates by live Honeybot human IP breadth (P), reader hops, & AI Markdown pulls.")
     parser.add_argument("--limit", type=int, default=10, help="Number of backfill candidates to display (default: 10).")
     parser.add_argument("--copy", action="store_true", help="Copy the assembled extraction prompt to the clipboard.")
     parser.add_argument("--save-clipboard", action="store_true", help="Validate & save Socratic abstract from clipboard into `_posts/_abstracts/` + stamp coin.")
@@ -573,6 +614,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.extra and args.extra[0].lower() == "lint":
         args.lint = True
         if len(args.extra) > 1 and not args.slug:
+            args.slug = args.extra[1]
+    elif args.extra and args.extra[0].lower() == "demand":
+        args.demand = True
+        if len(args.extra) > 1 and args.extra[1].lower() in ("next", "best"):
+            args.best = True
+        elif len(args.extra) > 1 and not args.slug:
             args.slug = args.extra[1]
     elif args.extra and args.extra[0].lower() == "csuite":
         args.csuite = True
@@ -660,18 +707,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.slug and not args.best:
-        rows = rank_candidates(posts_dir, limit=args.limit, pillars_only=args.pillars, csuite=args.csuite)
-        mode_lbl = "3-Pillar Radar" if args.pillars else "Newest-First Backfill Queue"
+        rows = rank_candidates(posts_dir, limit=args.limit, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand)
+        mode_lbl = "Wire-Demand Radar" if args.demand else ("3-Pillar Radar" if args.pillars else "Newest-First Backfill Queue")
         ed_lbl, cs_flag = ("C-Suite Executive Brief", " --csuite") if args.csuite else ("Norma Centroid", "")
         print(f"🎯 {ed_lbl} {mode_lbl} (Top {len(rows)} un-minted in {posts_dir}):")
         for idx, r in enumerate(rows, 1):
             p_tag = "+".join(r["pillars"]) or "GOOD_READ"
-            print(f"  {idx:2d}. #{r['article_id']:<4d} [{r['date']} | {p_tag:<24s}] {r['title']}")
+            w_tag = f" | P={r.get('wire_p', 0):2d} IPs, md={r.get('wire_md', 0):3d}, hops={r.get('wire_hops', 0)}" if args.demand else ""
+            print(f"  {idx:2d}. #{r['article_id']:<4d} [{r['date']}{w_tag} | {p_tag:<24s}] {r['title']}")
             print(f"       ↳ Plunger: .venv/bin/python scripts/articles/norma_extract.py{cs_flag} -s #{r['article_id']} --copy")
         return 0
 
     if args.best and not args.slug:
-        top = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=args.csuite)
+        top = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand)
         if not top:
             print("⚠️ No un-minted Storytime candidates found.")
             return 1
