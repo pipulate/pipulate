@@ -427,30 +427,54 @@ def get_screen_dimensions(env=None):
     return 1920, 1080, 0, 0
 
 
-def compute_centered_geometry(img_w, img_h, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, screen_w=None, screen_h=None, env=None):
-    """Align the center of the image (win_w/2, win_h/2) with the center of the XFCE desktop (screen_w/2, screen_h/2)."""
+_POS_ALIASES = {"c": "center", "tr": "top-right", "br": "bottom-right", "tl": "top-left", "bl": "bottom-left"}
+
+
+def compute_overlay_geometry(img_w, img_h, pos="center", margin=36, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, screen_w=None, screen_h=None, env=None):
+    """Compute aspect-preserving (win_w, win_h, pos_x, pos_y) for center, corner, or X,Y placement."""
     ox, oy = 0, 0
     if screen_w is None or screen_h is None:
         screen_w, screen_h, ox, oy = get_screen_dimensions(env=env)
-    eff_max_w = min(max_w, max(256, int(screen_w * 0.85)))
-    eff_max_h = min(max_h, max(256, int(screen_h * 0.85)))
+    raw_p = str(pos or "center").strip().lower().replace("_", "-")
+    p_key = _POS_ALIASES.get(raw_p, raw_p)
+    r_lim = 0.44 if p_key in ("top-right", "bottom-right", "top-left", "bottom-left") else 0.85
+    eff_max_w, eff_max_h = min(max_w, max(160, int(screen_w * r_lim))), min(max_h, max(160, int(screen_h * r_lim)))
     scale = min(1.0, eff_max_w / max(1, img_w), eff_max_h / max(1, img_h))
-    win_w = max(16, int(round(img_w * scale)))
-    win_h = max(16, int(round(img_h * scale)))
-    pos_x = max(0, (ox + (screen_w // 2)) - (win_w // 2))
-    pos_y = max(0, (oy + (screen_h // 2)) - (win_h // 2))
+    win_w, win_h = max(16, int(round(img_w * scale))), max(16, int(round(img_h * scale)))
+    max_x, max_y = ox + max(0, screen_w - win_w), oy + max(0, screen_h - win_h)
+    pos_x, pos_y = max(0, (ox + (screen_w // 2)) - (win_w // 2)), max(0, (oy + (screen_h // 2)) - (win_h // 2))
+    if "," in p_key:
+        try:
+            px_s, py_s = p_key.split(",", 1)
+            pos_x = min(max_x, max(ox, ox + int(float(px_s.strip()))))
+            pos_y = min(max_y, max(oy, oy + int(float(py_s.strip()))))
+        except ValueError:
+            pass
+    elif p_key == "top-left":
+        pos_x, pos_y = min(max_x, ox + margin), min(max_y, oy + margin)
+    elif p_key == "top-right":
+        pos_x, pos_y = max(ox, max_x - margin), min(max_y, oy + margin)
+    elif p_key == "bottom-left":
+        pos_x, pos_y = min(max_x, ox + margin), max(oy, max_y - margin)
+    elif p_key == "bottom-right":
+        pos_x, pos_y = max(ox, max_x - margin), max(oy, max_y - margin)
     return win_w, win_h, pos_x, pos_y
 
 
-def prepare_backbuffer(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, matte=False, out_path=None, env=None):
+def compute_centered_geometry(img_w, img_h, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, screen_w=None, screen_h=None, env=None):
+    """Align the center of the image (win_w/2, win_h/2) with the center of the XFCE desktop (screen_w/2, screen_h/2)."""
+    return compute_overlay_geometry(img_w, img_h, pos="center", max_w=max_w, max_h=max_h, screen_w=screen_w, screen_h=screen_h, env=env)
+
+
+def prepare_backbuffer(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, matte=False, out_path=None, env=None, pos="center"):
     """Prepare image at native 1:1 resolution (or downscaled if oversized), preserving RGBA alpha by default."""
     if not src_path or src_path.startswith(("http://", "https://", "file://")) or not os.path.isfile(src_path):
-        w, h, x, y = compute_centered_geometry(512, 512, max_w=max_w, max_h=max_h, env=env)
+        w, h, x, y = compute_overlay_geometry(512, 512, pos=pos, max_w=max_w, max_h=max_h, env=env)
         return src_path, False, w, h, x, y
 
     kind = _classify_ext(src_path)
     img_w, img_h = read_image_dimensions(src_path)
-    win_w, win_h, pos_x, pos_y = compute_centered_geometry(img_w, img_h, max_w=max_w, max_h=max_h, env=env)
+    win_w, win_h, pos_x, pos_y = compute_overlay_geometry(img_w, img_h, pos=pos, max_w=max_w, max_h=max_h, env=env)
 
     if kind != "IMAGE":
         return src_path, False, win_w, win_h, pos_x, pos_y
@@ -687,14 +711,14 @@ def _mpv_alpha_flags():
     return []
 
 
-def _find_overlay_window_id(env, attempts=8, delay=0.05):
+def _find_overlay_window_id(env, attempts=8, delay=0.05, marker=MEDIA_OVERLAY_MARKER):
     """Poll xdotool for the honeybot_media_overlay X11 window ID."""
     if not shutil.which("xdotool"):
         return ""
     for _ in range(attempts):
         try:
             res = subprocess.run(
-                ["xdotool", "search", "--name", f"^{MEDIA_OVERLAY_MARKER}$"],
+                ["xdotool", "search", "--name", f"^{marker}$"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -710,11 +734,11 @@ def _find_overlay_window_id(env, attempts=8, delay=0.05):
     return ""
 
 
-def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=None, cue_fn=None):
-    overlay_wid = _find_overlay_window_id(env, attempts=30, delay=0.02)
+def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=None, cue_fn=None, marker=MEDIA_OVERLAY_MARKER):
+    overlay_wid = _find_overlay_window_id(env, attempts=30, delay=0.02, marker=marker)
     if not overlay_wid:
         time.sleep(0.08)
-        overlay_wid = _find_overlay_window_id(env, attempts=5, delay=0.03)
+        overlay_wid = _find_overlay_window_id(env, attempts=5, delay=0.03, marker=marker)
     if overlay_wid:
         _apply_x11_shape_mask(overlay_wid, mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
         if cue_fn:
@@ -731,7 +755,7 @@ def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask
                 check=False,
             )
     if shutil.which("wmctrl"):
-        target_flag = ["-i", "-r", str(overlay_wid)] if overlay_wid else ["-r", MEDIA_OVERLAY_MARKER]
+        target_flag = ["-i", "-r", str(overlay_wid)] if overlay_wid else ["-r", marker]
         subprocess.run(
             ["wmctrl", *target_flag, "-e", f"0,{pos_x},{pos_y},{win_w},{win_h}"],
             env=env,
@@ -756,7 +780,7 @@ def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask
         )
 
 
-def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, cue_sound=None, dry_run=False):
+def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, cue_sound=None, pos="center", dry_run=False):
     """Pop a self-terminating, native-size, alpha-transparent media overlay on X11 without stealing focus."""
     target, dur, kind = resolve_media_target(spec, default_duration=duration, enroll=(not dry_run))
     cue_p = Path(str(cue_sound)).expanduser() if cue_sound else None
@@ -773,10 +797,11 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
     img_w, img_h = read_image_dimensions(target) if os.path.isfile(target) else (512, 512)
     alpha = has_alpha_channel(target) and not matte
     alpha_flags = _mpv_alpha_flags() if alpha else []
-    buf_path, temp_created, win_w, win_h, pos_x, pos_y = prepare_backbuffer(target, matte=matte, env=q_env)
+    buf_path, temp_created, win_w, win_h, pos_x, pos_y = prepare_backbuffer(target, matte=matte, env=q_env, pos=pos)
     mask_bytes = _build_1bit_alpha_mask(buf_path, win_w, win_h) if (alpha and kind == "IMAGE") else None
     xshape_ok = bool(mask_bytes and os.path.isfile(_find_x11_lib("libXext.so.6")))
     geom_str = f"{win_w}x{win_h}+{pos_x}+{pos_y}"
+    win_marker = f"{MEDIA_OVERLAY_MARKER}_{os.getpid()}"
 
     if dry_run:
         if temp_created and buf_path != target and os.path.isfile(buf_path):
@@ -788,7 +813,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             f"WEEBO_DRY_RUN: kind={kind} | resolved={target} | "
             f"screen={scr_w}x{scr_h}+{scr_ox}+{scr_oy} | native_size={img_w}x{img_h} | "
             f"alpha={alpha} | xshape_cutout={xshape_ok} | "
-            f"alpha_flags={alpha_flags} | geom={geom_str} | duration={dur:.1f}s"
+            f"alpha_flags={alpha_flags} | pos={pos} | geom={geom_str} | duration={dur:.1f}s"
         )
         return 0
 
@@ -834,7 +859,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             base_cmd = [
                 "mpv",
                 "--no-config",
-                f"--title={MEDIA_OVERLAY_MARKER}",
+                f"--title={win_marker}",
                 "--no-border",
                 "--ontop",
                 f"--geometry={geom_str}",
@@ -857,7 +882,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             cmd = [*base_cmd, *alpha_flags, *tail_cmd]
             t0 = time.time()
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue)
+            _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue, marker=win_marker)
             proc.wait(timeout=dur + 5.0)
             if proc.returncode not in (0, None) and (time.time() - t0) < 1.0:
                 err_txt = (proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else "").strip()
@@ -865,7 +890,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
                     print(f"ℹ️ mpv rejected {alpha_flags} ({err_txt}); retrying with XShape cutout...", file=sys.stderr)
                     retry_cmd = [*base_cmd, *tail_cmd]
                     proc = subprocess.Popen(retry_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                    _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue)
+                    _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue, marker=win_marker)
                     proc.wait(timeout=dur + 2.0)
                 elif err_txt:
                     print(f"⚠️ mpv error (exit {proc.returncode}): {err_txt}", file=sys.stderr)
@@ -1005,6 +1030,7 @@ def main():
     parser.add_argument("--display", default=None, help="Target X11 DISPLAY (e.g. :20.0 for Studio booth).")
     parser.add_argument("--sink", default=None, help="Target PulseAudio/PipeWire sink (e.g. pipulate_studio).")
     parser.add_argument("--cue-sound", default=None, help="WAV file played on the exact X11 window-map frame.")
+    parser.add_argument("--pos", default="center", help="Overlay placement: center, top-right, bottom-right, top-left, bottom-left, or X,Y.")
     parser.add_argument("--list", action="store_true", help="List available shorthand media assets.")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
     args = parser.parse_args()
@@ -1112,7 +1138,7 @@ def main():
         print(f"⚠️ Direct conjure diagnostic: {out} {(res.stderr or '').strip()}", file=sys.stderr)
         return 1
 
-    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, dry_run=args.dry_run)
+    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, pos=args.pos, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
