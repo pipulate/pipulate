@@ -7,6 +7,7 @@ import json
 import os
 import wave
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
@@ -460,36 +461,58 @@ KITTYHAWK_BEATS = [
 ]
 
 def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
-    beats = KITTYHAWK_BEATS
-    if target.lower() != "kittyhawk":
-        import yaml
-        yp = Path(target).expanduser()
-        if not yp.is_file():
-            print(f"❌ Cue sheet not found: {target}", file=sys.stderr)
-            return 2
-        beats = (yaml.safe_load(yp.read_text(encoding="utf-8")) or {}).get("beats") or []
+    defaults, beats, err = _load_beats_doc(target)
+    v_errs = [err] if err else _validate_studio_beats(beats)
+    if v_errs:
+        for ve in v_errs:
+            print(f"❌ [BEAD PREFLIGHT] {ve}", file=sys.stderr)
+        return 2
     if dry_run:
+        print(f"   ✅ Preflight OK: {len(beats)} bead(s) validated.")
         for i, b in enumerate(beats, 1):
             print(f"   [{i}/{len(beats)}] {b.get('beat')}: {json.dumps({k: v for k, v in b.items() if k != 'beat'})}")
         return 0
+    tts_map = _precache_beat_tts(beats)
+    if str(REPO_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import ytstage
     x_env = _sys_env(DISPLAY=f"{STUDIO_DISPLAY}.0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa", PIPULATE_AUDIO_SINK=STUDIO_SINK, PULSE_SINK=STUDIO_SINK, PIPULATE_VOICE="yes")
     pa, py_bin = shutil.which("paplay", path=x_env["PATH"]), str(REPO_ROOT / ".venv" / "bin" / "python")
-    def _sfx(rel: str | None) -> None:
-        ep = Path(str(rel)).expanduser() if rel else None
-        wp = (ep if ep.is_absolute() else (REPO_ROOT / ep)) if ep else None
+    bg_procs: list[subprocess.Popen] = []
+    rng, foley_on = random.Random(42), bool(defaults.get("foley", True))
+    prompt_b = _unescape_ansi(defaults.get("prompt", "\n  \x1b[1;32m(nix) pipulate $\x1b[0m ")).encode("utf-8")
+    def _play_wav(wp: Path | None) -> None:
         if pa and wp and wp.is_file():
-            subprocess.Popen([pa, f"--device={STUDIO_SINK}", str(wp)], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            bg_procs.append(subprocess.Popen([pa, f"--device={STUDIO_SINK}", str(wp)], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    def _fire_say(bd: dict) -> tuple[float, float]:
+        entry = tts_map.get(str(bd.get("say") or "").strip())
+        if not entry:
+            return time.monotonic(), 0.0
+        _play_wav(entry[0])
+        return time.monotonic(), (float(entry[1]) + 0.12 if bd.get("wait_say", True) else 0.0)
+    def _fire_weebo(w_spec, cue_wav: str = "", default_wait: bool = True) -> None:
+        wd = w_spec if isinstance(w_spec, dict) else {"asset": str(w_spec)}
+        cue_s = str(wd.get("sound") or cue_wav or "")
+        argv = [py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(wd.get("asset", "seal")), "-d", str(wd.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, "--pos", str(wd.get("pos", "center")), *(["--cue-sound", cue_s] if cue_s else [])]
+        wp = subprocess.Popen(argv, env=x_env)
+        wp.wait() if bool(wd.get("wait", default_wait)) else bg_procs.append(wp)
     fifo_p, alac_proc, fifo_fd = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None
     try:
         for b in beats:
-            op = str(b.get("beat", "")).lower()
-            if op == "desktop" and shutil.which("xsetroot", path=x_env["PATH"]):
-                subprocess.run(["xsetroot", "-solid", str(b.get("bg", "#162238"))], env=x_env, check=False)
+            op, say_t0, say_dur = str(b.get("beat", "")).lower(), time.monotonic(), 0.0
+            if op == "desktop":
+                if shutil.which("xsetroot", path=x_env["PATH"]):
+                    subprocess.run(["xsetroot", "-solid", str(b.get("bg", defaults.get("bg", "#162238")))], env=x_env, check=False)
+                _play_wav(_resolve_repo_file(b.get("sound")))
+                say_t0, say_dur = _fire_say(b)
+                if b.get("weebo"):
+                    _fire_weebo(b["weebo"], default_wait=False)
             elif op == "terminal":
-                ttl, alac = str(b.get("title", "Pipulate Kitty Hawk (:20.0)")), shutil.which("alacritty", path=x_env["PATH"])
+                ttl, alac = str(b.get("title", "Command Line")), shutil.which("alacritty", path=x_env["PATH"])
+                fs_opt = ["-o", 'window.startup_mode="Fullscreen"'] if b.get("geom") == "fullscreen" else ["-o", "window.dimensions.columns=84", "-o", "window.dimensions.lines=21"]
                 fifo_p.unlink(missing_ok=True)
                 os.mkfifo(fifo_p)
-                alac_proc = subprocess.Popen([alac, "--title", ttl, "-o", "window.dimensions.columns=82", "-o", "window.dimensions.lines=20", "-o", "font.size=21.0", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                alac_proc = subprocess.Popen([alac, "--title", ttl, *fs_opt, "-o", f"font.size={float(b.get('font_size', 21.0))}", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 for _ in range(35):
                     try:
                         fifo_fd = os.open(str(fifo_p), os.O_WRONLY | os.O_NONBLOCK)
@@ -498,32 +521,64 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
                         time.sleep(0.08)
                 if shutil.which("wmctrl", path=x_env["PATH"]):
                     any((ttl in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(12))
-                    subprocess.run(["wmctrl", "-r", ttl, "-e", "0,210,130,1500,820"], env=x_env, check=False)
+                    wm_args = ["-b", "add,fullscreen"] if b.get("geom") == "fullscreen" else ["-e", "0,210,130,1500,820"]
+                    subprocess.run(["wmctrl", "-r", ttl, *wm_args], env=x_env, check=False)
                     subprocess.run(["wmctrl", "-a", ttl], env=x_env, check=False)
-                _sfx(b.get("sound"))
+                _play_wav(_resolve_repo_file(b.get("sound")))
                 if fifo_fd is not None:
-                    os.write(fifo_fd, b"\n  \x1b[1;32m(nix) pipulate $\x1b[0m ")
+                    os.write(fifo_fd, prompt_b)
+                say_t0, say_dur = _fire_say(b)
+                if b.get("weebo"):
+                    _fire_weebo(b["weebo"], default_wait=False)
+            elif op in ("clear", "ascii") and fifo_fd is not None:
+                if op == "clear" or b.get("clear"):
+                    os.write(fifo_fd, b"\x1b[2J\x1b[H")
+                a_lines, l_dt = (_render_ascii_bead(b) if op == "ascii" else []), float(b.get("line_delay_ms", 0.0)) / 1000.0
+                if b.get("weebo"):
+                    _fire_weebo(b["weebo"], default_wait=False)
+                _play_wav(_resolve_repo_file(b.get("sound")))
+                say_t0, say_dur = _fire_say(b)
+                for ln_b in a_lines:
+                    os.write(fifo_fd, ln_b)
+                    if l_dt > 0:
+                        time.sleep(l_dt)
+                if b.get("show_prompt", op == "clear"):
+                    os.write(fifo_fd, prompt_b)
             elif op == "type" and fifo_fd is not None:
-                for ch in str(b.get("text", "")):
+                b_foley = ytstage._make_studio_foley(bool(b.get("foley", foley_on)), x_env)
+                scale, prev_c, cmd_s = (0.25 if b.get("fast", defaults.get("fast", False)) else 0.72), "", str(b.get("text", ""))
+                for ch in cmd_s:
                     os.write(fifo_fd, ch.encode("utf-8"))
-                    _sfx("assets/sounds/tick.wav")
-                    time.sleep(0.065)
-                time.sleep(0.18)
-                _sfx("assets/sounds/tick.wav")
-                os.write(fifo_fd, f"\n  {b.get('output', '')}\n  \x1b[1;32m(nix) pipulate $\x1b[0m ".encode("utf-8"))
-                _sfx(b.get("sound"))
-                if b.get("say"):
-                    try:
-                        sys.path.insert(0, str(REPO_ROOT / "scripts"))
-                        import ytstage
-                        ytstage._speak_local_studio(str(b["say"]))
-                        ytstage._wait_for_local_voice_idle(max_wait=10.0)
-                    except Exception:
-                        time.sleep(0.6)
+                    b_foley(ch)
+                    time.sleep(max(0.004, ytstage._human_key_delay(ch, prev_c, rng) * scale))
+                    prev_c = ch
+                time.sleep(0.14)
+                b_foley("\r")
+                raw_out = ((subprocess.run(cmd_s, shell=True, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=float(b.get("timeout", 15.0)), check=False).stdout or "") if b.get("exec") else str(b.get("output", ""))).rstrip("\n")
+                fmt_out = "\n".join(f"  {ln}" for ln in _unescape_ansi(raw_out).splitlines())
+                os.write(fifo_fd, (f"\n{fmt_out}" if fmt_out else "").encode("utf-8") + prompt_b)
+                if b.get("weebo"):
+                    _fire_weebo(b["weebo"], default_wait=False)
+                _play_wav(_resolve_repo_file(b.get("sound")))
+                say_t0, say_dur = _fire_say(b)
             elif op == "weebo":
-                subprocess.run([py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(b.get("asset", "seal")), "-d", str(b.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, *(["--cue-sound", str(b["sound"])] if b.get("sound") else [])], env=x_env, check=False)
-            time.sleep(float(b.get("hold", 0.3)))
+                say_e = tts_map.get(str(b.get("say") or "").strip())
+                use_say_cue = bool(say_e and not b.get("sound"))
+                _fire_weebo(b, cue_wav=(str(say_e[0]) if use_say_cue else ""), default_wait=True)
+                if use_say_cue and not bool(b.get("wait", True)) and b.get("wait_say", True):
+                    say_t0, say_dur = time.monotonic(), float(say_e[1])
+                elif not use_say_cue:
+                    say_t0, say_dur = _fire_say(b)
+            elif op == "browser":
+                _play_wav(_resolve_repo_file(b.get("sound")))
+                say_t0, say_dur = _fire_say(b)
+                ytstage._run_prime_local_app(str(b.get("url") or b.get("app") or "/"), STUDIO_PORT, f"{STUDIO_DISPLAY}.0", bool(b.get("wait_deed", False)), int(b.get("timeout", 90)), False)
+            rem_voice = max(0.0, say_dur - (time.monotonic() - say_t0))
+            time.sleep(max(float(b.get("hold", 0.3)), rem_voice))
     finally:
+        for bp in bg_procs:
+            if bp.poll() is None:
+                bp.terminate()
         if fifo_fd is not None:
             os.close(fifo_fd)
         if alac_proc and alac_proc.poll() is None:
@@ -536,7 +591,7 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
 def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", watch: bool = False, dry_run: bool = False) -> int:
     raw_demo = (demo or "vim").strip()
     kind = raw_demo.lower()
-    is_beats = kind == "kittyhawk" or kind.endswith((".yaml", ".yml"))
+    is_beats = kind == "kittyhawk" or kind.endswith((".yaml", ".yml")) or (REPO_ROOT / "assets" / "trails" / f"{raw_demo}.yaml").is_file()
     if not is_beats and kind not in ("vim", "optics", "hello", "sandwich"):
         print("❌ Expected `studio shoot kittyhawk` (or `.yaml`), `vim`, `optics`, or `hello` (`sandwich`).", file=sys.stderr)
         return 2
@@ -556,6 +611,14 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         print(f"🎬 [DRY RUN] studio shoot {raw_demo} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | watch={watch} | slug={slug}")
         print(f"   • Choreography: {' '.join(d_argv)}")
         return run_studio_beats(raw_demo, dry_run=True) if is_beats else 0
+    if is_beats:
+        _, pre_b, pre_e = _load_beats_doc(raw_demo)
+        v_errs = [pre_e] if pre_e else _validate_studio_beats(pre_b)
+        if v_errs:
+            for ve in v_errs:
+                print(f"❌ [BEAD PREFLIGHT] {ve}", file=sys.stderr)
+            return 2
+        _precache_beat_tts(pre_b)
     cmd_up(quiet=True)
     if watch:
         cmd_monitor(enable=True)
