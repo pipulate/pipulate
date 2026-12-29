@@ -73,7 +73,10 @@ def load_demand_signals_brief(target_key, disabled=False):
         import markov as _markov
         brief = (_markov.build_editorial_demand_brief(target_spec=str(target_key or "1"), top_k=5) or "").strip()
         if brief:
-            print(f"📈 Demand manifold injected: {brief.count(chr(10)) + 1} lines ({len(brief):,} chars).")
+            b_lines = brief.splitlines()
+            print(f"📈 Demand manifold injected: {len(b_lines)} lines ({len(brief):,} chars).")
+            for hi in [ln.strip() for ln in b_lines if any(k in ln for k in ("[md-appetite", "[reader-hops", "[CRACK ", "[BRIDGE "))][:4]:
+                print(f"   ↳ {hi[:108]}")
             return brief
     except Exception as exc:
         print(f"ℹ️  Demand manifold unavailable (failing open): {exc}")
@@ -343,6 +346,8 @@ def print_headline_menu(instructions, target_key):
     if isinstance(crucible, dict) and crucible.get("rejected_plumbing_trap"):
         print(f"   ✓ Macro Thesis  : {crucible.get('opening_macro_thesis', '')}")
         print(f"   ✗ Rejected Trap : {crucible.get('rejected_plumbing_trap', '')}")
+        if crucible.get("veruca_salt_stranger_stake"):
+            print(f"   🎯 Stranger Stake: {crucible.get('veruca_salt_stranger_stake', '')}")
         if crucible.get("demand_signal_alignment"):
             print(f"   ⚡ Demand Match  : {crucible.get('demand_signal_alignment', '')}")
     print("-" * 72)
