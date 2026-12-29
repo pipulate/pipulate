@@ -340,6 +340,7 @@ class HoneyDB:
         self.backfill_agent_radar()
         self.migrate_wire_demand_v1()
         self.migrate_wire_demand_v2()
+        self.migrate_wire_demand_v3()
 
     def migrate_quest_and_installer_v1(self) -> None:
         """One-time idempotent P0.61 installer gate cleanup + 7d daily_quests backfill."""
@@ -769,8 +770,8 @@ class HoneyDB:
                     if cp in ("/robots.txt", "/favicon.ico"):
                         continue
                     ag_k, is_r = ua_map[int(uid)]
-                    rec = agg.setdefault((ag_k, "mikelev.in", cp), [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
-                    rec[0], rec[1], rec[2], rec[4] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r)
+                    rec = agg.setdefault((ag_k, "mikelev.in", cp), [d_s, d_s, 0, set(), is_r, 0])
+                    rec[0], rec[1], rec[2], rec[4], rec[5] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r), rec[5] + (int(cnt or 0) if self._is_markdown_fetch(p_v) else 0)
                     rec[3].add(d_s)
                 for d_s, dm_v, uid, p_v, cnt in cur.execute(f"SELECT ddl.date, d.value, ddl.ua_id, p.value, SUM(ddl.count) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id WHERE ddl.ua_id IN ({ph}) AND ddl.status BETWEEN 200 AND 299 AND d.value != 'mikelev.in' GROUP BY ddl.date, d.value, ddl.ua_id, p.value", chunk).fetchall():
                     dm_clean = (dm_v or "").strip().lower()
@@ -780,8 +781,8 @@ class HoneyDB:
                     if cp in ("/robots.txt", "/favicon.ico"):
                         continue
                     ag_k, is_r = ua_map[int(uid)]
-                    rec = agg.setdefault((ag_k, dm_clean, cp), [d_s, d_s, 0, set(), is_r, (p_v or "").split("?", 1)[0].lower().endswith(".md")])
-                    rec[0], rec[1], rec[2], rec[4] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r)
+                    rec = agg.setdefault((ag_k, dm_clean, cp), [d_s, d_s, 0, set(), is_r, 0])
+                    rec[0], rec[1], rec[2], rec[4], rec[5] = min(rec[0], d_s), max(rec[1], d_s), rec[2] + int(cnt or 0), max(rec[4], is_r), rec[5] + (int(cnt or 0) if self._is_markdown_fetch(p_v) else 0)
                     rec[3].add(d_s)
                 for d_s, uid, p_v, cnt in cur.execute(f"SELECT t.date, t.ua_id, p.value, SUM(t.count) FROM telemetry t JOIN paths p ON t.path_id = p.id JOIN ips i ON t.ip_id = i.id WHERE t.served_md = 1 AND t.ua_id IN ({ph}) AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY t.date, t.ua_id, p.value", chunk).fetchall():
                     cp = self._canonical_radar_path(p_v or "/")
@@ -789,9 +790,9 @@ class HoneyDB:
                         md_agg[(ua_map[int(uid)][0], cp)] = md_agg.get((ua_map[int(uid)][0], cp), 0) + int(cnt or 0)
             dom_ids = {dm: self._get_or_create_id("domains", dm) for dm in {k[1] for k in agg}}
             rows_out = []
-            for (ag_k, dm_s, cp), (f_s, l_s, tot, days_set, is_r, path_is_md) in agg.items():
+            for (ag_k, dm_s, cp), (f_s, l_s, tot, days_set, is_r, path_md_c) in agg.items():
                 pid = self._get_or_create_id("paths", cp)
-                md_c = max(md_agg.get((ag_k, cp), 0) if dm_s == "mikelev.in" else 0, tot if path_is_md else 0)
+                md_c = max(md_agg.get((ag_k, cp), 0) if dm_s == "mikelev.in" else 0, int(path_md_c))
                 rows_out.append((ag_k, dom_ids[dm_s], pid, f_s, l_s, tot, min(tot, md_c), len(days_set), is_r))
             conn.executemany("INSERT OR REPLACE INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_out)
             conn.commit()
@@ -1220,14 +1221,49 @@ class HoneyDB:
         if commit:
             conn.commit()
 
+    def _load_or_mint_actor_salt(self, d_str: str) -> bytes:
+        """Load or atomically mint today's 16-byte BLAKE2s salt in volatile /dev/shm (0600, max 2 days)."""
+        cache = getattr(self, "_actor_salts", None)
+        if cache is None:
+            cache = self._actor_salts = {}
+        if d_str in cache:
+            return cache[d_str]
+        import os
+        shm_dir = Path(os.environ.get("HONEYBOT_SALT_DIR", "/dev/shm"))
+        salt_p = shm_dir / f"honeybot_actor_salt_{os.getuid()}.json"
+        salts: dict[str, str] = {}
+        if shm_dir.is_dir():
+            try:
+                raw = json.loads(salt_p.read_text(encoding="utf-8")) if salt_p.is_file() else {}
+                if isinstance(raw, dict):
+                    salts = {str(k): str(v).lower() for k, v in raw.items() if isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F]{32}", v)}
+            except Exception:
+                salts = {}
+            if d_str in salts:
+                sb = bytes.fromhex(salts[d_str])
+                cache[d_str] = sb
+                return sb
+        sb = secrets.token_bytes(16)
+        salts[d_str] = sb.hex()
+        kept = dict(sorted(salts.items())[-2:])
+        if shm_dir.is_dir():
+            tmp_p = shm_dir / f".honeybot_actor_salt_{os.getuid()}.{os.getpid()}.tmp"
+            try:
+                fd = os.open(str(tmp_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(kept, fh)
+                os.replace(str(tmp_p), str(salt_p))
+            except OSError:
+                tmp_p.unlink(missing_ok=True)
+        self._actor_salts = {k: (sb if k == d_str else bytes.fromhex(v)) for k, v in kept.items()}
+        return sb
+
     def _ephemeral_actor_tag(self, ip_str: str, date_str: str | None = None) -> str:
         """Return an 8-hex RAM-salted BLAKE2s tag that rotates at midnight (zero stored PII)."""
         s, d_str = str(ip_str or "").strip(), date_str or datetime.date.today().isoformat()
         if not s or s.startswith(("127.", "10.", "192.168.")):
             return ""
-        if getattr(self, "_actor_salt_date", None) != d_str or not getattr(self, "_actor_salt", b""):
-            self._actor_salt, self._actor_salt_date = secrets.token_bytes(16), d_str
-        return hashlib.blake2s(f"{d_str}:{s}".encode("utf-8"), key=self._actor_salt, digest_size=4).hexdigest()
+        return hashlib.blake2s(f"{d_str}:{s}".encode("utf-8"), key=self._load_or_mint_actor_salt(d_str), digest_size=4).hexdigest()
 
     def _upsert_daily_quest(self, d_str: str, atag: str, event: str, dim: str, eff_ts: int, new_page: int) -> None:
         conn, is_ref = self.get_conn(), event.startswith("ref:")
@@ -1390,6 +1426,7 @@ class HoneyDB:
             queries = (
                 "INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT 'ids_pirate', CASE WHEN status = 418 THEN '418' ELSE CAST(status / 100 AS TEXT) || 'xx' END, date, SUM(count), COUNT(DISTINCT ip_id) FROM pirate_logs GROUP BY 1, 2, 3",
                 "INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT 'md_negotiated', 'mikelev.in', t.date, SUM(t.count), COUNT(DISTINCT t.ip_id) FROM telemetry t JOIN ips i ON t.ip_id = i.id WHERE t.served_md = 1 AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY t.date",
+                f"INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT 'md_negotiated', d.value, ddl.date, SUM(ddl.count), COUNT(DISTINCT ddl.ua_id) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id WHERE ddl.status BETWEEN 200 AND 299 AND d.value != 'mikelev.in' AND d.value IN ({','.join(repr(s) for s in sorted(INTERNAL_DOMAINS))}) AND (lower(p.value) LIKE '%.md%' OR lower(p.value) LIKE '%src=content_neg%' OR lower(p.value) LIKE '%src=llms.txt%' OR lower(p.value) LIKE '%src=link+rel%') GROUP BY d.value, ddl.date",
                 "INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT CASE WHEN p.value IN ('/brain.zip', '/book.zip') THEN 'archive_dl' ELSE 'social_out' END, CASE WHEN p.value IN ('/brain.zip', '/book.zip') THEN ltrim(p.value, '/') WHEN p.value IN ('/discord', '/discord/') OR p.value LIKE '/discord?%' THEN 'discord' WHEN p.value IN ('/live', '/live/') OR p.value LIKE '/live?%' THEN 'live' ELSE substr(p.value, 5) END, l.date, SUM(l.count), COUNT(DISTINCT l.ip_id) FROM daily_logs l JOIN paths p ON l.path_id = p.id JOIN ips i ON l.ip_id = i.id WHERE ((p.value IN ('/brain.zip', '/book.zip') AND l.status BETWEEN 200 AND 299) OR ((p.value IN ('/discord', '/discord/', '/live', '/live/') OR p.value LIKE '/discord?%' OR p.value LIKE '/live?%' OR p.value LIKE '/go/%') AND l.status BETWEEN 200 AND 399)) AND i.value NOT LIKE '127.%' AND i.value NOT LIKE '10.%' AND i.value NOT LIKE '192.168.%' GROUP BY 1, 2, 3",
                 f"INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT 'curl_airlock', d.value, ddl.date, SUM(ddl.count), COUNT(DISTINCT ddl.ua_id) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id JOIN user_agents ua ON ddl.ua_id = ua.id WHERE ddl.status BETWEEN 200 AND 299 AND d.value IN ({','.join(repr(s) for s in sorted(INTERNAL_DOMAINS))}) AND p.value IN ('/', '/install.sh') AND (ua.value LIKE 'curl/%' OR ua.value LIKE 'Wget/%') GROUP BY d.value, ddl.date",
                 f"INSERT OR REPLACE INTO daily_metrics (metric, dim, day, count, unique_ips) SELECT 'curl_exec', d.value, ddl.date, SUM(ddl.count), COUNT(DISTINCT ddl.ua_id) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id JOIN user_agents ua ON ddl.ua_id = ua.id WHERE ddl.status BETWEEN 200 AND 299 AND d.value IN ({','.join(repr(s) for s in sorted(INTERNAL_DOMAINS))}) AND (ua.value LIKE 'sunpug-installer/%' OR (p.value = '/key.rot' AND (ua.value LIKE 'curl/%' OR ua.value LIKE 'Wget/%'))) GROUP BY d.value, ddl.date",
@@ -1585,6 +1622,43 @@ class HoneyDB:
             conn.execute("DELETE FROM daily_transitions WHERE to_state LIKE 'tip:%'")
             conn.commit()
             self.increment_counter("wire_demand_v2", 1)
+        except Exception:
+            pass
+
+    def migrate_wire_demand_v3(self) -> None:
+        """One-time idempotent backfill of non-mikelev.in INTERNAL_DOMAINS Markdown metrics & agent_radar rows."""
+        try:
+            if self.get_counter("wire_demand_v3") >= 1:
+                return
+            conn, cur = self.get_conn(), self.get_conn().cursor()
+            ua_rows = {int(uid): str(uval or "") for uid, uval in cur.execute("SELECT id, value FROM user_agents").fetchall()}
+            md_day: dict[tuple[str, str, str], list] = {}
+            ar_agg: dict[tuple[str, str, str], list] = {}
+            q_ddl = "SELECT ddl.date, d.value, ddl.ua_id, p.value, SUM(ddl.count) FROM domain_daily_logs ddl JOIN domains d ON ddl.domain_id = d.id JOIN paths p ON ddl.path_id = p.id WHERE ddl.status BETWEEN 200 AND 299 AND lower(d.value) != 'mikelev.in' GROUP BY ddl.date, d.value, ddl.ua_id, p.value"
+            for d_s, dm_v, uid, p_v, cnt in cur.execute(q_ddl).fetchall():
+                dm_c = (dm_v or "").strip().lower().rstrip(".").removeprefix("www.")
+                if dm_c not in INTERNAL_DOMAINS or dm_c == "mikelev.in" or not self._is_markdown_fetch(p_v) or _STATIC_SUBRESOURCE_RE.search(p_v or "") or _PIRATE_TARGET_RE.search(p_v or ""):
+                    continue
+                u_s, c_i = ua_rows.get(int(uid), ""), int(cnt or 0)
+                if c_i <= 0:
+                    continue
+                is_hum = self.is_likely_human_ua(u_s)
+                slot = md_day.setdefault(("stealth_md" if is_hum else "md_negotiated", dm_c, str(d_s)), [0, set()])
+                slot[0] += c_i
+                slot[1].add(int(uid))
+                cp = self._canonical_radar_path(p_v or "/")
+                ag_info = ("stealth-browser-md", 0) if is_hum else self._classify_radar_agent(u_s)
+                if ag_info is not None and cp not in ("/robots.txt", "/favicon.ico"):
+                    rec = ar_agg.setdefault((ag_info[0], dm_c, cp), [str(d_s), str(d_s), 0, set(), int(ag_info[1])])
+                    rec[0], rec[1], rec[2], rec[4] = min(rec[0], str(d_s)), max(rec[1], str(d_s)), rec[2] + c_i, max(rec[4], int(ag_info[1]))
+                    rec[3].add(str(d_s))
+            for (m_name, dm_c, d_s), (tot_n, u_set) in md_day.items():
+                cur.execute("INSERT INTO daily_metrics (metric, dim, day, count, unique_ips) VALUES (?, ?, ?, ?, ?) ON CONFLICT(metric, dim, day) DO UPDATE SET count = MAX(daily_metrics.count, excluded.count), unique_ips = MAX(daily_metrics.unique_ips, excluded.unique_ips)", (m_name, dm_c, d_s, int(tot_n), len(u_set)))
+            for (ag_k, dm_c, cp), (f_s, l_s, tot_n, d_set, is_r) in ar_agg.items():
+                dom_i, pid_i = self._get_or_create_id("domains", dm_c), self._get_or_create_id("paths", cp)
+                cur.execute("INSERT INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_key, domain_id, path_id) DO UPDATE SET first_seen = MIN(agent_radar.first_seen, excluded.first_seen), last_seen = MAX(agent_radar.last_seen, excluded.last_seen), total_count = MAX(agent_radar.total_count, excluded.total_count), md_count = MAX(agent_radar.md_count, excluded.md_count), active_days = MAX(agent_radar.active_days, excluded.active_days), is_rag = MAX(agent_radar.is_rag, excluded.is_rag)", (ag_k, dom_i, pid_i, f_s, l_s, int(tot_n), int(tot_n), len(d_set), int(is_r)))
+            conn.commit()
+            self.increment_counter("wire_demand_v3", 1)
         except Exception:
             pass
 
