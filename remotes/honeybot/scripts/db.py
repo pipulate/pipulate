@@ -36,7 +36,10 @@ _PIRATE_TARGET_RE = re.compile(
 )
 DOOR_STAMP_TO_DOMAIN = {"pipulate": "pipulate.com", "npvg": "npvg.org", "qamy": "qamy.ai", "sunpug": "sunpug.io", "levinix": "levinix.org", "guerillatech": "guerillatech.com", "rfc9110": "rfc9110.org", "rfc9111": "rfc9111.io"}
 _INSTALLER_UA_RE = re.compile(r"^sunpug-installer/[\d.]+\s*(?:\(([a-z0-9_.-]+)\))?", re.IGNORECASE)
-_NON_PAGE_PULSE_RE = re.compile(r"(?:^/(?:feed\.xml|robots\.txt|llms\.txt|manifest\.txt|key\.rot)(?:$|\?)|\.(?:xml|json|txt|zip|sh|rot)(?:$|\?))", re.IGNORECASE)
+_NON_PAGE_PULSE_RE = re.compile(r"(?:^/(?:feed\.xml|robots\.txt|llms\.txt|manifest\.txt|key\.rot)(?:$|\?)|\.(?:xml|json|txt|md|markdown|zip|sh|rot)(?:$|\?))", re.IGNORECASE)
+_MD_SRC_DYE_RE = re.compile(r"(?:^|[?&])src=(?:llms\.txt|link\+rel|link%2Brel|content_neg)(?:&|$)", re.IGNORECASE)
+_POST_DIM_SLUG_RE = re.compile(r"(?:^|/)(?:futureproof|briefs)/([a-z0-9][a-z0-9_-]{3,95})(?:/|$)", re.IGNORECASE)
+_TIP_PROV_QUERY_RE = re.compile(r"(?:^|[?&])(?:src|tag|utm_source)=[A-Za-z0-9_+-]+", re.IGNORECASE)
 
 
 def _is_internal_or_invalid_host(host: str) -> bool:
@@ -654,14 +657,14 @@ class HoneyDB:
 
         # 7. Handle Normalized External Referrer Sidecar (Compound-Key Radar & Daily N/P Ledger)
         _door_base = (path or "").split("?", 1)[0].rstrip("/")
-        if not is_pirate and (200 <= int(status) < 300 or (int(status) in (301, 302, 307, 308) and _door_base in ("/live", "/discord"))) and not _STATIC_SUBRESOURCE_RE.search(path or ""):
+        if not is_pirate and (200 <= int(status) < 300 or (int(status) in (301, 302, 307, 308) and (_door_base in ("/live", "/discord", "/tip") or _door_base.startswith("/tip/")))) and not _STATIC_SUBRESOURCE_RE.search(path or ""):
             norm_ref = normalize_external_referrer(referrer, path or "")
             if norm_ref is not None:
                 canon_ref, ref_host = norm_ref
                 ref_apex = extract_registered_domain(ref_host)
                 dom_id_r = self._get_or_create_id("domains", (host or "mikelev.in").lower().strip())
                 r_pid = self._get_or_create_id("paths", path.split("?", 1)[0]) if "?" in (path or "") else path_id
-                is_hum = 1 if self.is_likely_human_ua(ua) else 0
+                is_hum = 1 if (self.is_likely_human_ua(ua) and not self._is_markdown_fetch(path, served_md)) else 0
                 if getattr(self, "_ip_gate_date", None) != date_str:
                     conn.execute("DELETE FROM referrer_daily_ip_gate WHERE date < ?", (date_str,))
                     self._ip_gate_date = date_str
@@ -673,13 +676,14 @@ class HoneyDB:
 
         # 8. Handle Orthogonal AI/Bot Agent Compound-Key Radar (Referer-less Ingestion & Live-RAG)
         if not is_pirate and 200 <= int(status) < 300 and not str(ip or "").startswith(("127.", "10.", "192.168.")) and not _STATIC_SUBRESOURCE_RE.search(path or "") and not _PIRATE_TARGET_RE.search(path or ""):
-            ag_info = self._classify_radar_agent(ua)
+            is_md_req = self._is_markdown_fetch(path, served_md)
+            ag_info = self._classify_radar_agent(ua) or (("stealth-browser-md", 0) if (is_md_req and self.is_likely_human_ua(ua)) else None)
             ag_path = self._canonical_radar_path(path or "/")
             if ag_info is not None and ag_path not in ("/robots.txt", "/favicon.ico"):
                 ag_key, is_rag = ag_info
                 dom_id_a = self._get_or_create_id("domains", (host or "mikelev.in").lower().strip())
                 a_pid = self._get_or_create_id("paths", ag_path)
-                md_inc = 1 if str(served_md) == "1" or (path or "").split("?", 1)[0].lower().endswith(".md") else 0
+                md_inc = 1 if is_md_req else 0
                 conn.execute(
                     "INSERT INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?) "
                     "ON CONFLICT(agent_key, domain_id, path_id) DO UPDATE SET total_count = agent_radar.total_count + 1, md_count = agent_radar.md_count + excluded.md_count, "
@@ -688,7 +692,7 @@ class HoneyDB:
                     (ag_key, dom_id_a, a_pid, date_str, date_str, md_inc, is_rag),
                 )
 
-        self._record_request_funnel_metrics(date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=ip_id, ts=ts)
+        self._record_request_funnel_metrics(date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=ip_id, ts=ts, accept=accept)
         conn.commit()
         if ua and ("Googlebot" in ua or "bingbot" in ua.lower() or "Applebot" in ua):
             self.verify_fcrdns_ip(ip, ua)
@@ -1226,8 +1230,8 @@ class HoneyDB:
     def _upsert_daily_quest(self, d_str: str, atag: str, event: str, dim: str, eff_ts: int, new_page: int) -> None:
         conn, is_ref = self.get_conn(), event.startswith("ref:")
         ref_ap = event[4:] if is_ref else ""
-        ring = 3 if (event == "curl:exec" or event.startswith("social:")) else (2 if (event in ("curl:airlock", "md:rfc9110") or event.startswith(("dl:", "yt_cmd:"))) else 1)
-        badge = "exec" if event == "curl:exec" else ("discord" if event == "social:discord" else ("live" if event == "social:live" else ("out" if event.startswith("social:") else ("zip" if event.startswith("dl:") else ("airlock" if event == "curl:airlock" else ("md" if event == "md:rfc9110" else ("steer" if event.startswith("yt_cmd:") else ("chat" if event == "yt_chat" else ""))))))))
+        ring = 3 if (event == "curl:exec" or event.startswith(("social:", "tip:"))) else (2 if (event in ("curl:airlock", "md:rfc9110") or event.startswith(("dl:", "yt_cmd:"))) else 1)
+        badge = "tip" if event.startswith("tip:") else ("exec" if event == "curl:exec" else ("discord" if event == "social:discord" else ("live" if event == "social:live" else ("out" if event.startswith("social:") else ("zip" if event.startswith("dl:") else ("airlock" if event == "curl:airlock" else ("md" if event == "md:rfc9110" else ("steer" if event.startswith("yt_cmd:") else ("chat" if event == "yt_chat" else "")))))))))
         row = conn.execute("SELECT entry_ref, first_dim, max_ring, steps, pages, flags FROM daily_quests WHERE day = ? AND actor_tag = ?", (d_str, atag)).fetchone()
         if row is None:
             conn.execute("INSERT INTO daily_quests (day, actor_tag, entry_ref, first_dim, last_dim, max_ring, steps, pages, flags, first_ts, last_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (d_str, atag, ref_ap, dim, dim, ring, 0 if is_ref else 1, new_page, badge, eff_ts, eff_ts))
@@ -1258,6 +1262,15 @@ class HoneyDB:
                 self.record_daily_transition(prev[0], event, 1, d_str, commit=False)
             elif prev and event == "visit:human" and new_pg:
                 self.record_daily_transition("visit:human", "quest:deep_read", 1, d_str, commit=False)
+            q_pgs = int((conn.execute("SELECT pages FROM daily_quests WHERE day = ? AND actor_tag = ?", (d_str, atag)).fetchone() or [0])[0] or 0)
+            if q_pgs < 12:
+                pv = conn.execute("SELECT dim FROM pulse_events WHERE actor_tag = ? AND ts BETWEEN ? AND ? AND event = 'visit:human' ORDER BY ts DESC, id DESC LIMIT 1", (atag, eff_ts - 86400, eff_ts)).fetchone()
+                p_slug, c_slug = (self._extract_post_slug(pv[0]) if pv else ""), (self._extract_post_slug(dim_s) if (event == "visit:human" and new_pg) else "")
+                if p_slug and c_slug and p_slug != c_slug:
+                    self.record_daily_transition(f"post:{p_slug}", f"post:{c_slug}", 1, d_str, commit=False)
+                elif p_slug and (event in ("curl:airlock", "curl:exec") or event.startswith(("dl:", "social:", "tip:"))):
+                    if not conn.execute("SELECT 1 FROM pulse_events WHERE actor_tag = ? AND ts BETWEEN ? AND ? AND event = ? LIMIT 1", (atag, eff_ts - 86400, eff_ts, event)).fetchone():
+                        self.record_daily_transition(f"post:{p_slug}", event, 1, d_str, commit=False)
         cur = conn.execute("INSERT INTO pulse_events (ts, surface, event, dim, actor_tag) VALUES (?, ?, ?, ?, ?)", (eff_ts, str(surface), str(event), dim_s, atag))
         if atag:
             self._upsert_daily_quest(d_str, atag, str(event), dim_s, eff_ts, new_pg)
@@ -1270,7 +1283,7 @@ class HoneyDB:
             conn.commit()
         return int(cur.lastrowid or 0)
 
-    def _record_request_funnel_metrics(self, date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=None, ts=None) -> None:
+    def _record_request_funnel_metrics(self, date_str, ip, ua, path, status, referrer, served_md, host, is_pirate, ip_id=None, ts=None, accept=None) -> None:
         """Update daily_metrics (N + P), pulse_events, and daily_transitions inside log_request."""
         ip_s = str(ip or "")
         if ip_s.startswith(("127.", "10.", "192.168.")):
@@ -1305,6 +1318,18 @@ class HoneyDB:
                 _rm("paid_click", f"{ap or 'direct'}:{slug}"[:40])
             _pulse("web", f"social:{slug}", dom)
             return
+        if 200 <= st < 400 and (door_p == "/tip" or clean_p.startswith("/tip/")):
+            sku = self._verified_tip_sku(date_str, ip_s, ua_s, raw_p, clean_p, referrer, accept, atag)
+            if not sku:
+                return
+            norm_ref = normalize_external_referrer(referrer, raw_p)
+            ap = extract_registered_domain(norm_ref[1]) if norm_ref is not None else ""
+            if ap:
+                _pulse("social" if ap in SOCIAL_PLATFORMS else "ref", f"ref:{ap}", f"{dom}{door_p}"[:110])
+            self.record_daily_transition(f"ref:{ap}" if ap in SOCIAL_PLATFORMS else f"visit:{dom}", f"tip:{sku}", 1, date_str, commit=False)
+            _rm("tip_click", sku)
+            _pulse("web", f"tip:{sku}", dom)
+            return
         if not (200 <= st < 300):
             return
         dom, is_scanner = dom.split(":", 1)[0], any(b in ua_low for b in ("qlyzebot", "oszironman", "google-safety", "censys", "zgrab", "nuclei", "masscan", "bot", "spider", "crawler"))
@@ -1330,15 +1355,19 @@ class HoneyDB:
             return
         if _STATIC_SUBRESOURCE_RE.search(raw_p):
             return
+        is_md_req = self._is_markdown_fetch(raw_p, served_md)
         if str(served_md) == "1":
             _rm("md_negotiated", dom)
-            if not is_scanner:
+            if not is_scanner and not self.is_likely_human_ua(ua_s):
                 _pulse("rag" if "user" in ua_low else ("cli" if self._CLI_PIPE_UA_RE.search(ua_s) else "web"), "md:rfc9110", f"{dom}{clean_p}"[:110])
         if self.is_likely_human_ua(ua_s):
+            if is_md_req:
+                _rm("stealth_md", dom)
+                return
             _rm("human_visit", dom)
             norm_ref = normalize_external_referrer(referrer, raw_p)
             ap = extract_registered_domain(norm_ref[1]) if norm_ref is not None else ""
-            is_page = str(served_md) != "1" and not _NON_PAGE_PULSE_RE.search(raw_p)
+            is_page = not _NON_PAGE_PULSE_RE.search(raw_p)
             if ap and is_page:
                 _pulse("social" if ap in SOCIAL_PLATFORMS else "ref", f"ref:{ap}", f"{dom}{clean_p}"[:110])
             if is_page:
@@ -1394,7 +1423,7 @@ class HoneyDB:
         rows = self.get_conn().execute("SELECT id, ts, surface, event, dim, actor_tag FROM pulse_events WHERE ts >= COALESCE((SELECT MAX(ts) FROM pulse_events), 0) - ? ORDER BY ts ASC, id ASC", (horizon,)).fetchall()
         ev_cnt = Counter(r[3] for r in rows)
         def _ring(ev: str) -> int:
-            return 3 if (ev == "curl:exec" or ev.startswith("social:")) else (2 if (ev in ("curl:airlock", "md:rfc9110") or ev.startswith(("dl:", "yt_cmd:"))) else 1)
+            return 3 if (ev == "curl:exec" or ev.startswith(("social:", "tip:"))) else (2 if (ev in ("curl:airlock", "md:rfc9110") or ev.startswith(("dl:", "yt_cmd:"))) else 1)
         def _pack(kind: str, grp: list, tag: str, bonus: float, scored_evs) -> dict:
             t0 = grp[0][1]
             rings = sorted({_ring(r[3]) for r in grp})
@@ -1433,6 +1462,46 @@ class HoneyDB:
                         bundles.append(_pack("side_quest", seg, tg, 1.5, [act_seg[-1][3]]))
                     seg = [r] if r is not None else []
         return sorted(bundles, key=lambda b: (b["bits"], b["ts"]), reverse=True)[: max(1, int(limit))]
+
+    @staticmethod
+    def _is_markdown_fetch(raw_path: str | None, served_md=None) -> bool:
+        p_str = str(raw_path or "")
+        return str(served_md) == "1" or p_str.split("?", 1)[0].lower().endswith((".md", ".markdown")) or bool(_MD_SRC_DYE_RE.search(p_str))
+
+    @staticmethod
+    def _extract_post_slug(dim_str: str | None) -> str:
+        clean = str(dim_str or "").split("?", 1)[0].split("#", 1)[0].strip()
+        if not clean or clean.lower().endswith((".md", ".markdown")):
+            return ""
+        m = _POST_DIM_SLUG_RE.search(clean)
+        return m.group(1).lower() if m else ""
+
+    def _verified_tip_sku(self, date_str: str, ip_s: str, ua_s: str, raw_p: str, clean_p: str, referrer, accept, atag: str) -> str:
+        if not self.is_likely_human_ua(ua_s) or "text/markdown" in str(accept or "").lower() or self._is_markdown_fetch(raw_p, "0"):
+            return ""
+        door_p = clean_p.rstrip("/") or "/"
+        sku = "coin" if door_p == "/tip" else (clean_p[5:].strip("/").split("/", 1)[0] or "coin").lower()[:40]
+        if getattr(self, "_tip_subnet_day", None) != date_str:
+            self._tip_subnet_day, self._tip_subnet_skus = date_str, {}
+        if sku.isdigit():
+            net_k = ".".join(ip_s.split(".")[:2]) if ip_s.count(".") == 3 else ip_s[:19]
+            seen_s = self._tip_subnet_skus.setdefault(net_k, set())
+            seen_s.add(sku)
+            if len(seen_s) >= 2:
+                return ""
+            has_prov = bool(_TIP_PROV_QUERY_RE.search(raw_p) or "/patronage" in str(referrer or "").lower() or normalize_external_referrer(referrer, raw_p) is not None)
+            if not has_prov and Path("/tmp/honeybot_stage.json").is_file():
+                try:
+                    st_id = str((json.loads(Path("/tmp/honeybot_stage.json").read_text("utf-8")) or {}).get("article_id") or "")
+                    has_prov = st_id.lstrip("#").split()[0] == sku
+                except Exception:
+                    pass
+            if not has_prov and atag:
+                q_row = self.get_conn().execute("SELECT entry_ref, pages FROM daily_quests WHERE day = ? AND actor_tag = ?", (date_str, atag)).fetchone()
+                has_prov = bool(q_row and q_row[0] and int(q_row[1] or 0) <= 12)
+            if not has_prov:
+                return ""
+        return sku
 
 # Global Instance
 db = HoneyDB()
