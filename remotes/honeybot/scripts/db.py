@@ -341,6 +341,7 @@ class HoneyDB:
         self.migrate_wire_demand_v1()
         self.migrate_wire_demand_v2()
         self.migrate_wire_demand_v3()
+        self.migrate_www_internal_doors_v1()
 
     def migrate_quest_and_installer_v1(self) -> None:
         """One-time idempotent P0.61 installer gate cleanup + 7d daily_quests backfill."""
@@ -595,6 +596,8 @@ class HoneyDB:
         """
         if not date_str:
             date_str = (datetime.date.fromtimestamp(int(ts)) if ts is not None else datetime.date.today()).isoformat()
+        if host is not None:
+            host = self._canonical_host(host) or None
 
         # 1. Resolve IDs (The Normalization)
         ip_id = self._get_or_create_id('ips', ip)
@@ -1659,6 +1662,45 @@ class HoneyDB:
                 cur.execute("INSERT INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_key, domain_id, path_id) DO UPDATE SET first_seen = MIN(agent_radar.first_seen, excluded.first_seen), last_seen = MAX(agent_radar.last_seen, excluded.last_seen), total_count = MAX(agent_radar.total_count, excluded.total_count), md_count = MAX(agent_radar.md_count, excluded.md_count), active_days = MAX(agent_radar.active_days, excluded.active_days), is_rag = MAX(agent_radar.is_rag, excluded.is_rag)", (ag_k, dom_i, pid_i, f_s, l_s, int(tot_n), int(tot_n), len(d_set), int(is_r)))
             conn.commit()
             self.increment_counter("wire_demand_v3", 1)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _canonical_host(host: str | None) -> str:
+        """Normalize Nginx $host by stripping port, trailing dot, and leading www."""
+        return (host or "").strip().lower().split(":", 1)[0].rstrip(".").removeprefix("www.")
+
+    def migrate_www_internal_doors_v1(self) -> None:
+        """One-time idempotent fold of www.<internal_door> rows into their canonical apex across sidecars."""
+        try:
+            if self.get_counter("www_doors_v1") >= 1:
+                return
+            conn, cur = self.get_conn(), self.get_conn().cursor()
+            aliases = [(int(did), canon) for did, val in cur.execute("SELECT id, value FROM domains").fetchall() for canon in (self._canonical_host(val),) if canon in INTERNAL_DOMAINS and str(val) != canon]
+            for src_id, canon in aliases:
+                dst_id = self._get_or_create_id("domains", canon)
+                if not dst_id or int(dst_id) == src_id:
+                    continue
+                cur.execute("INSERT INTO domain_daily_logs (date, domain_id, path_id, ua_id, status, count, last_updated) SELECT date, ?, path_id, ua_id, status, count, last_updated FROM domain_daily_logs WHERE domain_id = ? ON CONFLICT(date, domain_id, path_id, ua_id, status) DO UPDATE SET count = domain_daily_logs.count + excluded.count", (dst_id, src_id))
+                cur.execute("DELETE FROM domain_daily_logs WHERE domain_id = ?", (src_id,))
+                cur.execute("INSERT INTO pirate_logs (date, ip_id, ua_id, path_id, domain_id, status, count, last_updated) SELECT date, ip_id, ua_id, path_id, ?, status, count, last_updated FROM pirate_logs WHERE domain_id = ? ON CONFLICT(date, ip_id, ua_id, path_id, domain_id, status) DO UPDATE SET count = pirate_logs.count + excluded.count", (dst_id, src_id))
+                cur.execute("DELETE FROM pirate_logs WHERE domain_id = ?", (src_id,))
+                cur.execute("INSERT INTO referrer_radar (ref_apex, domain_id, path_id, first_referrer, last_referrer, first_seen, last_seen, total_count, human_count, bot_count) SELECT ref_apex, ?, path_id, first_referrer, last_referrer, first_seen, last_seen, total_count, human_count, bot_count FROM referrer_radar WHERE domain_id = ? ON CONFLICT(ref_apex, domain_id, path_id) DO UPDATE SET first_seen = MIN(referrer_radar.first_seen, excluded.first_seen), last_seen = MAX(referrer_radar.last_seen, excluded.last_seen), total_count = referrer_radar.total_count + excluded.total_count, human_count = referrer_radar.human_count + excluded.human_count, bot_count = referrer_radar.bot_count + excluded.bot_count", (dst_id, src_id))
+                cur.execute("DELETE FROM referrer_radar WHERE domain_id = ?", (src_id,))
+                cur.execute("INSERT INTO referrer_daily_logs (date, ref_apex, domain_id, path_id, sample_referrer, count, human_count, bot_count, unique_ips, last_updated) SELECT date, ref_apex, ?, path_id, sample_referrer, count, human_count, bot_count, unique_ips, last_updated FROM referrer_daily_logs WHERE domain_id = ? ON CONFLICT(date, ref_apex, domain_id, path_id) DO UPDATE SET count = referrer_daily_logs.count + excluded.count, human_count = referrer_daily_logs.human_count + excluded.human_count, bot_count = referrer_daily_logs.bot_count + excluded.bot_count, unique_ips = referrer_daily_logs.unique_ips + excluded.unique_ips", (dst_id, src_id))
+                cur.execute("DELETE FROM referrer_daily_logs WHERE domain_id = ?", (src_id,))
+                cur.execute("INSERT OR IGNORE INTO referrer_daily_ip_gate (date, ref_apex, domain_id, path_id, ip_id) SELECT date, ref_apex, ?, path_id, ip_id FROM referrer_daily_ip_gate WHERE domain_id = ?", (dst_id, src_id))
+                cur.execute("DELETE FROM referrer_daily_ip_gate WHERE domain_id = ?", (src_id,))
+                cur.execute("INSERT INTO agent_radar (agent_key, domain_id, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag) SELECT agent_key, ?, path_id, first_seen, last_seen, total_count, md_count, active_days, is_rag FROM agent_radar WHERE domain_id = ? ON CONFLICT(agent_key, domain_id, path_id) DO UPDATE SET first_seen = MIN(agent_radar.first_seen, excluded.first_seen), last_seen = MAX(agent_radar.last_seen, excluded.last_seen), total_count = agent_radar.total_count + excluded.total_count, md_count = agent_radar.md_count + excluded.md_count, active_days = MAX(agent_radar.active_days, excluded.active_days), is_rag = MAX(agent_radar.is_rag, excluded.is_rag)", (dst_id, src_id))
+                cur.execute("DELETE FROM agent_radar WHERE domain_id = ?", (src_id,))
+                cur.execute("DELETE FROM domains WHERE id = ?", (src_id,))
+            for m_v, dm_v, dy_v, c_v, u_v in cur.execute("SELECT metric, dim, day, count, unique_ips FROM daily_metrics WHERE lower(dim) LIKE 'www.%'").fetchall():
+                cn = self._canonical_host(dm_v)
+                if cn in INTERNAL_DOMAINS and cn != dm_v:
+                    cur.execute("INSERT INTO daily_metrics (metric, dim, day, count, unique_ips) VALUES (?, ?, ?, ?, ?) ON CONFLICT(metric, dim, day) DO UPDATE SET count = daily_metrics.count + excluded.count, unique_ips = daily_metrics.unique_ips + excluded.unique_ips", (m_v, cn, dy_v, int(c_v or 0), int(u_v or 0)))
+                    cur.execute("DELETE FROM daily_metrics WHERE metric = ? AND dim = ? AND day = ?", (m_v, dm_v, dy_v))
+            conn.commit()
+            self.increment_counter("www_doors_v1", 1)
         except Exception:
             pass
 
