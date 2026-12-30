@@ -155,3 +155,8 @@ scripts/markov.py
 remotes/honeybot/scripts/logs.py
 remotes/honeybot/scripts/db.py
 
+# Thinking through ricocheting cascading chain reaction inducing messaging
+remotes/honeybot/scripts/forest.py
+remotes/honeybot/scripts/stream.py
+assets/prompts/brain_start_here.md
+
