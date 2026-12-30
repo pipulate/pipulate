@@ -3052,8 +3052,75 @@ def format_compile_pulse_line(article_count: int, recent_7d: int, pulse: Optiona
     )
 
 
+def _spark14_and_slope(seq: List[int]) -> Tuple[str, float]:
+    """Render a 14-day UTF-8 block sparkline and OLS daily slope from a numeric list."""
+    raw = [max(0, int(x or 0)) for x in (seq or [])][-14:]
+    vals = ([0] * max(0, 14 - len(raw)) + raw) if raw else [0] * 14
+    hi = max(vals, default=0)
+    spark = "".join("▁" if v <= 0 else _ARCHIVE_SPARK_GLYPHS[min(7, max(1, int(round((v / hi) * 7))))] for v in vals) if hi > 0 else ("▁" * 14)
+    n_r, xm = len(vals), (len(vals) - 1) / 2.0
+    ym, denom = (sum(vals) / n_r if n_r else 0.0), sum((i - xm) ** 2 for i in range(n_r))
+    slope = (sum((i - xm) * (vals[i] - ym) for i in range(n_r)) / denom) if denom > 0 else 0.0
+    return spark, round(slope, 1)
+
+
+def load_demand_pulse_snapshot(config_dir: Optional[Path] = None) -> Dict[str, object]:
+    """Read local GSC v1, Honeybot referral, and Markov compass caches in <2ms (zero network I/O)."""
+    cdir = Path(config_dir) if config_dir else CONFIG_DIR
+    out: Dict[str, object] = {}
+    for key, fname in (("gsc", "gsc_portal_cache.json"), ("ref", "honeybot_referrals_cache.json"), ("mkv", "markov_compass_cache.json")):
+        fp = cdir / fname
+        try:
+            loaded = json.loads(fp.read_text(encoding="utf-8")) if fp.is_file() else {}
+            out[key] = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            out[key] = {}
+    return out
+
+
+def format_demand_pulse_line(snap: Optional[Dict[str, object]] = None) -> str:
+    """Format the 1-line visual Demand Pulse sparkline gauge synced to markov.py telemetry."""
+    s = snap if isinstance(snap, dict) else {}
+    gsc = s.get("gsc") if isinstance(s.get("gsc"), dict) else {}
+    ref = s.get("ref") if isinstance(s.get("ref"), dict) else {}
+    mkv = s.get("mkv") if isinstance(s.get("mkv"), dict) else {}
+    parts: List[str] = []
+    im_d = [int(x or 0) for x in (gsc.get("impr_daily") or [])]
+    tot_i, tot_c = int(gsc.get("total_impr") or 0), int(gsc.get("total_clicks") or 0)
+    if "ai_total_impr" in gsc and im_d:
+        ai_i, ai_c = int(gsc.get("ai_total_impr") or 0), int(gsc.get("ai_total_clicks") or 0)
+        ai_d = [int(x or 0) for x in (gsc.get("ai_impr_daily") or [0] * len(im_d))]
+        ai_sp, ai_sl = _spark14_and_slope(ai_d[-14:])
+        sr_sp, sr_sl = _spark14_and_slope([max(0, t - a) for t, a in zip(im_d[-14:], ai_d[-14:])])
+        parts.append(f"🤖 GenAI {ai_i:,}/{ai_c}c {ai_sp} {ai_sl:+.1f}/d")
+        parts.append(f"🔍 SERP {max(0, tot_i - ai_i):,}/{max(0, tot_c - ai_c)}c {sr_sp} {sr_sl:+.1f}/d")
+    elif im_d and tot_i > 0:
+        g_sp, g_sl = _spark14_and_slope(im_d[-14:])
+        parts.append(f"🔍 GSC {tot_i:,}/{tot_c}c {g_sp} {g_sl:+.1f}/d")
+    d14 = ref.get("daily14") if isinstance(ref.get("daily14"), list) else []
+    if d14:
+        ref_arr = [sum(int(r[3][i] or 0) for r in d14 if isinstance(r, list) and len(r) >= 4 and isinstance(r[3], list) and len(r[3]) > i) for i in range(14)]
+        r_sp, r_sl = _spark14_and_slope(ref_arr)
+        parts.append(f"🔗 Ref14d {sum(ref_arr):,}h {r_sp} {r_sl:+.1f}/d")
+    wd = ref.get("wire_demand") if isinstance(ref.get("wire_demand"), dict) else {}
+    tail_bits: List[str] = []
+    if int(wd.get("named_md") or 0) > 0:
+        n_md, d_cnt = int(wd["named_md"]), len(wd.get("door_md") or [])
+        tail_bits.append(f"🧠 MD {(f'{n_md / 1000.0:.1f}k' if n_md >= 1000 else str(n_md))}{f'/{d_cnt}d' if d_cnt else ''}")
+    if float(mkv.get("ear_min") or 0.0) > 0:
+        tail_bits.append(f"👂 {int(round(float(mkv['ear_min'])))}m")
+    br_top, nx_top = (mkv.get("bridges_top") or []), (mkv.get("next_top") or [])
+    if br_top and isinstance(br_top[0], list) and len(br_top[0]) >= 3:
+        tail_bits.append(f"🌉 {br_top[0][0]} ({float(br_top[0][2]):.2f}x)")
+    if nx_top and isinstance(nx_top[0], list) and len(nx_top[0]) >= 2:
+        tail_bits.append(f"🎯 {nx_top[0][0]} ({float(nx_top[0][1]):.0f}%)")
+    if tail_bits:
+        parts.append(" · ".join(tail_bits))
+    return f"🧭 Demand Pulse: {' | '.join(parts)}" if parts else ""
+
+
 def emit_compile_pulse_line(quiet: bool = False) -> str:
-    """Print & capture the every-compile Corpus + Archive Bollinger KPI line without dirtying foo_files.py."""
+    """Print & capture the every-compile Corpus + Archive Bollinger & Demand Pulse KPI lines."""
     try:
         from datetime import date, timedelta
         pdir = os.path.expanduser(((load_targets() or {}).get("1") or {}).get("path") or _resolve_default_posts_dir())
@@ -3062,6 +3129,8 @@ def emit_compile_pulse_line(quiet: bool = False) -> str:
         cutoff = (date.today() - timedelta(days=7)).isoformat()
         line = format_compile_pulse_line(len(posts), sum(1 for f in posts if f[:10] >= cutoff), fetch_archive_bollinger_pulse())
         (logger.note if quiet else logger.print)(line)
+        if demand_line := format_demand_pulse_line(load_demand_pulse_snapshot()):
+            (logger.note if quiet else logger.print)(demand_line)
         return line
     except Exception:
         return ""
