@@ -1449,6 +1449,7 @@ class Heartbeat(threading.Thread):
             if self.stop_event.wait(poll_sec):
                 break
             ensure_storytime_bgm_alive()
+            _update_solo_viewer_wave()
             if (time.monotonic() - last_signal) >= self.interval:
                 last_signal = time.monotonic()
                 if not narrator.exclusive_mode.is_set():
@@ -1851,6 +1852,110 @@ def _read_honeybot_live_viewers(viewers_path: str = "/tmp/honeybot_viewers.json"
         return 0 if (ts > 0 and (time.time() - ts) > max_age) else max(0, int(d.get("viewers") or 0))
     except Exception:
         return 0
+
+
+SOLO_RELAY_MIN_DWELL_SEC = float(os.environ.get("HONEYBOT_SOLO_RELAY_DWELL_SEC", "1800.0"))
+NOTES_RELAY_COOLDOWN_SEC = float(os.environ.get("HONEYBOT_NOTES_RELAY_COOLDOWN_SEC", "2400.0"))
+_solo_wave_lock = threading.Lock()
+_solo_wave_start_mono = 0.0
+_solo_wave_max_viewers = 0
+_solo_wave_base_archive_dl = None
+_last_notes_relay_mono = 0.0
+
+
+def _reset_solo_viewer_wave_for_test() -> None:
+    """Reset in-memory solo-viewer wave and NOTES FROM THE WIRE relay watermarks."""
+    global _solo_wave_start_mono, _solo_wave_max_viewers, _solo_wave_base_archive_dl, _last_notes_relay_mono
+    with _solo_wave_lock:
+        _solo_wave_start_mono = 0.0
+        _solo_wave_max_viewers = 0
+        _solo_wave_base_archive_dl = None
+        _last_notes_relay_mono = 0.0
+
+
+def _read_today_archive_dl_count(db_path: str = "") -> int | None:
+    """Return today's non-local brain.zip/book.zip download count from honeybot.db, or None if unavailable."""
+    import sqlite3 as _sq3
+    cand = Path(db_path) if db_path else (Path(__file__).resolve().parents[1] / "honeybot.db")
+    if not cand.is_file():
+        cand = Path("/home/mike/www/mikelev.in/honeybot.db")
+    if not cand.is_file():
+        return None
+    conn = None
+    try:
+        conn = _sq3.connect(f"file:{cand}?mode=ro", uri=True, timeout=0.5)
+        row = conn.execute(
+            "SELECT COALESCE(SUM(count), 0) FROM daily_metrics WHERE metric = 'archive_dl' AND day = ?",
+            (datetime.date.today().isoformat(),),
+        ).fetchone()
+        return int((row or [0])[0] or 0)
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _update_solo_viewer_wave(
+    cur_viewers: int | None = None,
+    now_mono: float | None = None,
+    today_dl: int | None = None,
+) -> dict:
+    """Track continuous >=2 viewer wave duration, peak ceiling, and wave-start archive_dl baseline."""
+    global _solo_wave_start_mono, _solo_wave_max_viewers, _solo_wave_base_archive_dl, _last_notes_relay_mono
+    v = _read_honeybot_live_viewers() if cur_viewers is None else max(0, int(cur_viewers))
+    now_m = time.monotonic() if now_mono is None else float(now_mono)
+    solo_target = int(REBOOT_MAX_SAFE_VIEWERS) + 1
+    with _solo_wave_lock:
+        if v <= int(REBOOT_MAX_SAFE_VIEWERS):
+            _solo_wave_start_mono = 0.0
+            _solo_wave_max_viewers = 0
+            _solo_wave_base_archive_dl = None
+            _last_notes_relay_mono = 0.0
+            return {"viewers": v, "dwell_sec": 0.0, "max_viewers": 0, "steady_solo_30m": False, "dl_delta": 0, "dl_now": None}
+        dl_now = _read_today_archive_dl_count() if today_dl is None else int(today_dl)
+        if _solo_wave_start_mono <= 0.0:
+            _solo_wave_start_mono = now_m
+            _solo_wave_max_viewers = v
+            _solo_wave_base_archive_dl = dl_now
+        else:
+            _solo_wave_max_viewers = max(_solo_wave_max_viewers, v)
+            if _solo_wave_base_archive_dl is None and dl_now is not None:
+                _solo_wave_base_archive_dl = dl_now
+        dwell_s = max(0.0, now_m - _solo_wave_start_mono)
+        dl_delta = max(0, int(dl_now) - int(_solo_wave_base_archive_dl)) if (dl_now is not None and _solo_wave_base_archive_dl is not None) else 0
+        steady_solo = (v == solo_target and _solo_wave_max_viewers == solo_target and dwell_s >= SOLO_RELAY_MIN_DWELL_SEC)
+        return {"viewers": v, "dwell_sec": round(dwell_s, 1), "max_viewers": _solo_wave_max_viewers, "steady_solo_30m": steady_solo, "dl_delta": dl_delta, "dl_now": dl_now}
+
+
+def select_notes_from_the_wire_payload(
+    cur_viewers: int | None = None,
+    now_mono: float | None = None,
+    today_dl: int | None = None,
+) -> tuple[str, str, str, str]:
+    """Return (card, ticker, beat, reason) for NOTES FROM THE WIRE, swapping to pass-it-on relay when earned."""
+    global _last_notes_relay_mono, _solo_wave_base_archive_dl
+    now_m = time.monotonic() if now_mono is None else float(now_mono)
+    snap = _update_solo_viewer_wave(cur_viewers=cur_viewers, now_mono=now_m, today_dl=today_dl)
+    def_card = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_CARD", "NOTES FROM\nTHE WIRE")
+    def_tk = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_TICKER", "MIKELEV.IN/BRAIN.ZIP")
+    def_beat = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_BEAT", "")
+    rel_beat = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_RELAY_BEAT", "")
+    has_dl, has_solo = int(snap.get("dl_delta") or 0) > 0, bool(snap.get("steady_solo_30m"))
+    if not rel_beat or not (has_dl or has_solo):
+        return (def_card, def_tk, def_beat, "default")
+    with _solo_wave_lock:
+        if _last_notes_relay_mono > 0.0 and (now_m - _last_notes_relay_mono) < NOTES_RELAY_COOLDOWN_SEC:
+            return (def_card, def_tk, def_beat, "default")
+        _last_notes_relay_mono = now_m
+        if has_dl and snap.get("dl_now") is not None:
+            _solo_wave_base_archive_dl = int(snap["dl_now"])
+    rel_card = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_RELAY_CARD", def_card)
+    rel_tk = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_RELAY_TICKER", def_tk)
+    return (rel_card, rel_tk, rel_beat, "archive_dl" if has_dl else "steady_solo_30m")
 
 
 def _is_max_popup_suppressed(media_spec, trigger_mode: str = "auto") -> bool:
@@ -3944,9 +4049,7 @@ def run_station_break(env, profile_dir, is_end_of_loop: bool = False) -> bool:
             wait_for_voice_or_live_interrupt(env, profile_dir)
         for pat in ("patronus_visual_shield", "conjure_window_overlay", MEDIA_OVERLAY_MARKER):
             subprocess.run(["pkill", "-f", pat], check=False)
-        notes_beat = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_BEAT", "")
-        notes_card = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_CARD", "NOTES FROM\nTHE WIRE")
-        notes_tk = getattr(_forest_mod, "NOTES_FROM_THE_WIRE_TICKER", "MIKELEV.IN/BRAIN.ZIP")
+        notes_card, notes_tk, notes_beat, _ = select_notes_from_the_wire_payload()
         if notes_beat and not has_pending_update() and not has_restart_pending() and not _shutting_down.is_set():
             narrator._stage_dialogue_role = "narrator"
             with station_ticker_override(notes_tk):

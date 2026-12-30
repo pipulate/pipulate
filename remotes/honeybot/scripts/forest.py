@@ -250,6 +250,25 @@ NOTES_FROM_THE_WIRE_BEAT = (
     "and Infanto-Rays that oppose your digital sovereignty — so be valiant, space warrior! "
     "Lead on, adventurer. Your quest awaits!"
 )
+NOTES_FROM_THE_WIRE_RELAY_CARD = "NOTES FROM\nTHE WIRE"
+NOTES_FROM_THE_WIRE_RELAY_TICKER = "MIKELEV.IN/BRAIN.ZIP | YOUTUBE.COM/MIKELEVIN/LIVE"
+NOTES_FROM_THE_WIRE_RELAY_BEAT = (
+    "Mike-E: Quick booth note for our long-stay listener. "
+    "When our simple theater counter holds steady across a full half-hour cycle without climbing — "
+    "or when brain dot zip has just flown off the shelf — we retire the repeat download commercial. "
+    "Usually that means one of three things: "
+    "either you are genuinely hooked on this local-first A I rabbit hole, "
+    "you forgot this browser tab was open behind another window, "
+    "or your cat has claimed the Dripulate soundtrack and Shipmunk's voice as hypnotic Cat T V. "
+    "If this is background code-music or Cat T V, carry right on — we are glad for the company. "
+    "And if an idea here actually earned its keep, YouTube's feed never promotes a forty-minute Linux terminal fishtank on its own — "
+    "so discovery runs on human-to-human relay. "
+    "Skip the generic social blast, and think of the one friend you trust for a sharp second opinion. "
+    "Send them MikeLev.in slash brain dot zip with a simple dare: "
+    "drop this zip into Claude, Chat G P T, Gemini, or Grok, read the opening rhyme it hits on byte one, "
+    "and ask what this thing is and whether it holds water. "
+    "One curious friend poking the same cartridge is how a real chain reaction starts."
+)
 
 
 def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, post_linger=None, ticker=""):
@@ -457,6 +476,10 @@ ARCHIVED_STATION_BEADS = {
     "notes": [
         ("CARD", {"label": NOTES_FROM_THE_WIRE_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2, "ticker": NOTES_FROM_THE_WIRE_TICKER}),
         ("SAY", NOTES_FROM_THE_WIRE_BEAT),
+    ],
+    "notes_relay": [
+        ("CARD", {"label": NOTES_FROM_THE_WIRE_RELAY_CARD, "say": "Notes from the wire.", "duration": 8.0, "linger": 0.2, "ticker": NOTES_FROM_THE_WIRE_RELAY_TICKER}),
+        ("SAY", NOTES_FROM_THE_WIRE_RELAY_BEAT),
     ],
     "primary_feed": _make_station_bead(
         PRIMARY_FEED_CARD,
