@@ -2,7 +2,7 @@
 """
 🤖 weebo.py -- Native-Resolution, Alpha-Transparent X11 Media Overlay Engine.
 
-- Default asset is the Book of Proof Wax Seal (`assets/images/ambigram-209.png`).
+- Default asset is the Book of Proof Wax Seal (`assets/images/seal-ambigram.png`).
 - Preserves 1:1 native pixel resolution (never upscales small icons/seals; only
   downscales images that exceed max_w x max_h).
 - Preserves PNG/WebP/GIF alpha transparency via mpv `--alpha=yes --background=none`
@@ -242,22 +242,22 @@ def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, sl
 def list_shorthand_assets(limit=250, prefix="", lib_dir=None):
     """Return (label, Path) tuples sorted general-to-specific (alphabetical flat-store keys)."""
     pfx = str(prefix or "").strip().lower()
-    items, seen_stems, lib_items = [], set(), []
-    seal = default_wax_seal_path()
-    if seal and not lib_dir:
-        seen_stems.add(seal.stem.lower())
-        if not pfx or any(t.startswith(pfx) for t in ("seal", "ambigram", seal.stem.lower())):
-            items.append(("seal / ambigram (default)", seal))
+    seen_stems, lib_items = set(), []
+    seal = default_wax_seal_path() if not lib_dir else None
+    seal_stem = seal.stem.lower() if seal else "seal-ambigram"
     dirs = [Path(lib_dir).expanduser()] if lib_dir else candidate_search_dirs()
     for d in dirs:
         for p in (sorted(d.iterdir(), key=lambda x: x.name.lower()) if d.is_dir() else ()):
             if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
                 key = p.stem.lower()
-                if key not in seen_stems and (not pfx or key.startswith(pfx)):
+                is_def = bool(seal and key == seal_stem)
+                if key not in seen_stems and (not pfx or key.startswith(pfx) or (is_def and any(t.startswith(pfx) for t in ("seal", "wax", "ambigram")))):
                     seen_stems.add(key)
-                    lib_items.append((p.stem, p))
+                    lib_items.append((f"{p.stem} (default)" if is_def else p.stem, p))
+    if seal and seal_stem not in seen_stems and (not pfx or any(t.startswith(pfx) for t in ("seal", "wax", "ambigram", seal_stem))):
+        lib_items.append((f"{seal.stem} (default)", seal))
     lib_items.sort(key=lambda pair: pair[0].lower())
-    return (items + lib_items)[:limit]
+    return lib_items[:limit]
 
 
 def _classify_ext(path_or_url):
@@ -335,16 +335,22 @@ def resolve_media_target(raw_spec, default_duration=None, enroll=False):
                     kind = _classify_ext(resolved)
                     return resolved, _finalize_media_duration(resolved, kind, explicit_dur), kind
 
+        if needle in DEFAULT_SEAL_ALIASES or needle_stem in DEFAULT_SEAL_ALIASES:
+            seal = (LOCAL_WEEBO_DIR / "seal-ambigram.png") if (LOCAL_WEEBO_DIR / "seal-ambigram.png").is_file() else default_wax_seal_path()
+            if seal:
+                s_path = str(seal.resolve())
+                kind = _classify_ext(s_path)
+                return s_path, _finalize_media_duration(s_path, kind, explicit_dur), kind
         prefix_matches = []
         for d in candidate_search_dirs():
             for p in d.iterdir():
                 if not p.is_file() or p.suffix.lower() not in SUPPORTED_EXTS:
                     continue
                 if p.stem.lower().startswith(needle_stem):
-                    prefix_matches.append((-p.stat().st_mtime, p))
+                    prefix_matches.append((len(p.stem), p.stem.lower(), p))
         if prefix_matches:
-            prefix_matches.sort(key=lambda item: item[0])
-            best = str(enroll_in_local_library(prefix_matches[0][1]) if enroll else prefix_matches[0][1].resolve())
+            prefix_matches.sort(key=lambda item: (item[0], item[1]))
+            best = str(enroll_in_local_library(prefix_matches[0][2]) if enroll else prefix_matches[0][2].resolve())
             kind = _classify_ext(best)
             return best, _finalize_media_duration(best, kind, explicit_dur), kind
 
@@ -1066,7 +1072,7 @@ def print_weebo_cheatsheet():
     print("PHASE 1: LOCAL POPUPS ON PIPULATE PRIME (Test & Enroll)")
     print("  1. weebo                        📋 Show this Operation Weebo cheat sheet")
     print("  2. weebo <seconds>              🔴 Pop the Book of Proof Wax Seal (e.g. `weebo 4`)")
-    print("  3. weebo seal [sec]             🔴 Pop the default 209x209 Wax Seal (`wax` / `ambigram`)")
+    print("  3. weebo seal [sec]             🔴 Pop the default 640x640 Wax Seal (`seal-ambigram` / `wax`)")
     print("  4. weebo /path/to/img.png [sec] 📦 Pop at 1:1 pixel size & roll into local library")
     print("  5. weebo <shorthand> [sec]      ⚡ Pop any enrolled asset by stem name (no path/ext)")
     print("  6. weebol [prefix]              📚 List flat-store assets sorted general->specific (e.g. `weebol pair`)")
@@ -1075,14 +1081,14 @@ def print_weebo_cheatsheet():
     print("  9. weebo[h] rm <slug>           🗑️  Remove enrolled local (+ Honeybot with `weeboh`) stage & master")
     print(thin)
     print("PHASE 2: DELIBERATE REMOTE POPUPS ON HONEYBOT (:10.0 Broadcast Stage)")
-    print("  7. weeboh <seconds>             📡 Pop the 209x209 Wax Seal on Honeybot :10.0 (e.g. `weeboh 4`)")
+    print("  7. weeboh <seconds>             📡 Pop the 640x640 Wax Seal on Honeybot :10.0 (e.g. `weeboh 4`)")
     print("  8. weeboh <name|path> [sec]     📡 Stage asset via scp -> ~/www/mikelev.in/assets/weebo/")
     print("                                     and pop live over narration without cutting voice")
     print("  9. ytsay -m <name> \"message\"    🎬 Preempt voice + pop Weebo graphic with spoken announcement")
     print(thin)
     print("PHASE 3: INLINE ARTICLE PLAYER-PIANO CUES (Markdown -> Score -> Stream)")
     print("  9. [[[weebo:seal]]]             📜 Pop Wax Seal for 8s at that paragraph boundary")
-    print(" 10. [[[weebo:ambigram-454:6]]]   📜 Pop named asset for 6s during article narration")
+    print(" 10. [[[weebo:seal-ambigram-wizard:6]]] 📜 Pop named asset for 6s during article narration")
     print(" 11. <!-- weebo: seal duration=5 --> HTML comment form (stripped from visible page)")
     print(thin)
     print(f"🔴 Default Wax Seal  : {seal or 'MISSING'}")
