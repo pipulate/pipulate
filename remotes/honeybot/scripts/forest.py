@@ -342,7 +342,7 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
     "This is that, except explicitly for AI-Readiness, hand-holding you through your first AI-Readiness audit from the desktop of any Mac or Windows laptop. "
     "Your site is your primary commerce feed. "
     "This is all based on the ratified standards of the Net by HTTP authors Roy Fielding, Mark Nottingham, Julian Reschke in use at your CDN today. "
-    "Few people know -- and fewer still are adapting from the dying field of SEO "
+    "Few people know -- and fewer still are adapting from the diminished field of SEO "
     "to the lucrative new higher integrity field of AI-Readiness based on RFC 9110 and RFC 9111 "
     "-- at the CDN edge which you can read about in the free book found at Mike Lev dot I N slash brain dot zip. "
 )
