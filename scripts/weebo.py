@@ -948,6 +948,92 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
     return 0
 
 
+def _match_dir_stem(directory: Path, stem: str) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    hits = [p for p in sorted(directory.iterdir()) if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS and p.stem.lower() == stem.lower()]
+    return [p for p in hits if p.stem == stem] or hits
+
+
+def _run_remote_weebo_fs(mode: str, stem_a: str, stem_b: str = "", dry_run: bool = False) -> tuple[int, str]:
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "articles"))
+    from common import HONEYBOT_SSH_HOST
+    code = (
+        "import os, pathlib, sys\nmode, a, b, dry = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == '1'\n"
+        "d = pathlib.Path('/home/mike/www/mikelev.in/assets/weebo')\n"
+        "hits = [p for p in (sorted(d.iterdir()) if d.is_dir() else ()) if p.is_file() and p.stem.lower() == a.lower()]\n"
+        "if mode == 'rm':\n"
+        "    for p in hits:\n        if not dry: p.unlink(missing_ok=True)\n"
+        "    print('RMT_REMOVED=' + ','.join(p.name for p in hits) if hits else 'RMT_MISS'); sys.exit(0)\n"
+        "ex = [p for p in (sorted(d.iterdir()) if d.is_dir() else ()) if p.is_file() and p.stem.lower() == b]\n"
+        "if ex and a.lower() != b and hits: print('ERR_COLLISION'); sys.exit(2)\n"
+        "mv = []\n"
+        "for p in hits:\n    dst = d / (b + p.suffix.lower())\n"
+        "    if p != dst:\n        if not dry: os.replace(p, dst)\n        mv.append(p.name + '->' + dst.name)\n"
+        "print('RMT_MOVED=' + ','.join(mv) if mv else ('RMT_ALREADY' if ex else 'RMT_MISS'))\n"
+    )
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_SSH_HOST, "python3", "-", mode, stem_a, stem_b, "1" if dry_run else "0"], input=code, capture_output=True, text=True, check=False)
+    return r.returncode, (r.stdout or r.stderr).strip()
+
+
+def rename_weebo_asset(old_spec: str, new_spec: str, lib_dir=None, remote: bool = False, dry_run: bool = False) -> int:
+    """Atomically rename a Weebo stage asset + masters/ copy (and Honeybot copy when remote=True)."""
+    s_old, s_new = str(old_spec or "").strip(), str(new_spec or "").strip()
+    old_stem = os.path.splitext(s_old)[0] if os.path.splitext(s_old)[1].lower() in SUPPORTED_EXTS else s_old
+    new_slug = os.path.splitext(s_new)[0] if os.path.splitext(s_new)[1].lower() in SUPPORTED_EXTS else s_new
+    if not old_stem or not is_valid_weebo_slug(new_slug):
+        print(f"❌ Invalid slug {s_new!r}. Use lowercase a-z0-9- (e.g. {normalize_weebo_slug(new_slug) or 'role-subject'!r}; roles: {', '.join(WEEBO_ROLE_PREFIXES)}).", file=sys.stderr)
+        return 1
+    base = Path(lib_dir or LOCAL_WEEBO_DIR).expanduser()
+    stage_hits, master_hits, existing_new = _match_dir_stem(base, old_stem), _match_dir_stem(base / "masters", old_stem), _match_dir_stem(base, new_slug)
+    if existing_new and old_stem.lower() != new_slug and (stage_hits or master_hits):
+        print(f"❌ Target slug {new_slug!r} already exists at {existing_new[0]}.", file=sys.stderr)
+        return 1
+    moved = []
+    for p in [*stage_hits, *master_hits]:
+        dst = p.parent / f"{new_slug}{p.suffix.lower()}"
+        if p != dst:
+            if not dry_run:
+                os.replace(p, dst)
+            moved.append(f"{p.relative_to(base)} -> {dst.relative_to(base)}")
+    rc_r, rmt_note = _run_remote_weebo_fs("rename", old_stem, new_slug, dry_run=dry_run) if remote else (0, "")
+    if rc_r != 0:
+        print(f"❌ Remote Honeybot rename failed: {rmt_note}", file=sys.stderr)
+        return 1
+    if not dry_run:
+        Path("/tmp/pipulate_weebo_staged.json").unlink(missing_ok=True)
+    if not moved and not existing_new and "RMT_MOVED=" not in rmt_note and "RMT_ALREADY" not in rmt_note:
+        print(f"⚠️ Weebo asset not found for rename: {old_stem!r}", file=sys.stderr)
+        return 1
+    print(f"{'WEEBO_RENAME_DRY_RUN' if dry_run else '✏️  Renamed Weebo asset'}: {old_stem} -> {new_slug} (local={moved or ['already_at_target']}" + (f", remote={rmt_note}" if rmt_note else "") + ")")
+    return 0
+
+
+def remove_weebo_asset(spec: str, lib_dir=None, remote: bool = False, dry_run: bool = False) -> int:
+    """Remove an enrolled Weebo stage asset + masters/ copy (and Honeybot copy when remote=True)."""
+    raw = str(spec or "").strip()
+    stem = os.path.splitext(raw)[0] if os.path.splitext(raw)[1].lower() in SUPPORTED_EXTS else raw
+    if not stem:
+        return 1
+    base = Path(lib_dir or LOCAL_WEEBO_DIR).expanduser()
+    removed = []
+    for p in [*_match_dir_stem(base, stem), *_match_dir_stem(base / "masters", stem)]:
+        if not dry_run:
+            p.unlink(missing_ok=True)
+        removed.append(str(p.relative_to(base)))
+    _, rmt_note = _run_remote_weebo_fs("rm", stem, dry_run=dry_run) if remote else (0, "")
+    if not dry_run:
+        Path("/tmp/pipulate_weebo_staged.json").unlink(missing_ok=True)
+    repo_cand = Path(__file__).resolve().parents[1] / "assets" / "images" / f"{stem}.png"
+    if repo_cand.is_file():
+        print(f"ℹ️  Repo-tracked file untouched: {repo_cand} (replace or `git rm` deliberately).")
+    if not removed and "RMT_REMOVED=" not in rmt_note and not repo_cand.is_file():
+        print(f"⚠️ Weebo asset not found for removal: {stem!r}", file=sys.stderr)
+        return 1
+    print(f"{'WEEBO_RM_DRY_RUN' if dry_run else '🗑️  Removed Weebo asset'}: {stem} (local={removed or ['none']}" + (f", remote={rmt_note}" if rmt_note else "") + ")")
+    return 0
+
+
 def print_weebo_cheatsheet():
     """Print the yt-style Operation Weebo muscle-memory cheat sheet."""
     bar = "=" * 72
@@ -963,7 +1049,10 @@ def print_weebo_cheatsheet():
     print("  3. weebo seal [sec]             🔴 Pop the default 209x209 Wax Seal (`wax` / `ambigram`)")
     print("  4. weebo /path/to/img.png [sec] 📦 Pop at 1:1 pixel size & roll into local library")
     print("  5. weebo <shorthand> [sec]      ⚡ Pop any enrolled asset by stem name (no path/ext)")
-    print("  6. weebol                       📚 List the Wax Seal + all enrolled local assets")
+    print("  6. weebol [prefix]              📚 List flat-store assets sorted general->specific (e.g. `weebol pair`)")
+    print("  7. weebo <path> --as <slug>     🏷️  Enroll file under canonical `role-subject` slug (`--enroll-only`)")
+    print("  8. weebo[h] rename <old> <new>  ✏️  Atomically rename local (+ Honeybot with `weeboh`) stage & master")
+    print("  9. weebo[h] rm <slug>           🗑️  Remove enrolled local (+ Honeybot with `weeboh`) stage & master")
     print(thin)
     print("PHASE 2: DELIBERATE REMOTE POPUPS ON HONEYBOT (:10.0 Broadcast Stage)")
     print("  7. weeboh <seconds>             📡 Pop the 209x209 Wax Seal on Honeybot :10.0 (e.g. `weeboh 4`)")
@@ -1036,8 +1125,9 @@ def main():
         return print_weebo_cheatsheet()
 
     parser = argparse.ArgumentParser(description="Operation Weebo: Native-resolution alpha-transparent X11 overlay.")
-    parser.add_argument("spec", nargs="?", default="seal", help="Shorthand name, file path, duration, 'help', or 'list' (default: seal).")
-    parser.add_argument("pos_duration", nargs="?", default=None, help="Optional duration in seconds as a second word (e.g. `weebo seal 4`).")
+    parser.add_argument("spec", nargs="?", default=None, help="Shorthand, file path, duration, 'help', 'list', 'rename', or 'rm' (default: seal).")
+    parser.add_argument("pos_duration", nargs="?", default=None, help="Optional duration in seconds, or source slug for `rename`/`rm`.")
+    parser.add_argument("target_slug", nargs="?", default=None, help="Destination slug for `weebo rename <old> <new>`.")
     parser.add_argument("-d", "--duration", type=float, default=None, help="Display duration in seconds (default: 8.0).")
     parser.add_argument("--matte", action="store_true", help="Composite transparent pixels over #111111 obsidian instead of transparent X11 alpha.")
     parser.add_argument("--mute", action="store_true", help="Mute audio on video clips.")
@@ -1048,13 +1138,30 @@ def main():
     parser.add_argument("--sink", default=None, help="Target PulseAudio/PipeWire sink (e.g. pipulate_studio).")
     parser.add_argument("--cue-sound", default=None, help="WAV file played on the exact X11 window-map frame.")
     parser.add_argument("--pos", default="center", help="Overlay placement: center, top-right, bottom-right, top-left, bottom-left, or X,Y.")
-    parser.add_argument("--list", action="store_true", help="List available shorthand media assets.")
+    parser.add_argument("--as", dest="as_slug", default=None, help="Canonical lowercase role-subject slug when enrolling a file path.")
+    parser.add_argument("--enroll-only", action="store_true", help="Enroll/stage asset without popping an X11 window.")
+    parser.add_argument("--list", action="store_true", help="List available shorthand media assets (optional prefix filter).")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
     args = parser.parse_args()
 
-    spec_arg = str(args.spec or "seal").strip()
+    raw_spec = (args.spec or "").strip()
+    spec_arg = raw_spec or "seal"
     if spec_arg.lower() == "help":
         return print_weebo_cheatsheet()
+    if raw_spec.lower() == "rename":
+        return rename_weebo_asset(args.pos_duration, args.target_slug, remote=args.remote, dry_run=args.dry_run)
+    if raw_spec.lower() in ("rm", "remove", "delete"):
+        return remove_weebo_asset(args.pos_duration, remote=args.remote, dry_run=args.dry_run)
+    if args.as_slug:
+        if not is_valid_weebo_slug(args.as_slug):
+            print(f"❌ Invalid --as slug {args.as_slug!r} (try: {normalize_weebo_slug(args.as_slug)!r}).", file=sys.stderr)
+            return 1
+        src_c = Path(spec_arg).expanduser()
+        if not src_c.is_file():
+            print(f"❌ Source file not found for --as {args.as_slug!r}: {spec_arg!r}", file=sys.stderr)
+            return 1
+        enrolled = enroll_in_local_library(src_c, slug=args.as_slug) if not args.dry_run else src_c.resolve()
+        spec_arg = args.as_slug if not args.dry_run else str(enrolled)
     dur_val = args.duration
 
     # Allow bare numeric first arg (`weebo 4` -> default seal for 4 seconds)
@@ -1070,16 +1177,18 @@ def main():
         except ValueError:
             pass
 
-    if args.list or spec_arg.lower() == "list":
-        assets = list_shorthand_assets()
+    if args.list or raw_spec.lower() == "list":
+        flt = (args.pos_duration or "").strip() if raw_spec.lower() == "list" else raw_spec
+        assets = list_shorthand_assets(prefix=flt)
         m_dir = LOCAL_WEEBO_DIR / "masters"
-        print(f"🤖 Operation Weebo Library ({len(assets)} asset(s) — local dir: {LOCAL_WEEBO_DIR}):")
-        for label, path in assets[:30]:
+        flt_s = f", filter={flt!r}" if flt else ""
+        print(f"🤖 Operation Weebo Library ({len(assets)} asset(s){flt_s} — local dir: {LOCAL_WEEBO_DIR}):")
+        for label, path in assets:
             w, h = read_image_dimensions(path)
             a_tag = "alpha" if has_alpha_channel(path) else "opaque"
-            m_cand = next((mp for mp in (m_dir.glob(f"{path.stem}.*") if m_dir.is_dir() else ()) if mp.is_file()), None)
+            m_cand = next((mp for mp in (m_dir.glob(f"{path.stem}.*") if m_dir.is_dir() else ()) if mp.is_file() and mp.suffix.lower() in SUPPORTED_EXTS), None)
             m_note = f", master {read_image_dimensions(m_cand)[0]}x{read_image_dimensions(m_cand)[1]}" if m_cand else ""
-            print(f"   • {label:<30} [{w}x{h} {a_tag}{m_note}] -> {path}")
+            print(f"   • {label:<32} [{w}x{h} {a_tag}{m_note}] -> {path}")
         return 0
 
     if args.remote:
@@ -1134,6 +1243,9 @@ def main():
             stage_cache_file.write_text(_json.dumps(stage_cache), encoding="utf-8")
         except Exception:
             pass
+        if args.enroll_only:
+            print(f"📦 Enrolled & staged to Honeybot (no popup): {remote_target}")
+            return 0
         rmt_dur_arg = "0" if (kind == "VIDEO" and dur_val is None) else f"{dur:.2f}"
         rmt_mode_flag = "--auto-max" if args.auto_max else ("--chat-max" if args.chat_max else "--force-max")
         res = subprocess.run(
@@ -1155,6 +1267,10 @@ def main():
         print(f"⚠️ Direct conjure diagnostic: {out} {(res.stderr or '').strip()}", file=sys.stderr)
         return 1
 
+    if args.enroll_only:
+        t_only, _, _ = resolve_media_target(spec_arg, default_duration=dur_val, enroll=(not args.dry_run))
+        print(f"📦 Enrolled local Weebo asset (no popup): {t_only or spec_arg}")
+        return 0 if t_only else 1
     return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, pos=args.pos, dry_run=args.dry_run)
 
 
