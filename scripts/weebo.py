@@ -188,7 +188,7 @@ def is_valid_weebo_slug(raw: str) -> bool:
     return bool(_VALID_SLUG_RE.fullmatch(s))
 
 
-def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, slug=None, lib_dir=None):
+def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, slug=None, lib_dir=None, scale=None):
     """Enroll asset into ~/.local/share/pipulate/weebo/, archiving oversized IMAGE masters in masters/."""
     src = Path(src_path).resolve()
     if not src.is_file() or src.suffix.lower() not in SUPPORTED_EXTS:
@@ -205,7 +205,10 @@ def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, sl
         base_dir.mkdir(parents=True, exist_ok=True)
         if _classify_ext(str(src)) == "IMAGE":
             img_w, img_h = read_image_dimensions(src)
-            fit_w, fit_h = compute_studio_fit(img_w, img_h, max_w=max_w, max_h=max_h)
+            if scale is not None and 0.0 < float(scale) < 1.0:
+                fit_w, fit_h = max(16, int(round(img_w * float(scale)))), max(16, int(round(img_h * float(scale))))
+            else:
+                fit_w, fit_h = compute_studio_fit(img_w, img_h, max_w=max_w, max_h=max_h)
             if (fit_w, fit_h) != (img_w, img_h):
                 masters_dir.mkdir(parents=True, exist_ok=True)
                 master_dest = masters_dir / f"{t_stem}{src.suffix.lower()}"
@@ -635,7 +638,17 @@ def _apply_x11_shape_mask(win_id, mask_bytes, win_w, win_h, env, pos_x=None, pos
         return False
 
 
-def _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env):
+def _reap_local_other_overlays(keep_pids: set[int]) -> None:
+    for p in sorted(Path("/proc").glob("[0-9]*/cmdline")):
+        try:
+            pid = int(p.parent.name)
+            if pid not in keep_pids and MEDIA_OVERLAY_MARKER in p.read_bytes().decode("utf-8", "ignore"):
+                os.kill(pid, 15)
+        except OSError:
+            pass
+
+
+def _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env, marker=MEDIA_OVERLAY_MARKER, cut=False):
     """Pop a true cookie-cutter frameless overlay using PyQt6 setMask() + WA_TranslucentBackground."""
     import importlib.util
     if not importlib.util.find_spec("PyQt6") or kind not in ("IMAGE", "GIF"):
@@ -680,6 +693,10 @@ else:
     if use_alpha and not px.mask().isNull():
         lbl.setMask(px.mask())
 lbl.show()
+if len(sys.argv) > 10 and sys.argv[10] == "1":
+    import os, pathlib
+    keep = {os.getpid(), os.getppid()}
+    QTimer.singleShot(45, lambda: [os.kill(int(p.parent.name), 15) for p in pathlib.Path("/proc").glob("[0-9]*/cmdline") if p.parent.name.isdigit() and int(p.parent.name) not in keep and "honeybot_media_overlay" in p.read_bytes().decode("utf-8", "ignore")])
 QTimer.singleShot(max(100, int(dur * 1000)), app.quit)
 sys.exit(app.exec())
 """
@@ -689,7 +706,7 @@ sys.exit(app.exec())
                 sys.executable, "-c", qt_code,
                 str(buf_path), str(kind), str(dur),
                 str(pos_x), str(pos_y), str(win_w), str(win_h),
-                "1" if alpha else "0", MEDIA_OVERLAY_MARKER,
+                "1" if alpha else "0", marker, "1" if cut else "0",
             ],
             env=env,
             stdout=subprocess.DEVNULL,
@@ -797,7 +814,7 @@ def _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask
         )
 
 
-def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, cue_sound=None, pos="center", dry_run=False):
+def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=None, cue_sound=None, pos="center", cut=False, dry_run=False):
     """Pop a self-terminating, native-size, alpha-transparent media overlay on X11 without stealing focus."""
     target, dur, kind = resolve_media_target(spec, default_duration=duration, enroll=(not dry_run))
     cue_p = Path(str(cue_sound)).expanduser() if cue_sound else None
@@ -862,7 +879,7 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
     orig_win = _get_active_window_id(env)
     proc = None
     try:
-        if not cue_wav and _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env):
+        if not cue_wav and _pop_with_qt(buf_path, kind, dur, pos_x, pos_y, win_w, win_h, alpha, env, marker=win_marker, cut=cut):
             if orig_win and shutil.which("xdotool"):
                 subprocess.run(
                     ["xdotool", "windowactivate", orig_win],
@@ -900,6 +917,9 @@ def pop_weebo(spec, duration=None, mute=False, matte=False, display=None, sink=N
             t0 = time.time()
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             _pin_above_and_restore_focus(orig_win, pos_x, pos_y, win_w, win_h, env, mask_bytes=mask_bytes, cue_fn=_play_cue, marker=win_marker)
+            if cut:
+                time.sleep(0.04)
+                _reap_local_other_overlays({os.getpid(), os.getppid(), proc.pid})
             proc.wait(timeout=dur + 5.0)
             if proc.returncode not in (0, None) and (time.time() - t0) < 1.0:
                 err_txt = (proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else "").strip()
