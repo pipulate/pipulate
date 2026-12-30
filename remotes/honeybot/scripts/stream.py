@@ -1817,6 +1817,18 @@ def ensure_storytime_bgm_alive() -> bool:
 
 MEDIA_OVERLAY_MARKER = "honeybot_media_overlay"
 WEEBO_STAGE_PAUSE_FILE = "/tmp/honeybot_weebo_active"
+_media_overlay_seq = 0
+_media_overlay_seq_lock = threading.Lock()
+
+
+def _next_media_overlay_marker() -> str:
+    """Mint a unique per-invocation X11 title/pause marker across daemon threads sharing os.getpid()."""
+    global _media_overlay_seq
+    with _media_overlay_seq_lock:
+        _media_overlay_seq += 1
+        return f"{MEDIA_OVERLAY_MARKER}_{os.getpid()}_{_media_overlay_seq}"
+
+
 NO_MAX_TOGGLE_FILE = "/tmp/honeybot_no_max"
 NO_MAX_BOOT_GRACE_SEC = 180.0
 _show_boot_ts = time.time()
@@ -2183,7 +2195,7 @@ def _apply_x11_shape_mask_honeybot(win_id, mask_bytes, win_w, win_h, env):
         return False
 
 
-def _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env):
+def _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env, marker=MEDIA_OVERLAY_MARKER):
     """Force the overlay window to the top of xfwm4's X11 stacking order at (pos_x, pos_y)."""
     try:
         subprocess.run(
@@ -2218,7 +2230,7 @@ def _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env):
                 libX11.XCloseDisplay(dpy)
     except Exception:
         pass
-    target_flag = ["-i", "-r", str(wid)] if wid else ["-r", MEDIA_OVERLAY_MARKER]
+    target_flag = ["-i", "-r", str(wid)] if wid else ["-r", marker]
     subprocess.run(["wmctrl", *target_flag, "-b", "remove,below,hidden,shaded"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     if pos_x is not None and pos_y is not None:
         subprocess.run(["wmctrl", *target_flag, "-e", f"0,{pos_x},{pos_y},{win_w},{win_h}"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -2269,7 +2281,7 @@ def _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=None, po
                 wid = lines[-1]
                 if mask_bytes:
                     _apply_x11_shape_mask_honeybot(wid, mask_bytes, win_w, win_h, env)
-                _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
+                _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env, marker=marker)
                 return wid
         except Exception:
             pass
@@ -2476,11 +2488,11 @@ def _resolve_honeybot_media_target(raw_target):
     return s
 
 
-def _pause_honeybot_stage_for_weebo(pause_audio=True):
+def _pause_honeybot_stage_for_weebo(pause_audio=True, owner_token: str = ""):
     """Freeze logs.py via sentinel file (avoiding Textual SIGCONT screen-wipe) and SIGSTOP audio while Weebo holds the stage."""
     paused = []
     try:
-        Path(WEEBO_STAGE_PAUSE_FILE).write_text(str(os.getpid()), encoding="utf-8")
+        Path(WEEBO_STAGE_PAUSE_FILE).write_text(str(owner_token or os.getpid()), encoding="utf-8")
     except Exception:
         pass
     my_pid = os.getpid()
@@ -2654,7 +2666,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
     proc = None
     tmp_profile = None
     paused_pids = []
-    win_marker = f"{MEDIA_OVERLAY_MARKER}_{os.getpid()}"
+    win_marker = _next_media_overlay_marker()
     try:
         if is_video and ext != ".gif":
             _reap_other_media_overlays({os.getpid(), os.getppid()})
@@ -2680,7 +2692,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 if mute:
                     base_vcmd.append("--mute=yes")
             scale_arg = [f"--vf=scale={win_w}:{win_h}"] if (win_w, win_h) != (img_w, img_h) else []
-            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
+            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio, owner_token=win_marker)
             t0 = time.time()
             proc = subprocess.Popen(
                 [*base_vcmd, "--vo=x11", "--hwdec=no", *scale_arg, target],
@@ -2697,7 +2709,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                     stderr=err_dest,
                 )
                 wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
-            _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
+            _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env, marker=win_marker)
             if ext == ".gif":
                 time.sleep(0.04)
                 _reap_other_media_overlays({os.getpid(), os.getppid(), proc.pid})
@@ -2724,9 +2736,11 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
             if proc.poll() is not None and (time.time() - t0) < 0.8:
                 proc = subprocess.Popen([*base_cmd, target], env=env, stdout=subprocess.DEVNULL, stderr=err_dest)
                 wid = _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
-            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
-            _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
-            time.sleep(0.04)
+            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio, owner_token=win_marker)
+            _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env, marker=win_marker)
+            time.sleep(0.06)
+            if wid and mask_bytes:
+                _apply_x11_shape_mask_honeybot(wid, mask_bytes, win_w, win_h, env)
             _reap_other_media_overlays({os.getpid(), os.getppid(), proc.pid})
             proc.wait(timeout=duration + 2.0)
         elif not is_video and shutil.which("feh") and not target.startswith(("http://", "https://")):
@@ -2739,7 +2753,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
             pos_y = max(0, (1080 - win_h) // 2)
             cmd = [
                 "feh",
-                "--title", MEDIA_OVERLAY_MARKER,
+                "--title", win_marker,
                 "--borderless",
                 "--image-bg", "black",
                 "--auto-zoom",
@@ -2748,13 +2762,13 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 target,
             ]
             proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
+            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio, owner_token=win_marker)
             subprocess.run(
-                ["wmctrl", "-r", MEDIA_OVERLAY_MARKER, "-e", f"0,{pos_x},{pos_y},{win_w},{win_h}"],
+                ["wmctrl", "-r", win_marker, "-e", f"0,{pos_x},{pos_y},{win_w},{win_h}"],
                 env=env,
                 check=False,
             )
-            subprocess.run(["wmctrl", "-r", MEDIA_OVERLAY_MARKER, "-b", "add,above"], env=env, check=False)
+            subprocess.run(["wmctrl", "-r", win_marker, "-b", "add,above"], env=env, check=False)
             proc.wait(timeout=duration)
         elif shutil.which("firefox"):
             tmp_profile = tempfile.mkdtemp(prefix=f"{MEDIA_OVERLAY_MARKER}_")
@@ -2765,7 +2779,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
+            paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio, owner_token=win_marker)
             subprocess.run(["wmctrl", "-r", "Mozilla Firefox", "-b", "add,fullscreen,above"], env=env, check=False)
             proc.wait(timeout=duration)
     except subprocess.TimeoutExpired:
@@ -2784,7 +2798,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                     pass
         try:
             pf = Path(WEEBO_STAGE_PAUSE_FILE)
-            if pf.is_file() and pf.read_text(encoding="utf-8", errors="ignore").strip() in ("", str(os.getpid())):
+            if pf.is_file() and pf.read_text(encoding="utf-8", errors="ignore").strip() in ("", win_marker):
                 pf.unlink(missing_ok=True)
         except Exception:
             pass
