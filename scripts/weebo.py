@@ -1159,6 +1159,9 @@ def main():
     parser.add_argument("--cue-sound", default=None, help="WAV file played on the exact X11 window-map frame.")
     parser.add_argument("--pos", default="center", help="Overlay placement: center, top-right, bottom-right, top-left, bottom-left, or X,Y.")
     parser.add_argument("--as", dest="as_slug", default=None, help="Canonical lowercase role-subject slug when enrolling a file path.")
+    parser.add_argument("--scale", type=float, default=None, help="Exact uniform reduction ratio (0<scale<1) for pixel-locked swap pairs.")
+    parser.add_argument("--max-h", dest="max_h", type=int, default=STUDIO_MAX_H, help="Max stage fit height when enrolling (default: 816; diptychs=640).")
+    parser.add_argument("--cut", action="store_true", help="Make-before-break cut: map new Weebo on top, then reap prior overlay without gap.")
     parser.add_argument("--enroll-only", action="store_true", help="Enroll/stage asset without popping an X11 window.")
     parser.add_argument("--list", action="store_true", help="List available shorthand media assets (optional prefix filter).")
     parser.add_argument("--dry-run", action="store_true", help="Verify resolution and native geometry without opening X11.")
@@ -1180,7 +1183,7 @@ def main():
         if not src_c.is_file():
             print(f"❌ Source file not found for --as {args.as_slug!r}: {spec_arg!r}", file=sys.stderr)
             return 1
-        enrolled = enroll_in_local_library(src_c, slug=args.as_slug) if not args.dry_run else src_c.resolve()
+        enrolled = enroll_in_local_library(src_c, max_h=args.max_h, slug=args.as_slug, scale=args.scale) if not args.dry_run else src_c.resolve()
         spec_arg = args.as_slug if not args.dry_run else str(enrolled)
     dur_val = args.duration
 
@@ -1291,7 +1294,7 @@ def main():
         t_only, _, _ = resolve_media_target(spec_arg, default_duration=dur_val, enroll=(not args.dry_run))
         print(f"📦 Enrolled local Weebo asset (no popup): {t_only or spec_arg}")
         return 0 if t_only else 1
-    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, pos=args.pos, dry_run=args.dry_run)
+    return pop_weebo(spec_arg, duration=dur_val, mute=args.mute, matte=args.matte, display=args.display, sink=args.sink, cue_sound=args.cue_sound, pos=args.pos, cut=args.cut, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

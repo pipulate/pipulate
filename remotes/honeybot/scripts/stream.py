@@ -1320,13 +1320,14 @@ class Narrator(threading.Thread):
                     ).start()
                     win_ready.wait(timeout=25.0)
                 elif isinstance(item, tuple) and item and item[0] == "MEDIA":
+                    is_cut = isinstance(item[1], dict) and bool(item[1].get("cut"))
                     threading.Thread(
                         target=conjure_media,
                         args=(item[1],),
                         kwargs={"_direct": True},
                         daemon=True,
                     ).start()
-                    time.sleep(0.5)
+                    time.sleep(0.12 if is_cut else 0.5)
                 elif isinstance(item, tuple) and item and item[0] == "WAIT":
                     try:
                         rem = max(0.0, float(item[1]))
@@ -2232,15 +2233,29 @@ def _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env):
             subprocess.run(xdo_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-def _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=None, pos_y=None):
+def _reap_other_media_overlays(keep_pids: set[int]) -> None:
+    """Terminate prior honeybot_media_overlay windows AFTER a new make-before-break overlay maps on top."""
+    for p in sorted(Path("/proc").glob("[0-9]*/cmdline")):
+        try:
+            pid = int(p.parent.name)
+            if pid in keep_pids:
+                continue
+            raw = p.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            if MEDIA_OVERLAY_MARKER in raw or "--conjure-media" in raw:
+                os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=None, pos_y=None, marker=MEDIA_OVERLAY_MARKER):
     """Find the mapped honeybot_media_overlay window ID via xdotool, apply XShape mask, and raise to top."""
     if not shutil.which("xdotool"):
         return ""
     for attempt in range(45):
         try:
-            search_cmd = ["xdotool", "search", "--onlyvisible", "--name", f"^{MEDIA_OVERLAY_MARKER}$"]
+            search_cmd = ["xdotool", "search", "--onlyvisible", "--name", f"^{marker}$"]
             if attempt >= 15:
-                search_cmd = ["xdotool", "search", "--name", f"^{MEDIA_OVERLAY_MARKER}$"]
+                search_cmd = ["xdotool", "search", "--name", f"^{marker}$"]
             res = subprocess.run(
                 search_cmd,
                 env=env,
@@ -2436,8 +2451,11 @@ def _resolve_honeybot_media_target(raw_target):
         if c.is_file():
             return str(c.resolve())
     needle = Path(s.lower()).stem
-    if needle in ("seal", "wax", "ambigram", "ambigram-209", "default"):
+    if needle in ("seal", "wax", "ambigram", "seal-ambigram", "ambigram-209", "default"):
         for seal_cand in (
+            Path("/home/mike/www/mikelev.in/assets/weebo/seal-ambigram.png"),
+            site_root / "assets" / "weebo" / "seal-ambigram.png",
+            site_root / "assets" / "images" / "seal-ambigram.png",
             Path("/home/mike/www/mikelev.in/assets/weebo/ambigram-209.png"),
             site_root / "assets" / "weebo" / "ambigram-209.png",
             site_root / "assets" / "images" / "ambigram-209.png",
@@ -2636,18 +2654,17 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
     proc = None
     tmp_profile = None
     paused_pids = []
+    win_marker = f"{MEDIA_OVERLAY_MARKER}_{os.getpid()}"
     try:
-        try:
-            subprocess.run(["pkill", "-f", MEDIA_OVERLAY_MARKER], check=False)
-        except Exception:
-            pass
+        if is_video and ext != ".gif":
+            _reap_other_media_overlays({os.getpid(), os.getppid()})
         if is_video and shutil.which("mpv"):
             base_vcmd = [
                 "mpv",
                 "--no-config",
                 "--force-window=immediate",
                 "--x11-netwm=yes",
-                f"--title={MEDIA_OVERLAY_MARKER}",
+                f"--title={win_marker}",
                 "--no-border",
                 "--ontop",
                 f"--geometry={win_w}x{win_h}+{pos_x}+{pos_y}",
@@ -2671,7 +2688,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 stdout=subprocess.DEVNULL,
                 stderr=err_dest,
             )
-            wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
+            wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
             if proc.poll() is not None and (time.time() - t0) < 0.9:
                 proc = subprocess.Popen(
                     [*base_vcmd, "--vo=x11", "--hwdec=no", target],
@@ -2679,8 +2696,11 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                     stdout=subprocess.DEVNULL,
                     stderr=err_dest,
                 )
-                wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
+                wid = _shape_honeybot_overlay_window(None, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
             _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
+            if ext == ".gif":
+                time.sleep(0.04)
+                _reap_other_media_overlays({os.getpid(), os.getppid(), proc.pid})
             proc.wait(timeout=duration + 5.0)
         elif shutil.which("mpv"):
             base_cmd = [
@@ -2688,7 +2708,7 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 "--no-config",
                 "--force-window=immediate",
                 "--x11-netwm=yes",
-                f"--title={MEDIA_OVERLAY_MARKER}",
+                f"--title={win_marker}",
                 "--no-border",
                 "--ontop",
                 f"--geometry={win_w}x{win_h}+{pos_x}+{pos_y}",
@@ -2700,12 +2720,14 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
             mask_bytes = _build_1bit_alpha_mask_stdlib(target, win_w, win_h) if target.lower().endswith(".png") else None
             t0 = time.time()
             proc = subprocess.Popen([*base_cmd, "--vo=x11", target], env=env, stdout=subprocess.DEVNULL, stderr=err_dest)
-            wid = _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
+            wid = _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
             if proc.poll() is not None and (time.time() - t0) < 0.8:
                 proc = subprocess.Popen([*base_cmd, target], env=env, stdout=subprocess.DEVNULL, stderr=err_dest)
-                wid = _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y)
+                wid = _shape_honeybot_overlay_window(mask_bytes, win_w, win_h, env, pos_x=pos_x, pos_y=pos_y, marker=win_marker)
             paused_pids = _pause_honeybot_stage_for_weebo(pause_audio=should_pause_audio)
             _enforce_overlay_z_order(wid, pos_x, pos_y, win_w, win_h, env)
+            time.sleep(0.04)
+            _reap_other_media_overlays({os.getpid(), os.getppid(), proc.pid})
             proc.wait(timeout=duration + 2.0)
         elif not is_video and shutil.which("feh") and not target.startswith(("http://", "https://")):
             img_w, img_h = _read_image_dimensions(target) if os.path.isfile(target) else (1440, 810)
@@ -2761,7 +2783,9 @@ def conjure_media(media_spec, duration=None, mute=False, _direct=False, trigger_
                 except Exception:
                     pass
         try:
-            Path(WEEBO_STAGE_PAUSE_FILE).unlink(missing_ok=True)
+            pf = Path(WEEBO_STAGE_PAUSE_FILE)
+            if pf.is_file() and pf.read_text(encoding="utf-8", errors="ignore").strip() in ("", str(os.getpid())):
+                pf.unlink(missing_ok=True)
         except Exception:
             pass
         if err_f is not None:
