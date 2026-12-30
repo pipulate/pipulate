@@ -166,7 +166,7 @@ def get_service():
         flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), SCOPES)
         creds = flow.run_local_server(port=0)
         _write_token(resolve_token_path(), creds)
-    return build('webmasters', 'v3', credentials=creds)
+    return build('searchconsole', 'v1', credentials=creds, cache_discovery=False)
 
 
 def check():
@@ -188,7 +188,7 @@ def check():
         return 1
     socket.setdefaulttimeout(15)
     try:
-        service = build('webmasters', 'v3', credentials=creds)
+        service = build('searchconsole', 'v1', credentials=creds, cache_discovery=False)
         resp = service.sites().list().execute()
     except HttpError as e:
         sys.stderr.write(f"gsc RED gate2: API rejected the call: {e}\n")
@@ -216,36 +216,44 @@ def list_properties(service, max_items):
               "Search Console properties?)")
         return
     for e in sorted(entries, key=lambda x: x.get('siteUrl', ''))[:max_items]:
-        print(f"{e.get('siteUrl', '?')}  [{e.get('permissionLevel', '?')}]")
+        plat = e.get('platformProperty')
+        plat_s = f"  platform={json.dumps(plat, sort_keys=True)}" if plat else ""
+        print(f"{e.get('siteUrl', '?')}  [{e.get('permissionLevel', '?')}]{plat_s}")
     print("\n# Next: python connectors/gsc.py sc-domain:example.com   "
           "(top queries, last 28 days)")
 
 
-def list_top_queries(service, site, max_items):
-    """LIST mode, property token: top queries over the trailing 28 complete days."""
+def list_top_queries(service, site, max_items, scope='', search_type=''):
+    """LIST mode, property token: top queries (or AI-cited pages) over trailing 28 days."""
     end = date.today() - timedelta(days=3)   # GSC data lags ~2-3 days
     start = end - timedelta(days=27)
+    is_gen_ai = (scope or '').strip().lower() in ('generativeai', 'generative_ai')
+    dim = 'page' if is_gen_ai else 'query'
     body = {
         'startDate': start.isoformat(),
         'endDate': end.isoformat(),
-        'dimensions': ['query'],
+        'dimensions': [dim],
         'rowLimit': max_items,
     }
+    if scope:
+        body['scope'] = 'generativeAi' if is_gen_ai else scope.strip()
+    if search_type:
+        body['type'] = search_type.strip()
     resp = service.searchanalytics().query(siteUrl=site, body=body).execute()
     rows = resp.get('rows', [])
-    print(f"# GSC top queries for {site} ({start} .. {end}, cap {max_items})\n")
+    tag = (f" [scope={body['scope']}]" if 'scope' in body else "") + (f" [type={body['type']}]" if 'type' in body else "")
+    print(f"# GSC top {dim}s for {site}{tag} ({start} .. {end}, cap {max_items})\n")
     if not rows:
         print("(no rows -- check the property token: 'sc-domain:example.com' "
               "or 'https://example.com/')")
         return
-    print(f"{'clicks':>7}  {'impr':>8}  {'ctr%':>6}  {'pos':>6}  query")
+    print(f"{'clicks':>7}  {'impr':>8}  {'ctr%':>6}  {'pos':>6}  {dim}")
     for r in rows[:max_items]:
         q = (r.get('keys') or ['?'])[0]
+        pos_s = f"{r['position']:>6.1f}" if 'position' in r else "   n/a"
         print(f"{int(r.get('clicks', 0)):>7}  {int(r.get('impressions', 0)):>8}  "
-              f"{100 * r.get('ctr', 0):>6.2f}  {r.get('position', 0):>6.1f}  {q}")
-    print("\n# Next: python connectors/gsc.py "
-          "'{\"startDate\":\"" + start.isoformat() + "\",\"endDate\":\"" + end.isoformat() +
-          "\",\"dimensions\":[\"page\"]}' --site " + site)
+              f"{100 * r.get('ctr', 0):>6.2f}  {pos_s}  {q}")
+    print("\n# Next: python connectors/gsc.py " + site + " --scope generativeAi")
 
 
 def run_query(service, site, raw_query, max_items):
@@ -287,6 +295,10 @@ def main():
     parser.add_argument('--site', default=os.getenv('PIPULATE_GSC_SITE'),
                         help='Property coordinate for FETCH mode '
                              '(default: PIPULATE_GSC_SITE env).')
+    parser.add_argument('--scope', default='',
+                        help='Optional Search Console v1 scope (overall or generativeAi).')
+    parser.add_argument('--type', dest='search_type', default='',
+                        help='Optional search type (web, webMultimodal, discover, video, image, news).')
     parser.add_argument('-n', '--max', type=int, default=25,
                         help='Output cap per THE PROBE ECONOMY RULE (default: 25).')
     parser.add_argument('--check', action='store_true',
@@ -306,7 +318,7 @@ def main():
         elif arg.strip().startswith('{') or any(ch.isspace() for ch in arg.strip()):
             run_query(service, args.site, arg, args.max)
         else:
-            list_top_queries(service, arg, args.max)
+            list_top_queries(service, arg, args.max, scope=args.scope, search_type=args.search_type)
     except HttpError as e:
         die(f"GSC API error: {e}")
 
