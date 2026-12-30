@@ -14,6 +14,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -25,7 +26,9 @@ MEDIA_OVERLAY_MARKER = "honeybot_media_overlay"
 OBSIDIAN_RGB = (17, 17, 17)
 SUPPORTED_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mkv", ".mov")
 VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov")
-DEFAULT_SEAL_ALIASES = frozenset({"", "seal", "wax", "ambigram", "ambigram-209", "default"})
+DEFAULT_SEAL_ALIASES = frozenset({"", "seal", "wax", "ambigram", "seal-ambigram", "ambigram-209", "default"})
+WEEBO_ROLE_PREFIXES = ("art", "brand", "chart", "clip", "pair", "photo", "seal")
+_VALID_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 STUDIO_MAX_W = 1360
 STUDIO_MAX_H = 816
@@ -40,6 +43,8 @@ def default_wax_seal_path():
     """Return the tracked Book of Proof Wax Seal path in the Pipulate repo."""
     repo_root = Path(__file__).resolve().parents[1]
     for cand in (
+        repo_root / "assets" / "images" / "seal-ambigram.png",
+        LOCAL_WEEBO_DIR / "seal-ambigram.png",
         repo_root / "assets" / "images" / "ambigram-209.png",
         repo_root / "ambigram-209.png",
     ):
@@ -169,28 +174,44 @@ def compute_studio_fit(img_w, img_h, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H):
     return max(16, int(round(w * scale))), max(16, int(round(h * scale)))
 
 
-def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H):
+def normalize_weebo_slug(raw: str) -> str:
+    """Normalize a raw name or filename into a lowercase hyphenated flat-store slug."""
+    s = str(raw or "").strip()
+    s = os.path.splitext(s)[0] if os.path.splitext(s)[1].lower() in SUPPORTED_EXTS else s
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def is_valid_weebo_slug(raw: str) -> bool:
+    """True when raw (minus optional media extension) is a canonical lowercase hyphenated slug."""
+    s = str(raw or "").strip()
+    s = os.path.splitext(s)[0] if os.path.splitext(s)[1].lower() in SUPPORTED_EXTS else s
+    return bool(_VALID_SLUG_RE.fullmatch(s))
+
+
+def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, slug=None, lib_dir=None):
     """Enroll asset into ~/.local/share/pipulate/weebo/, archiving oversized IMAGE masters in masters/."""
     src = Path(src_path).resolve()
     if not src.is_file() or src.suffix.lower() not in SUPPORTED_EXTS:
         return src
+    base_dir = Path(lib_dir or LOCAL_WEEBO_DIR).expanduser()
+    t_stem = normalize_weebo_slug(slug) if slug else src.stem
     repo_root = Path(__file__).resolve().parents[1].resolve()
     seal = default_wax_seal_path()
-    if (seal and src == seal) or str(src).startswith(str(repo_root / "assets")):
+    if not slug and ((seal and src == seal) or str(src).startswith(str(repo_root / "assets"))):
         return src
-    masters_dir = LOCAL_WEEBO_DIR / "masters"
+    masters_dir = base_dir / "masters"
     src_is_master = src.parent.resolve() == masters_dir.resolve()
     try:
-        LOCAL_WEEBO_DIR.mkdir(parents=True, exist_ok=True)
+        base_dir.mkdir(parents=True, exist_ok=True)
         if _classify_ext(str(src)) == "IMAGE":
             img_w, img_h = read_image_dimensions(src)
             fit_w, fit_h = compute_studio_fit(img_w, img_h, max_w=max_w, max_h=max_h)
             if (fit_w, fit_h) != (img_w, img_h):
                 masters_dir.mkdir(parents=True, exist_ok=True)
-                master_dest = masters_dir / src.name
+                master_dest = masters_dir / f"{t_stem}{src.suffix.lower()}"
                 alpha = has_alpha_channel(src)
                 out_ext = ".png" if (alpha or src.suffix.lower() == ".png") else src.suffix.lower()
-                dest = LOCAL_WEEBO_DIR / f"{src.stem}{out_ext}"
+                dest = base_dir / f"{t_stem}{out_ext}"
                 st = src.stat()
                 if not src_is_master and dest.is_file() and master_dest.is_file() and master_dest.stat().st_size == st.st_size and int(master_dest.stat().st_mtime) == int(st.st_mtime) and read_image_dimensions(dest) == (fit_w, fit_h):
                     return dest.resolve()
@@ -202,11 +223,11 @@ def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H):
                     tmp_dest = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
                     raw_im.convert(mode).resize((fit_w, fit_h), Image.Resampling.LANCZOS).save(tmp_dest, "PNG" if mode == "RGBA" else ("WEBP" if out_ext == ".webp" else "JPEG"))
                     os.replace(tmp_dest, dest)
-                if dest.resolve() != src and src.parent.resolve() == LOCAL_WEEBO_DIR.resolve():
+                if dest.resolve() != src and src.parent.resolve() == base_dir.resolve():
                     src.unlink(missing_ok=True)
                 print(f"📦 Archived master [{img_w}x{img_h}] -> {master_dest} & studio-fitted [{fit_w}x{fit_h}] -> {dest} (shorthand: `weebo {dest.stem}`)", file=sys.stderr)
                 return dest.resolve()
-        dest = LOCAL_WEEBO_DIR / src.name
+        dest = base_dir / f"{t_stem}{src.suffix.lower()}"
         if dest.resolve() != src and (not dest.is_file() or src.stat().st_mtime > dest.stat().st_mtime):
             shutil.copy2(src, dest)
             print(f"📦 Rolled into local Weebo library: {dest} (shorthand: `weebo {dest.stem}`)", file=sys.stderr)
@@ -215,28 +236,25 @@ def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H):
         return src
 
 
-def list_shorthand_assets(limit=50):
-    """Return list of (stem, Path, role) across the Wax Seal and local Weebo library."""
-    items = []
-    seen_stems = set()
+def list_shorthand_assets(limit=250, prefix="", lib_dir=None):
+    """Return (label, Path) tuples sorted general-to-specific (alphabetical flat-store keys)."""
+    pfx = str(prefix or "").strip().lower()
+    items, seen_stems, lib_items = [], set(), []
     seal = default_wax_seal_path()
-    if seal:
-        items.append(("seal / ambigram (default)", seal))
+    if seal and not lib_dir:
         seen_stems.add(seal.stem.lower())
-    for d in candidate_search_dirs():
-        files = sorted(
-            (p for p in d.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for p in files:
-            key = p.stem.lower()
-            if key not in seen_stems:
-                seen_stems.add(key)
-                items.append((p.stem, p))
-                if len(items) >= limit:
-                    return items
-    return items
+        if not pfx or any(t.startswith(pfx) for t in ("seal", "ambigram", seal.stem.lower())):
+            items.append(("seal / ambigram (default)", seal))
+    dirs = [Path(lib_dir).expanduser()] if lib_dir else candidate_search_dirs()
+    for d in dirs:
+        for p in (sorted(d.iterdir(), key=lambda x: x.name.lower()) if d.is_dir() else ()):
+            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
+                key = p.stem.lower()
+                if key not in seen_stems and (not pfx or key.startswith(pfx)):
+                    seen_stems.add(key)
+                    lib_items.append((p.stem, p))
+    lib_items.sort(key=lambda pair: pair[0].lower())
+    return (items + lib_items)[:limit]
 
 
 def _classify_ext(path_or_url):
@@ -340,7 +358,6 @@ def resolve_media_target(raw_spec, default_duration=None, enroll=False):
 
 def get_screen_dimensions(env=None):
     """Query live XFCE/X11 desktop geometry (screen_w, screen_h, origin_x, origin_y)."""
-    import re
     q_env = env if env is not None else os.environ.copy()
     if not q_env.get("DISPLAY"):
         q_env["DISPLAY"] = ":0"
