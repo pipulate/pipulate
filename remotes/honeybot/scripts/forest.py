@@ -216,7 +216,7 @@ PRIMARY_FEED_SAY = (
 )
 PRIMARY_FEED_LINES = [
     "Step one: wind down wasteful weekly industrial S E O crawls and fragile ten-thousand-dollar-a-month off-C D N JavaScript pre-render proxies to fund your entire A I Readiness transition.",
-    "Step two: make your free-and-open website your primary feed — clean L L M S dot text and hierarchical sitemap dot X M L files guide any agent in three hops to bimodal R F C 9110 Markdown pages carrying live J SON L D offers, refreshed instantly by batch-purging changed U R Ls at the C D N edge with zero cron jobs.",
+    "Step two: make your free-and-open website your primary feed — clean L L M S dot text and hierarchical sitemap dot X M L files guide any agent in three hops to bimodal R F C 9110 Markdown pages carrying live J SON L D offers, refreshed instantly by batch-purging changed URLs at the C D N edge with zero cron jobs.",
     "Step three: what you are watching on this live server log is genuine back-end Agentic Commerce theater — every human or A I agent hitting MikeLev.in slash tip logs wire truth with addresses masked on screen right up to the final-mile zero-key checkout handoff, or type 9 1 1 in live chat to audit a site on air!",
 ]
 
