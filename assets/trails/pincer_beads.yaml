@@ -30,7 +30,7 @@ beats:
     sound: assets/sounds/ding.wav
     say: "Clean RFC 9110 Markdown, served straight from SunPug.io."
     weebo:
-      asset: sunpug-ermine-diptych
+      asset: brand-sunpug-ermine
       pos: top-right
       duration: 2.8
       wait: false
@@ -49,14 +49,14 @@ beats:
     sound: assets/sounds/pinball_flipper_l.wav
     say: "Front door rationed. Back door wide open."
     weebo:
-      asset: seal
+      asset: seal-ambigram
       pos: bottom-right
       duration: 2.4
       wait: false
     hold: 0.5
 
   - beat: weebo
-    asset: google-pincer-illustrated
+    asset: art-google-pincer
     pos: center
     duration: 3.2
     say: "Dog-pile on the rabbit."

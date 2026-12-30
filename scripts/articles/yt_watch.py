@@ -663,7 +663,7 @@ def _actuate_allowlisted_chat_command(parsed_cmd, dry_run: bool = False, dj_tag:
         st_m["last_weebo_trigger"], st_m["armed_pinball_due_ts"], st_m["armed_weebo_due_ts"] = now_ts, 0.0, 0.0
         _save_ytwatch_state(st_m)
         subprocess.Popen(
-            [sys.executable, str(weebo_p), "--remote", "--chat-max", "mike-headroom"],
+            [sys.executable, str(weebo_p), "--remote", "--chat-max", "clip-mike-headroom"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1713,7 +1713,7 @@ def _ytlog_ts():
 
 
 def parse_ytmax_mode(raw_spec=None) -> tuple:
-    """Return (mode, odds, asset_spec) for Max Headroom popups; defaults to ('skinner', 12, 'mike-headroom') when unset."""
+    """Return (mode, odds, asset_spec) for Max Headroom popups; defaults to ('skinner', 12, 'clip-mike-headroom') when unset."""
     if raw_spec is not None:
         raw = str(raw_spec).strip()
     else:
@@ -1721,21 +1721,23 @@ def parse_ytmax_mode(raw_spec=None) -> tuple:
         raw = vault_val if vault_val else os.environ.get("PIPULATE_YTWATCH_WEEBO", "").strip()
     low = raw.lower()
     if not low:
-        return ("skinner", 12, "mike-headroom")
+        return ("skinner", 12, "clip-mike-headroom")
     if low in ("0", "off", "false", "none", "no", "stop", "mute", "disable", "disabled"):
         return ("off", 0, "")
     if low in ("1", "on", "true", "yes", "auto", "always", "enable", "enabled"):
-        return ("on", 1, "mike-headroom")
+        return ("on", 1, "clip-mike-headroom")
     if low in ("skinner", "random", "slot", "vegas"):
-        return ("skinner", 12, "mike-headroom")
+        return ("skinner", 12, "clip-mike-headroom")
     m = re.match(r"^(?:1[:/]|vr-?)?(\d+)$", low)
     if m:
         n = int(m.group(1))
         if n <= 0:
             return ("off", 0, "")
         if n == 1:
-            return ("on", 1, "mike-headroom")
-        return ("skinner", n, "mike-headroom")
+            return ("on", 1, "clip-mike-headroom")
+        return ("skinner", n, "clip-mike-headroom")
+    if low == "mike-headroom":
+        return ("asset", 1, "clip-mike-headroom")
     return ("asset", 1, raw)
 
 
@@ -2380,7 +2382,7 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None, ski
         return
     chosen = cfg_spec
     if chosen.lower() == "auto":
-        chosen = "mike-headroom"
+        chosen = "clip-mike-headroom"
         local_lib = Path.home() / ".local" / "share" / "pipulate" / "weebo"
         if local_lib.is_dir():
             files = [p for p in local_lib.iterdir() if p.is_file()]
@@ -2393,7 +2395,7 @@ def _trigger_ytwatch_weebo(weebo_spec=None, duration=None, cur_viewers=None, ski
             )
             for p in files:
                 stem_l = p.stem.lower()
-                if any(k in stem_l for k in ("mike-headroom", "headroom", "max", "halloween")):
+                if any(k in stem_l for k in ("clip-mike-headroom", "mike-headroom", "headroom", "max", "halloween")):
                     chosen = p.stem
                     break
     try:
