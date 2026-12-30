@@ -91,6 +91,7 @@ END_OF_STORY_CARD_LABEL = _forest.END_OF_STORY_CARD_LABEL
 END_OF_STORY_CTA_SAY = _forest.END_OF_STORY_CTA_SAY
 END_OF_STORY_SEAL_STEM = getattr(_forest, "END_OF_STORY_SEAL_STEM", "seal-ambigram")
 END_OF_STORY_WIZARD_STEM = getattr(_forest, "END_OF_STORY_WIZARD_STEM", "seal-ambigram-wizard")
+END_OF_STORY_CTA_BODY_SAY = getattr(_forest, "END_OF_STORY_CTA_BODY_SAY", "")
 END_OF_STORY_CTA_LEAD_SAY = getattr(_forest, "END_OF_STORY_CTA_LEAD_SAY", "")
 END_OF_STORY_CTA_CUT_SAY = getattr(_forest, "END_OF_STORY_CTA_CUT_SAY", "")
 LOOP_SIGNOFF_STEM = _forest.LOOP_SIGNOFF_STEM
@@ -103,7 +104,8 @@ SHOW_OPEN_FALLBACK_SAY = _forest.SHOW_OPEN_FALLBACK_SAY
 _FOREST_SCORE_KEYS = (
     "GLOBAL_WEEBO_STEM", "GLOBAL_WEEBO_DURATION", "GLOBAL_WEEBO_HEADING", "GLOBAL_WEEBO_SAY",
     "LINEAGE_WEEBO_CODAS", "END_OF_STORY_CARD_LABEL", "END_OF_STORY_CTA_SAY",
-    "END_OF_STORY_SEAL_STEM", "END_OF_STORY_WIZARD_STEM", "END_OF_STORY_CTA_LEAD_SAY", "END_OF_STORY_CTA_CUT_SAY",
+    "END_OF_STORY_SEAL_STEM", "END_OF_STORY_WIZARD_STEM", "END_OF_STORY_CTA_BODY_SAY",
+    "END_OF_STORY_CTA_LEAD_SAY", "END_OF_STORY_CTA_CUT_SAY",
     "LOOP_SIGNOFF_STEM", "LOOP_SIGNOFF_DURATION", "LOOP_SIGNOFF_HEADING", "LOOP_SIGNOFF_SAY",
     "SHOW_OPEN_CARD_LABEL", "SHOW_OPEN_WITH_STORY_TEMPLATE", "SHOW_OPEN_FALLBACK_SAY",
 )
@@ -217,11 +219,13 @@ def _append_article_performance(
         },
     ))
     if use_wiz_cut:
-        script.append(("MEDIA", {"path": END_OF_STORY_SEAL_STEM, "duration": 22.0, "overlay": True}))
+        if END_OF_STORY_CTA_BODY_SAY:
+            script.append(("SAY", END_OF_STORY_CTA_BODY_SAY))
+        script.append(("MEDIA", {"path": END_OF_STORY_SEAL_STEM, "duration": 6.0, "overlay": True}))
         script.append(("SAY", END_OF_STORY_CTA_LEAD_SAY))
-        script.append(("MEDIA", {"path": END_OF_STORY_WIZARD_STEM, "duration": 7.5, "overlay": True, "cut": True}))
+        script.append(("MEDIA", {"path": END_OF_STORY_WIZARD_STEM, "duration": 5.5, "overlay": True, "cut": True}))
         script.append(("SAY", END_OF_STORY_CTA_CUT_SAY))
-    script.append(("WAIT", 1))
+    script.append(("WAIT", 4 if use_wiz_cut else 1))
     if is_loop_end and LOOP_SIGNOFF_SAY:
         if LOOP_SIGNOFF_HEADING:
             script.append(("SAY", f"[[HEADING]] {LOOP_SIGNOFF_HEADING}"))

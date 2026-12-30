@@ -159,12 +159,12 @@ END_OF_STORY_CTA_SAY = (
 )
 END_OF_STORY_SEAL_STEM = "seal-ambigram"
 END_OF_STORY_WIZARD_STEM = "seal-ambigram-wizard"
-END_OF_STORY_CTA_LEAD_SAY = (
+END_OF_STORY_CTA_BODY_SAY = (
     "Norma: Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Pinball Machine? "
     "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
-    "and join the Founding 1,000 at MikeLev.in/discord — "
-    "a human operator monitors this fishtank..."
+    "and join the Founding 1,000 at MikeLev.in/discord."
 )
+END_OF_STORY_CTA_LEAD_SAY = "Norma: A human operator monitors this fishtank..."
 END_OF_STORY_CTA_CUT_SAY = "Norma: and can break in live!"
 LOOP_SIGNOFF_STEM = "brand-sunpug-ermine"
 LOOP_SIGNOFF_DURATION = 18.0
