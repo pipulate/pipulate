@@ -89,6 +89,10 @@ GLOBAL_WEEBO_SAY = _forest.GLOBAL_WEEBO_SAY
 LINEAGE_WEEBO_CODAS = _forest.LINEAGE_WEEBO_CODAS
 END_OF_STORY_CARD_LABEL = _forest.END_OF_STORY_CARD_LABEL
 END_OF_STORY_CTA_SAY = _forest.END_OF_STORY_CTA_SAY
+END_OF_STORY_SEAL_STEM = getattr(_forest, "END_OF_STORY_SEAL_STEM", "seal-ambigram")
+END_OF_STORY_WIZARD_STEM = getattr(_forest, "END_OF_STORY_WIZARD_STEM", "seal-ambigram-wizard")
+END_OF_STORY_CTA_LEAD_SAY = getattr(_forest, "END_OF_STORY_CTA_LEAD_SAY", "")
+END_OF_STORY_CTA_CUT_SAY = getattr(_forest, "END_OF_STORY_CTA_CUT_SAY", "")
 LOOP_SIGNOFF_STEM = _forest.LOOP_SIGNOFF_STEM
 LOOP_SIGNOFF_DURATION = _forest.LOOP_SIGNOFF_DURATION
 LOOP_SIGNOFF_HEADING = _forest.LOOP_SIGNOFF_HEADING
@@ -99,6 +103,7 @@ SHOW_OPEN_FALLBACK_SAY = _forest.SHOW_OPEN_FALLBACK_SAY
 _FOREST_SCORE_KEYS = (
     "GLOBAL_WEEBO_STEM", "GLOBAL_WEEBO_DURATION", "GLOBAL_WEEBO_HEADING", "GLOBAL_WEEBO_SAY",
     "LINEAGE_WEEBO_CODAS", "END_OF_STORY_CARD_LABEL", "END_OF_STORY_CTA_SAY",
+    "END_OF_STORY_SEAL_STEM", "END_OF_STORY_WIZARD_STEM", "END_OF_STORY_CTA_LEAD_SAY", "END_OF_STORY_CTA_CUT_SAY",
     "LOOP_SIGNOFF_STEM", "LOOP_SIGNOFF_DURATION", "LOOP_SIGNOFF_HEADING", "LOOP_SIGNOFF_SAY",
     "SHOW_OPEN_CARD_LABEL", "SHOW_OPEN_WITH_STORY_TEMPLATE", "SHOW_OPEN_FALLBACK_SAY",
 )
@@ -201,14 +206,21 @@ def _append_article_performance(
     n_jb = int((next_article or {}).get("jukebox_index") or 0)
     n_tt = str((next_article or {}).get("title") or "").strip()
     next_say = f"Up next in our alternating rotation is story number {n_jb}, {n_tt}. " if (n_jb and n_tt) else ""
+    use_wiz_cut = bool(END_OF_STORY_CTA_LEAD_SAY and END_OF_STORY_CTA_CUT_SAY)
+    card_say = f"That concludes {article['title']}. {next_say}".strip() if use_wiz_cut else f"That concludes {article['title']}. {next_say}{END_OF_STORY_CTA_SAY}"
     script.append((
         "CARD",
         {
             "label": END_OF_STORY_CARD_LABEL,
             "pace": "standard",
-            "say": f"That concludes {article['title']}. {next_say}{END_OF_STORY_CTA_SAY}",
+            "say": card_say,
         },
     ))
+    if use_wiz_cut:
+        script.append(("MEDIA", {"path": END_OF_STORY_SEAL_STEM, "duration": 22.0, "overlay": True}))
+        script.append(("SAY", END_OF_STORY_CTA_LEAD_SAY))
+        script.append(("MEDIA", {"path": END_OF_STORY_WIZARD_STEM, "duration": 7.5, "overlay": True, "cut": True}))
+        script.append(("SAY", END_OF_STORY_CTA_CUT_SAY))
     script.append(("WAIT", 1))
     if is_loop_end and LOOP_SIGNOFF_SAY:
         if LOOP_SIGNOFF_HEADING:

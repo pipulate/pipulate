@@ -110,7 +110,7 @@ OPTICS_SLOT_CHECK_SAY = "Checking self-hosted, vendor-independent Sun Pug instan
 OPTICS_SLOT_FALLBACK_SAY = "911 L L M Optics stacks sixteen wire-truth lenses on any U R L — raw H T T P headers, source H T M L versus hydrated D O M, and R F C 9110 Markdown readiness — sealed in a S H A 256 deed."
 
 # --- 4. Lineage Codas, End-of-Story CTA & Full-Loop Sign-Off (score.py) ---
-GLOBAL_WEEBO_STEM = "shannon-wiener"
+GLOBAL_WEEBO_STEM = "pair-shannon-wiener"
 GLOBAL_WEEBO_DURATION = 32.0
 GLOBAL_WEEBO_HEADING = "The 1948 Cybernetic Coda"
 GLOBAL_WEEBO_SAY = (
@@ -126,7 +126,7 @@ GLOBAL_WEEBO_SAY = (
 LINEAGE_WEEBO_CODAS = (
     {"stem": GLOBAL_WEEBO_STEM, "duration": GLOBAL_WEEBO_DURATION, "heading": GLOBAL_WEEBO_HEADING, "say": GLOBAL_WEEBO_SAY},
     {
-        "stem": "ada-lovelace-grace-hopper-diptych",
+        "stem": "pair-lovelace-hopper",
         "duration": 30.0,
         "heading": "The Software and Compiler Pioneers",
         "say": (
@@ -138,7 +138,7 @@ LINEAGE_WEEBO_CODAS = (
         ),
     },
     {
-        "stem": "alan-turing-alonzo-church-diptych",
+        "stem": "pair-turing-church",
         "duration": 30.0,
         "heading": "The 1936 Computability Twins",
         "say": (
@@ -157,11 +157,20 @@ END_OF_STORY_CTA_SAY = (
     "and join the Founding 1,000 at MikeLev.in/discord — "
     "a human operator monitors this fishtank and can break in live."
 )
-LOOP_SIGNOFF_STEM = "sunpug-ermine-diptych"
+END_OF_STORY_SEAL_STEM = "seal-ambigram"
+END_OF_STORY_WIZARD_STEM = "seal-ambigram-wizard"
+END_OF_STORY_CTA_LEAD_SAY = (
+    "Norma: Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Pinball Machine? "
+    "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
+    "and join the Founding 1,000 at MikeLev.in/discord — "
+    "a human operator monitors this fishtank..."
+)
+END_OF_STORY_CTA_CUT_SAY = "Norma: and can break in live!"
+LOOP_SIGNOFF_STEM = "brand-sunpug-ermine"
 LOOP_SIGNOFF_DURATION = 18.0
 LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
 LOOP_SIGNOFF_SAY = (
-    "That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
+    "Norma: That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
     "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued twenty-seventeen "
     "closet laptop that escaped Windows Eleven by switching to Nix O S."
 )
@@ -258,7 +267,7 @@ def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, p
 GOOGLE_PINCER_BEAD = _make_station_bead(
     "THE GOOGLE\nPINCER",
     "You are watching the live pulse of a one-person closet e-commerce server — the same fundamentals as a Shopify store, owned end-to-end by one D I Y builder exposing thirty-two months of Google Search Console receipts.",
-    ("MEDIA", {"path": "google-pincer-illustrated", "duration": 28.0, "overlay": True}),
+    ("MEDIA", {"path": "art-google-pincer", "duration": 28.0, "overlay": True}),
     [
         "Top chart: organic search climbed to four-point-five thousand clicks before an April twenty-seventh cliff cut ninety percent overnight — even while our S Q Lite logs prove verified Googlebot received thirty-three thousand seven hundred clean two-hundred O K pages and zero four-oh-three blocks.",
         "Bottom chart: eighteen months later, impressions surged past two thousand a day at an improved rank of sixteen-point-five, yet clicks stayed starved at zero-point-five percent while paying Kagi engineers clicked more than twice as much across just four posts.",
@@ -481,7 +490,7 @@ ARCHIVED_STATION_BEADS = {
     "odd_couple": _make_station_bead(
         "SHANNON &\nWIENER 1948",
         "Meet the two 1948 patron saints of cybernetic steering and lossless digital bits.",
-        ("MEDIA", {"path": "shannon-wiener", "duration": 28.0, "overlay": True}),
+        ("MEDIA", {"path": "pair-shannon-wiener", "duration": 28.0, "overlay": True}),
         [
             "In 1948, James Gleick's odd couple — Claude Shannon juggling on a unicycle at Bell Labs, and Norbert Wiener pacing in a three-piece suit at MIT — mapped both halves of this machine.",
             "Wiener proved steady steering requires damped, full-day feedback rather than twitchy overshoot, while Shannon proved digital bits copy forever with zero generation loss — exposing Cloud subscriptions as 1965 mainframe rent.",
