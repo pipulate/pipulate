@@ -159,11 +159,14 @@ END_OF_STORY_CTA_SAY = (
 )
 END_OF_STORY_SEAL_STEM = "seal-ambigram"
 END_OF_STORY_WIZARD_STEM = "seal-ambigram-wizard"
-END_OF_STORY_CTA_BODY_SAY = (
-    "Norma: Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Pinball Machine? "
+END_OF_STORY_CTA_INTRO_SAY = (
+    "Ready to defeat the Final Boss and own your own home-lab A.I. Observatory Fishtank Pinball Machine?"
+)
+END_OF_STORY_CTA_CARD_SAY = (
     "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
     "and join the Founding 1,000 at MikeLev.in/discord."
 )
+END_OF_STORY_CTA_BODY_SAY = f"Norma: {END_OF_STORY_CTA_INTRO_SAY} {END_OF_STORY_CTA_CARD_SAY}"
 END_OF_STORY_CTA_LEAD_SAY = "Norma: A human operator monitors this fishtank..."
 END_OF_STORY_CTA_CUT_SAY = "Norma: and can break in live!"
 LOOP_SIGNOFF_STEM = "brand-sunpug-ermine"
@@ -171,7 +174,7 @@ LOOP_SIGNOFF_DURATION = 18.0
 LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
 LOOP_SIGNOFF_SAY = (
     "Norma: That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
-    "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued 10 year old laptop "
+    "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued 10 year old "
     "laptop that escaped Windows Eleven by switching to Nix O S."
 )
 

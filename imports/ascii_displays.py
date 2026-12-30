@@ -1135,8 +1135,11 @@ def _tittle_actor_state_at(local_t: float) -> tuple:
     return (-3, 5, TITTLE_BALL_STYLE)
 
 def _tittle_pace_params(pace: str = "standard") -> tuple:
-    """Return (perch_sec, stagger_sec, speed, settle_pad, dt) with ~3.5-4.0s logarithmic perched setup."""
-    if str(pace or "standard").strip().lower() in ("fast", "bumper", "brisk"):
+    """Return (perch_sec, stagger_sec, speed, settle_pad, dt) for tittle-drop cards."""
+    p = str(pace or "standard").strip().lower()
+    if p in ("cta", "story_cta"):
+        return (1.95, 3.30, 1.0, 0.60, 0.025)
+    if p in ("fast", "bumper", "brisk"):
         return (3.65, 0.52, 1.45, 0.50, 0.022)
     return (4.00, 0.95, 1.0, 0.60, 0.028)
 
