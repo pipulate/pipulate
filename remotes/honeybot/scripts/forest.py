@@ -270,7 +270,7 @@ def _make_station_bead(card_label, card_say, capstone_cue, forest_story_lines, p
 GOOGLE_PINCER_BEAD = _make_station_bead(
     "THE GOOGLE\nPINCER",
     "You are watching the live pulse of a one-person closet e-commerce server — the same fundamentals as a Shopify store, owned end-to-end by one D I Y builder exposing thirty-two months of Google Search Console receipts.",
-    ("MEDIA", {"path": "art-google-pincer", "duration": 38.0, "overlay": True}),
+    ("MEDIA", {"path": "art-google-pincer", "duration": 50.0, "overlay": True}),
     [
         "Top chart: after a site reset, organic search climbed to four-point-five thousand clicks. Now look at the Coyote because on April twenty-seventh, after 250 articles, a cliff cut ninety percent overnight — even while our S Q Lite logs prove verified Googlebot received thirty-three thousand seven hundred clean two-hundred O K pages and zero four-oh-three blocks.",
         "Bottom chart: eighteen months later after the cold winter, impressions surged past two thousand a day at an improved rank of sixteen-point-five, yet clicks stayed starved at zero-point-five percent while paying Kagi engineers clicked more than twice as much across just four posts. This is a documented recovery from that sudden drop in Google traffic site owners using generative AI content are experiencing all over the world today. A partial recovery took eighteen months. Did you screen shot that? ",
