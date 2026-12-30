@@ -38,6 +38,7 @@ from imports.ascii_displays import compute_ols_velocity, render_sparkline
 
 CONFIG_DIR = Path.home() / ".config" / "pipulate"
 GSC_PORTAL_CACHE_FILE = Path(os.environ.get("PIPULATE_GSC_PORTAL_CACHE", CONFIG_DIR / "gsc_portal_cache.json")).expanduser()
+MARKOV_COMPASS_CACHE_FILE = Path(os.environ.get("PIPULATE_MARKOV_COMPASS_CACHE", CONFIG_DIR / "markov_compass_cache.json")).expanduser()
 TARGETS_FILE = Path(
     os.environ.get("PIPULATE_BLOGS_CONFIG", CONFIG_DIR / "blogs.json")
 ).expanduser()
@@ -402,9 +403,26 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
     span = [(start_d + _dt.timedelta(days=i)).isoformat() for i in range(eff_days)]
     idx_m = {d: i for i, d in enumerate(span)}
     socket.setdefaulttimeout(15)
-    service = build("webmasters", "v3", credentials=creds)
+    service = build("searchconsole", "v1", credentials=creds, cache_discovery=False)
     half = max(1, eff_days // 2)
     used_site, d_rows, p_rows, q0_rows, q1_rows, qp_rows, last_err = site, None, None, [], [], [], ""
+    ai_d_rows, ai_p_rows, mm_p_rows, br_rows, fleet_doors, creator_profiles = [], [], [], [], [], []
+    own_keys = ("mikelev", "pipulate", "sunpug", "levinix", "levinux", "npvg", "lpvg", "qamy", "rfc911", "guerillatech")
+    try:
+        for se in service.sites().list().execute().get("siteEntry") or []:
+            su = str(se.get("siteUrl") or "")
+            if any(k in su.lower() for k in own_keys):
+                if su.startswith("sc-creator-profile:"):
+                    creator_profiles.append([su, se.get("platformProperty")])
+                else:
+                    fleet_doors.append(su)
+    except Exception:
+        pass
+    def _q_opt(c_u: str, b_d: dict) -> list:
+        try:
+            return service.searchanalytics().query(siteUrl=c_u, body={"startDate": span[0], "endDate": span[-1], **b_d}).execute().get("rows") or []
+        except Exception:
+            return []
     for cand in ([site, "https://mikelev.in/"] if site == "sc-domain:mikelev.in" else [site]):
         try:
             r_d = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["date"], "rowLimit": eff_days + 5}).execute()
@@ -415,6 +433,10 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
                 qp_rows = service.searchanalytics().query(siteUrl=cand, body={"startDate": span[0], "endDate": span[-1], "dimensions": ["query", "page"], "rowLimit": int(max_rows) * 2}).execute().get("rows") or []
             except Exception:
                 q0_rows, q1_rows, qp_rows = [], [], []
+            ai_d_rows = _q_opt(cand, {"dimensions": ["date"], "scope": "generativeAi", "rowLimit": eff_days + 5})
+            ai_p_rows = _q_opt(cand, {"dimensions": ["page"], "scope": "generativeAi", "rowLimit": int(max_rows)})
+            mm_p_rows = _q_opt(cand, {"dimensions": ["page"], "type": "webMultimodal", "rowLimit": min(50, int(max_rows))})
+            br_rows = _q_opt(cand, {"dimensions": ["brandedClassification"]})
             used_site, d_rows, p_rows = cand, (r_d.get("rows") or []), (r_p.get("rows") or [])
             break
         except HttpError as exc:
@@ -447,9 +469,25 @@ def sync_gsc_portal_cache(site: str = "sc-domain:mikelev.in", days: int = 28, ma
             im_q, cl_q, pos_q = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0))), float(r.get("position") or 0.0)
             rec_q = by_q.setdefault(qk, [0, 0, 0.0, 0, 0, 0.0, q_raw])
             rec_q[w_idx], rec_q[w_idx + 1], rec_q[w_idx + 2] = rec_q[w_idx] + im_q, rec_q[w_idx + 1] + cl_q, rec_q[w_idx + 2] + pos_q * max(1, im_q)
+    ai_impr_d, ai_clk_d, ai_by_p, mm_by_p = [0] * eff_days, [0] * eff_days, {}, {}
+    for r in ai_d_rows:
+        dy = str((r.get("keys") or [""])[0])
+        if dy in idx_m:
+            ai_impr_d[idx_m[dy]], ai_clk_d[idx_m[dy]] = int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0)))
+    for r in ai_p_rows:
+        np, im_i, cl_i = _norm_site_path((r.get("keys") or ["/"])[0]), int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0)))
+        cur_a = ai_by_p.get(np, [0, 0])
+        ai_by_p[np] = [cur_a[0] + im_i, cur_a[1] + cl_i]
+    for r in mm_p_rows:
+        np, im_i, cl_i, pos_m = _norm_site_path((r.get("keys") or ["/"])[0]), int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0))), float(r.get("position") or 0.0)
+        cur_m = mm_by_p.get(np, [0, 0, 0.0])
+        mm_by_p[np] = [cur_m[0] + im_i, cur_m[1] + cl_i, cur_m[2] + pos_m * max(1, im_i)]
+    ai_pages = sorted(([p_k, int(v[0]), int(v[1]), round(100.0 * v[1] / max(1, v[0]), 2)] for p_k, v in ai_by_p.items()), key=lambda x: (x[1] - x[2], x[1], x[2]), reverse=True)
+    mm_pages = sorted(([p_k, int(v[0]), int(v[1]), round(v[2] / max(1, v[0]), 1)] for p_k, v in mm_by_p.items()), key=lambda x: (x[1], x[2]), reverse=True)
+    branded = {str((r.get("keys") or [""])[0]): [int(round(float(r.get("impressions") or 0))), int(round(float(r.get("clicks") or 0)))] for r in br_rows if (r.get("keys") or [""])[0]}
     queries = sorted(([v[6], v[0] + v[3], v[1] + v[4], round((v[5] / v[3]) if v[3] > 0 else (v[2] / max(1, v[0])), 1), v[0], v[3], v[1], v[4], q_best_p.get(qk, (0, "/"))[1]] for qk, v in by_q.items()), key=lambda x: (1 if (3.0 <= x[3] <= 30.0 and (x[5] > x[4] or x[7] > x[6])) else 0, 1 if 3.0 <= x[3] <= 30.0 else 0, x[5] - x[4], x[1] - x[2], x[1]), reverse=True)
     pages = sorted(([p_k, int(v[0]), int(v[1]), round(100.0 * v[1] / max(1, v[0]), 2), round(v[2] / max(1, v[0]), 1)] for p_k, v in by_p.items()), key=lambda x: (x[1] - x[2], x[1], x[2]), reverse=True)
-    payload = {"status": "ok", "site": used_site, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start": span[0], "end": span[-1], "span": span, "total_impr": sum(impr_d), "total_clicks": sum(clk_d), "impr_daily": impr_d, "clicks_daily": clk_d, "pages": pages[:max_rows], "queries": queries[:max_rows]}
+    payload = {"status": "ok", "api_version": "searchconsole_v1", "site": used_site, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "start": span[0], "end": span[-1], "span": span, "total_impr": sum(impr_d), "total_clicks": sum(clk_d), "impr_daily": impr_d, "clicks_daily": clk_d, "pages": pages[:max_rows], "queries": queries[:max_rows], "ai_total_impr": sum(ai_impr_d), "ai_total_clicks": sum(ai_clk_d), "ai_impr_daily": ai_impr_d, "ai_clicks_daily": ai_clk_d, "ai_pages": ai_pages[:max_rows], "mm_total_impr": sum(x[1] for x in mm_pages), "mm_total_clicks": sum(x[2] for x in mm_pages), "multimodal_pages": mm_pages[:50], "branded": branded, "fleet_doors": sorted(fleet_doors), "creator_profiles": creator_profiles}
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     tmp_p = GSC_PORTAL_CACHE_FILE.with_suffix(".tmp")
     tmp_p.write_text(json.dumps(payload), encoding="utf-8")
@@ -476,6 +514,12 @@ def _print_gsc_portal_subblock(ext: dict, slug_map: dict, top_k: int = 3) -> Non
     st_i, tot_i, tot_c = compute_ols_velocity(im_14), int(gsc_c.get("total_impr") or 0), int(gsc_c.get("total_clicks") or 0)
     wh = _wire_human_by_path(ext)
     print(f"  • [gsc-portal 28d  | impr={tot_i:,}, clk={tot_c:,} ({100.0 * max(0, tot_i - tot_c) / max(1, tot_i):.1f}% zero-click)] 14d {(render_sparkline(im_14, width=14) or '—')} {st_i['arrow']} {st_i['slope']:+.1f}/d ({gsc_c.get('start', '')}..{gsc_c.get('end', '')})")
+    if "ai_total_impr" in gsc_c:
+        ai_i, ai_c, mm_i = int(gsc_c.get("ai_total_impr") or 0), int(gsc_c.get("ai_total_clicks") or 0), int(gsc_c.get("mm_total_impr") or 0)
+        ai_14 = (gsc_c.get("ai_impr_daily") or [0, 0])[-14:]
+        st_ai, top_ai = compute_ols_velocity(ai_14), ((gsc_c.get("ai_pages") or [[None, 0, 0]])[0])
+        top_s = f" | top: mikelev.in{top_ai[0]} (ai={int(top_ai[1])},clk={int(top_ai[2])})" if top_ai[0] else ""
+        print(f"  • [gsc-genai 28d   | ai_impr={ai_i:,}, clk={ai_c} ({100.0 * ai_c / max(1, ai_i):.2f}% ctr, no-pos), serp={max(0, tot_i - ai_i):,}, mm={mm_i}] 14d {(render_sparkline(ai_14, width=14) or '—')} {st_ai['arrow']} {st_ai['slope']:+.1f}/d{top_s}")
     for p_s, im_n, cl_n, _, pos_f in (gsc_c.get("pages") or [])[:top_k]:
         kws = ", ".join(_match_path_keywords(p_s, slug_map)) or "non-post surface"
         print(f"  • [gsc-unclicked   | impr={int(im_n):4d}, clk={int(cl_n):2d}, pos={float(pos_f):4.1f}, wire={wh[_norm_site_path(p_s)]:2d}] mikelev.in{p_s} -> ({kws})")
@@ -534,10 +578,19 @@ def _topic_demand_boosts(slug_map: dict, ext: dict, gsc_c: dict, yt: dict | None
     for sl_a, _, cnt in wd.get("post_convs") or []:
         for k in (slug_map.get(str(sl_a).lower()) or {}).get("kws", [])[:3]:
             pull[k] += 3.0 * float(cnt or 0)
+    ai_p_map = {_norm_site_path(r[0]): (int(r[1] or 0), int(r[2] or 0)) for r in ((gsc_c or {}).get("ai_pages") or []) if r}
     for p_s, im_n, cl_n, _, pos_f in (gsc_c or {}).get("pages") or []:
         if 1.0 <= float(pos_f or 99.0) <= 25.0:
+            ai_im, ai_cl = ai_p_map.get(_norm_site_path(p_s), (0, 0))
+            serp_gap = max(0, max(0, int(im_n or 0) - ai_im) - max(0, int(cl_n or 0) - ai_cl))
             for k in _match_path_keywords(p_s, slug_map)[:3]:
-                pull[k] += max(0, int(im_n or 0) - int(cl_n or 0)) / 40.0
+                pull[k] += serp_gap / 40.0
+    for p_s, ai_im, ai_cl, *_ in (gsc_c or {}).get("ai_pages") or []:
+        for k in _match_path_keywords(p_s, slug_map)[:3]:
+            pull[k] += max(0, int(ai_im or 0) - int(ai_cl or 0)) / 12.0 + 1.5 * float(ai_cl or 0)
+    for p_s, mm_im, *_ in (gsc_c or {}).get("multimodal_pages") or []:
+        for k in _match_path_keywords(p_s, slug_map)[:3]:
+            pull[k] += 0.75 * float(mm_im or 0)
     for aid, mins in ((yt or {}).get("story_ear_min") or {}).items():
         sl_y = (id_slugs or {}).get(str(aid).lstrip("#"), "")
         for k in (slug_map.get(sl_y) or {}).get("kws", [])[:3]:
@@ -612,6 +665,13 @@ def run_gsc_portal_radar(target_spec: str = "1", days: int = 28, top_k: int = 12
         print("\n## 3. Striking-Distance & Rising GSC Queries (Prior 14d -> Recent 14d)")
         for q_s, im_t, cl_t, pos_f, im0, im1, cl0, cl1, bp in (snap.get("queries") or [])[:top_k]:
             print(f"  • [pos={float(pos_f):4.1f} | impr {int(im0):3d}->{int(im1):3d} (Σ{int(im_t):4d}), clk {int(cl0)}->{int(cl1)}] \"{q_s}\" => mikelev.in{bp}")
+    if "ai_total_impr" in snap:
+        ai_i, ai_c, mm_i = int(snap.get("ai_total_impr") or 0), int(snap.get("ai_total_clicks") or 0), int(snap.get("mm_total_impr") or 0)
+        cr_n, fd_n = len(snap.get("creator_profiles") or []), len(snap.get("fleet_doors") or [])
+        print(f"\n## 4. Positionless Google AI Overviews (scope=generativeAi: {ai_i:,} impr, {ai_c} clk | serp={max(0, tot_i - ai_i):,} | mm={mm_i} | doors={fd_n}, creators={cr_n})")
+        for p_s, a_im, a_cl, a_ctr in (snap.get("ai_pages") or [])[:min(8, top_k)]:
+            kws = ", ".join(_match_path_keywords(p_s, slug_map)[:3]) or "surface"
+            print(f"  • [ai_impr={int(a_im):4d}, clk={int(a_cl):2d} ({float(a_ctr):4.1f}%), pos= n/a, wire_hum={wh[_norm_site_path(p_s)]:3d}] mikelev.in{p_s} -> ({kws})")
     return 0
 
 
@@ -868,6 +928,21 @@ def analyze_corpus_shards(target_spec: str = "1", top_k: int = 5) -> int:
             print(z_line)
         for wd_line in _format_wire_demand_lines(ext):
             print(wd_line)
+    if not multi and str(targets_list[0].get("key") or "") == "1":
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            c_tmp = MARKOV_COMPASS_CACHE_FILE.with_suffix(".tmp")
+            c_tmp.write_text(json.dumps({
+                "updated_at": round(time.time(), 1),
+                "shards": total_recs,
+                "next_top": [[st, round((rp / norm_sum) * 100.0, 1), round(demand_mults.get(st, 1.0), 2)] for st, rp in top_next[:3]],
+                "bridges_top": [[st, round(bs, 2), round(dm, 2), int(ag)] for bs, dm, ag, _, st in bridges[:3]],
+                "surges_top": [[tp, round(lf, 1), int(rc), int(win_n)] for lf, rc, tp in momentum[:3]],
+                "ear_min": round(float(yt_snap.get("ear_min") or 0.0), 1),
+            }), encoding="utf-8")
+            c_tmp.replace(MARKOV_COMPASS_CACHE_FILE)
+        except Exception:
+            pass
     _print_cross_lane_diff(records, targets_list, top_k=top_k)
     yt_sec = 7 if len({t.get("lane", "public") for t in targets_list}) >= 2 else 6
     _print_ytlog_section(sec_num=yt_sec, top_k=top_k, yt_snap=yt_snap)
@@ -1755,9 +1830,10 @@ def build_editorial_demand_brief(target_spec: str = "1", top_k: int = 5) -> str:
             out.extend(f"  - [RISING WIRE TOPIC] {k_nm}: {render_sparkline(v_arr, width=14)} ↗ {slp:+.2f}/d (7d {sum(v_arr[:7])}->{r7_k}, t+1={_river_next_day(v_arr):.1f})" for slp, r7_k, k_nm, v_arr in kw_vel)
         if "mikelev.in" in pub_doms:
             gsc_c = _load_gsc_portal_cache()
-            q_rows, p_rows = (gsc_c.get("queries") or []), [r for r in (gsc_c.get("pages") or []) if 1.0 <= float(r[4]) <= 28.0 and int(r[1]) >= 15]
-            if q_rows or p_rows:
-                out.append("2. GSC STRIKING-DISTANCE QUERIES & UNCLICKED PAGE-1/PAGE-2 DEMAND (28d Offline Cache):")
+            q_rows, p_rows, ai_rows = (gsc_c.get("queries") or []), [r for r in (gsc_c.get("pages") or []) if 1.0 <= float(r[4]) <= 28.0 and int(r[1]) >= 15], (gsc_c.get("ai_pages") or [])
+            if q_rows or p_rows or ai_rows:
+                out.append("2. GSC STRIKING-DISTANCE QUERIES, AI OVERVIEWS (NO-POS), & PAGE-1/PAGE-2 DEMAND (28d Offline Cache):")
+                out.extend(f"  - [GSC GEN-AI | pos=n/a | ai_impr={int(a_im)}, clk={int(a_cl)}] {p_s} -> ({', '.join(_match_path_keywords(p_s, slug_map)[:3]) or 'surface'})" for p_s, a_im, a_cl, *_ in ai_rows[:min(3, top_k)])
                 out.extend(f"  - [GSC QUERY | pos={float(pos_f):.1f} | 14d {im0}->{im1} impr, {cl0}->{cl1} clk] \"{q_s}\" -> {bp}" for q_s, _, _, pos_f, im0, im1, cl0, cl1, bp in q_rows[:top_k])
                 out.extend(f"  - [GSC PAGE | pos={float(pos_f):.1f} | impr={int(im_n)}, clk={int(cl_n)}] {p_s} -> ({', '.join(_match_path_keywords(p_s, slug_map)[:3]) or 'surface'})" for p_s, im_n, cl_n, _, pos_f in p_rows[:min(4, top_k)])
         dem_posts = [r for r in (ext.get("demand") or []) if str(r[1] or "").lower().rstrip(".").removeprefix("www.") in pub_doms and r[2] not in ("/live", "/live/", "/discord", "/discord/")]
