@@ -998,7 +998,7 @@ def _run_remote_weebo_fs(mode: str, stem_a: str, stem_b: str = "", dry_run: bool
         "    if p != dst:\n        if not dry: os.replace(p, dst)\n        mv.append(p.name + '->' + dst.name)\n"
         "print('RMT_MOVED=' + ','.join(mv) if mv else ('RMT_ALREADY' if ex else 'RMT_MISS'))\n"
     )
-    r = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_SSH_HOST, "python3", "-", mode, stem_a, stem_b, "1" if dry_run else "0"], input=code, capture_output=True, text=True, check=False)
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", HONEYBOT_SSH_HOST, "python3", "-", mode, stem_a or "_", stem_b or "_", "1" if dry_run else "0"], input=code, capture_output=True, text=True, check=False)
     return r.returncode, (r.stdout or r.stderr).strip()
 
 
