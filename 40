@@ -1,167 +1,114 @@
-# Context 1
-context.txt
+# ==============================================================================
+# 40 — THE 40,000-FOOT COCKPIT SWITCHBOARD & OFF-REPO BLINDSPOT MAP
+# ==============================================================================
+# Role split: foo_files.py = 115k-tok Constitutional Hippocampus (mount at dismount).
+#             40           = ~1.5k-tok Turn-1 Opener Rack + Off-Repo Sibling Map.
+# Vim usage : Put cursor inside any '# Context 1' paragraph below, press `yip`,
+#             paste at bottom of `context.txt`, save, and run `c`.
+#             (Or put `40` itself in `context.txt` so AI sees Zone B's off-repo map.)
 
-! book
-! rgxc 30
-! markov
+# Context 1: Lean Daily Compass & Cross-Repo 40K View
+# context.txt
+# 40
+# ! book 40
+# ! postsc 12
+# ! dots radar
+# ! markov
+
+# Context 1: Direct Continuation From Latest Published Dispatch
+# context.txt
+# 40
+# ! book 25
 # ! latest
-# scripts/articles/lsa.py
+# ! postsc 6
+# ! markov
 
-# WE BEGIN AT THE BEGINNING AND WILL GO ON TILL WE COME TO THE END, THEN STOP.
-/home/mike/repos/nixos/configuration.nix
-/home/mike/repos/nixos/hardware-configuration.nix
-/home/mike/repos/nixos/ai-acceleration.nix
-/home/mike/repos/nixos/notes.nix
-/home/mike/repos/nixos/packages.nix
-/home/mike/repos/nixos/services.nix
-/home/mike/repos/nixos/imagine.nix
-/home/mike/repos/nixos/unstable-pin.json
-init.lua
+# Context 1: Video Production Studio (:20.0 / :5003) & Self-Driving Blipverts
+# context.txt
+# @scripts/studio.py
+# @scripts/weebo.py
+# @scripts/ytstage.py
+# assets/trails/hello_blipvert.yaml
+# assets/trails/ai_edit_blipvert.yaml
+# ! studio status
+# ! studio takes
+# ! weebol
+# ! rgxc 8 studio blipvert
 
-# 3-2-1 NOT QUITE THERE YET BUT WILL BE
-/home/mike/repos/nixos/scripts/backup-essential.py
-/home/mike/repos/nixos/scripts/backup-home.py
-/home/mike/repos/nixos/scripts/backup-force.py
-/home/mike/repos/nixos/scripts/backup-nix.sh
-/home/mike/repos/nixos/scripts/backup-things.py
+# Context 1: Honeybot Live Broadcast (:10.0 / :5002), Pinball HUD & Forest Deck
+# context.txt
+# remotes/honeybot/scripts/forest.py
+# @remotes/honeybot/scripts/stream.py
+# @remotes/honeybot/scripts/logs.py
+# @remotes/honeybot/scripts/pinball_card.py
+# @scripts/articles/yt_watch.py
+# ! markov ytlog
+# ! stage status
+# ! rgxc 8 pinball forest
 
-# AN OPERATING SYSTEM FOR THIS HUMAN
-/home/mike/repos/nixos/bookmarks.nix
-/home/mike/repos/nixos/bookmarks_harvest.md
-/home/mike/repos/nixos/scripts/chrome_windows.py
-/home/mike/repos/nixos/scripts/nixos-switch.py
-/home/mike/repos/nixos/scripts/bookmarks_sync.py
-/home/mike/repos/nixos/scripts/drivemon.py
-/home/mike/repos/nixos/scripts/dedupe.py
-/home/mike/repos/nixos/autognome.py
+# Context 1: First-Party Wire Telemetry, GSC v1 Slices & Markov Demand
+# context.txt
+# @scripts/markov.py
+# @remotes/honeybot/scripts/db.py
+# @connectors/gsc.py
+# ! markov
+# ! radar
+# ! radar ai top
+# ! echo "--- WHO HYDRATES THE DOM ---" && cat remotes/honeybot/queries/trapdoor_ips.sql | ssh honeybot 'sqlite3 -header -column ~/www/mikelev.in/honeybot.db'
+# ! echo "--- WHO NEGOTIATES MARKDOWN ---" && cat remotes/honeybot/queries/content_neg_agents.sql | ssh honeybot 'sqlite3 -header -column ~/www/mikelev.in/honeybot.db'
 
-# AND HOW WE PROJECT TO THE WORLD
-/home/mike/repos/nixos/blogs.nix
+# Context 1: Jekyll Publishing Press, Norma/Audio Editions & 10-Door Fleet
+# context.txt
+# ~/repos/nixos/blogs.nix
+# @scripts/articles/publishizer.py
+# @scripts/articles/norma_extract.py
+# @scripts/articles/audioizer.py
+# @scripts/articles/good_reads_sieve.py
+# @scripts/articles/brand_matrix.py
+# ~/repos/trimnoir/_layouts/default.html
+# ! norma --demand
+# ! 404 --verify
+# ! rgxc 8 norma publishizer
 
-# THE SOFTWARE VON NEUMANN PROBE
-assets/installer/install.sh
-flake.nix
-# release.py
-~/repos/nixos/blogs.nix
-remotes/honeybot/www/qamy.ai/index.html
-remotes/honeybot/www/qamy.ai/walk/1/index.html
-remotes/honeybot/www/qamy.ai/walk/2/index.html
-remotes/honeybot/www/qamy.ai/walk/3/index.html
+# Context 1: 911 LLM Optics Spectrometer, SHA-256 Deeds & RFC 9110/9111 Doors
+# context.txt
+# @apps/911_optics_workflow.py
+# @scripts/optics_deed.py
+# assets/scenarios/optics_test.json
+# remotes/honeybot/www/sunpug.io/index.md
+# remotes/honeybot/www/rfc9110.org/index.md
+# ! markov funnel
+# ! rgxc 8 optics rfc9110
 
-# HAND-CRANKED AGENTIC FRAMEWORK & CONTEXT COMPILER
-# prompt_foo.py
-# foo_files.py
-# __init__.py
+# Context 1: Forever Machine Host IaC, Neovim Blueprint & 3-2-1 Backups
+# context.txt
+# init.lua
+# assets/installer/install.sh
+# ~/repos/nixos/configuration.nix
+# ~/repos/nixos/packages.nix
+# ~/repos/nixos/autognome.py
+# ~/repos/nixos/scripts/backup-home.py
+# ! swat
+# ! journal --status
 
-# THE DATA EVERYONE NEEDS
-remotes/honeybot/queries/trapdoor_ips.sql
-! echo "--- WHO HYDRATES THE DOM ---" && cat remotes/honeybot/queries/trapdoor_ips.sql | ssh honeybot 'sqlite3 -header -column ~/www/mikelev.in/honeybot.db'
-remotes/honeybot/queries/content_neg_agents.sql
-! echo "--- WHO NEGOTIATES MARKDOWN ---" && cat remotes/honeybot/queries/content_neg_agents.sql | ssh honeybot 'sqlite3 -header -column ~/www/mikelev.in/honeybot.db'
-
-# HOME-HOSTED (NOT BEHIND CDN) NGINX WEBSERVER HONEYBOT AI OBSERVATORY
-flake.nix
-nixops.sh
-scripts/articles/common.py
-scripts/articles/yt_presence.py
-scripts/articles/yt_watch.py
-remotes/honeybot/hooks/post-receive
-remotes/honeybot/nixos/configuration.nix
-remotes/honeybot/scripts/stream.py
-remotes/honeybot/scripts/score.py
-remotes/honeybot/scripts/card.py
-remotes/honeybot/scripts/forest.py
-remotes/honeybot/scripts/test_forest.py
-remotes/honeybot/scripts/logs.py
-remotes/honeybot/scripts/content_loader.py
-remotes/honeybot/scripts/db.py
-/home/mike/pipulate/scripts/ytstage.py
-
-# THE JEKYLL BLOG LIKE A HACKER (INVENTED SKILL.md & AGENTS.md FORMAT) PUBLISHING PIPELINE
-~/repos/nixos/blogs.nix
-~/.config/pipulate/blogs.json
-scripts/articles/dots_extract.py
-scripts/articles/publishizer.py
-scripts/articles/common.py
-scripts/articles/articleizer.py
-scripts/articles/norma_extract.py
-scripts/articles/link_injector.py
-scripts/articles/build_knowledge_graph.py
-scripts/articles/editing_prompt.txt
-scripts/articles/sanitizer.py
-scripts/articles/contextualizer.py
-scripts/articles/generate_hubs.py
-scripts/articles/generate_llms_txt.py
-scripts/articles/generate_post_nav.py
-scripts/articles/good_reads_sieve.py
-scripts/articles/audioizer.py
-assets/jekyll/common-packages.nix
-
-# TRIMNOIR
-~/repos/trimnoir/_config.yml
-~/repos/trimnoir/flake.nix
-~/repos/trimnoir/Gemfile
-~/repos/trimnoir/index.md
-~/repos/trimnoir/_layouts/default.html
-~/repos/trimnoir/_layouts/page.html
-~/repos/trimnoir/_layouts/post.html
-~/repos/trimnoir/assets/main.css
-
-# GRIMOIRE
-~/repos/grimoire/_config.yml
-~/repos/grimoire/flake.nix
-~/repos/grimoire/Gemfile
-~/repos/grimoire/index.md
-/home/mike/repos/grimoire/_layouts/default.html
-
-# /home/mike/repos/pipulate/remotes/honeybot/queries/all_time_popular_paths.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/content_neg_agents.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/format_ratio.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/health_db_vitals.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/hot_404_remaps_top.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/hub_candidates.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/hydration_family.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/hydration_rate.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/hydration_selftest.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_404_decay_curve.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_emerging_manifests.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_hostile_dictionary.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_llms_txt.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_markdown_affinity.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_noise_404s.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_phantom_ui.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_sovereign_bots.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_true_404s.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/intel_unknown_agents.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/markdown_routing_metrics.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/md_diet.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/md_routing_agents.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/telemetry_totals.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/telemetry_trapdoor_events.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/trapdoor_ips.sql
-# /home/mike/repos/pipulate/remotes/honeybot/queries/ua_variants.sql
+# ==============================================================================
+# ZONE B: OFF-REPO SIBLING SURFACES (Invisible to ~/pipulate `eza --tree`)
+# ==============================================================================
+# NIXOS WORKSTATION IaC & 3-2-1 BACKUPS (~/repos/nixos):
+#   ~/repos/nixos/{configuration,hardware-configuration,ai-acceleration,packages,services,notes,imagine,bookmarks,blogs}.nix
+#   ~/repos/nixos/{unstable-pin.json,bookmarks_harvest.md,autognome.py}
+#   ~/repos/nixos/scripts/{nixos-switch,drivemon,dedupe,chrome_windows,bookmarks_sync,backup-essential,backup-home,backup-force,backup-things}.py
+#   ~/repos/nixos/scripts/backup-nix.sh
 #
-# THE MOTHER CAT KATA
-scripts/boot_menu.py
-walk
-scripts/mother_cat.py
-scripts/walk_compile.py
-scripts/walk.py
-
-# Context N: Bonus Round!
-context.txt
-! markov
-scripts/markov.py
-remotes/honeybot/scripts/logs.py
-remotes/honeybot/scripts/db.py
-
-# Thinking through ricocheting cascading chain reaction inducing messaging
-remotes/honeybot/scripts/forest.py
-remotes/honeybot/scripts/stream.py
-assets/prompts/brain_start_here.md
-
-# Thinking through Video Production
-scripts/studio.py
-scripts/weebo.py
-@scripts/ytstage.py
-@scripts/articles/norma_extract.py
+# TRIMNOIR PUBLIC SITE (~/repos/trimnoir -> mikelev.in):
+#   ~/repos/trimnoir/{_config.yml,flake.nix,Gemfile,index.md,about.md,assets/main.css}
+#   ~/repos/trimnoir/_layouts/{default,page,post}.html
+#
+# GRIMOIRE PRIVATE JOURNAL (~/repos/grimoire -> target `-t grim`):
+#   ~/repos/grimoire/{_config.yml,flake.nix,Gemfile,index.md,_layouts/default.html}
+#
+# OFF-GIT RUNTIME & CONFIG ROOTS:
+#   ~/.config/pipulate/{blogs.json,connectors.json,.env,patronage.json}
+#   ~/journal/journal.txt
+#   ~/.local/share/pipulate/{stage,studio,weebo,brain,doors}
+#   ~/Videos/pipulate_studio/
