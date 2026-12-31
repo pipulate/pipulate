@@ -460,7 +460,7 @@ KITTYHAWK_BEATS = [
     {"beat": "weebo", "asset": "assets/images/ai-seo-software.png", "sound": "assets/sounds/ding.wav", "duration": 2.4, "hold": 0.7},
 ]
 
-def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
+def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_before_teardown: bool = False) -> int:
     defaults, beats, err = _load_beats_doc(target)
     v_errs = [err] if err else _validate_studio_beats(beats)
     if v_errs:
@@ -493,7 +493,8 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
     def _fire_weebo(w_spec, cue_wav: str = "", default_wait: bool = True) -> None:
         wd = w_spec if isinstance(w_spec, dict) else {"asset": str(w_spec)}
         cue_s = str(wd.get("sound") or cue_wav or "")
-        argv = [py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(wd.get("asset", "seal")), "-d", str(wd.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, "--pos", str(wd.get("pos", "center")), *(["--cue-sound", cue_s] if cue_s else [])]
+        extra_w = [*(["--cue-sound", cue_s] if cue_s else []), *(["--cut"] if wd.get("cut") else []), *(["--matte"] if wd.get("matte") else [])]
+        argv = [py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(wd.get("asset", "seal")), "-d", str(wd.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, "--pos", str(wd.get("pos", "center")), *extra_w]
         wp = subprocess.Popen(argv, env=x_env)
         wp.wait() if bool(wd.get("wait", default_wait)) else bg_procs.append(wp)
     fifo_p, alac_proc, fifo_fd = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None
@@ -509,7 +510,9 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
                     _fire_weebo(b["weebo"], default_wait=False)
             elif op == "terminal":
                 ttl, alac = str(b.get("title", "Command Line")), shutil.which("alacritty", path=x_env["PATH"])
-                fs_opt = ["-o", 'window.startup_mode="Fullscreen"'] if b.get("geom") == "fullscreen" else ["-o", "window.dimensions.columns=84", "-o", "window.dimensions.lines=21"]
+                raw_g = str(b.get("geom") or "").strip()
+                cols_n, lines_n = int(b.get("cols", 84)), int(b.get("lines", 21))
+                fs_opt = ["-o", 'window.startup_mode="Fullscreen"'] if raw_g == "fullscreen" else ["-o", f"window.dimensions.columns={cols_n}", "-o", f"window.dimensions.lines={lines_n}"]
                 fifo_p.unlink(missing_ok=True)
                 os.mkfifo(fifo_p)
                 alac_proc = subprocess.Popen([alac, "--title", ttl, *fs_opt, "-o", f"font.size={float(b.get('font_size', 21.0))}", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -521,7 +524,8 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
                         time.sleep(0.08)
                 if shutil.which("wmctrl", path=x_env["PATH"]):
                     any((ttl in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(12))
-                    wm_args = ["-b", "add,fullscreen"] if b.get("geom") == "fullscreen" else ["-e", "0,210,130,1500,820"]
+                    is_xywh = len(raw_g.split(",")) == 4 and all(p.strip().lstrip("-").isdigit() for p in raw_g.split(","))
+                    wm_args = ["-b", "add,fullscreen"] if raw_g == "fullscreen" else ["-e", f"0,{raw_g}" if is_xywh else "0,210,130,1500,820"]
                     subprocess.run(["wmctrl", "-r", ttl, *wm_args], env=x_env, check=False)
                     subprocess.run(["wmctrl", "-a", ttl], env=x_env, check=False)
                 _play_wav(_resolve_repo_file(b.get("sound")))
@@ -575,6 +579,8 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
                 ytstage._run_prime_local_app(str(b.get("url") or b.get("app") or "/"), STUDIO_PORT, f"{STUDIO_DISPLAY}.0", bool(b.get("wait_deed", False)), int(b.get("timeout", 90)), False)
             rem_voice = max(0.0, say_dur - (time.monotonic() - say_t0))
             time.sleep(max(float(b.get("hold", 0.3)), rem_voice))
+        if stop_rec_before_teardown and REC_STATE_FILE.is_file():
+            cmd_stop_record()
     finally:
         for bp in bg_procs:
             if bp.poll() is None:
@@ -588,7 +594,7 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False) -> int:
             subprocess.run(["xsetroot", "-solid", "#0b0f19"], env=x_env, check=False)
     return 0
 
-def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", watch: bool = False, dry_run: bool = False) -> int:
+def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = "take", watch: bool = False, cut_preset: str = "", dry_run: bool = False) -> int:
     raw_demo = (demo or "vim").strip()
     kind = raw_demo.lower()
     is_beats = kind == "kittyhawk" or kind.endswith((".yaml", ".yml")) or (REPO_ROOT / "assets" / "trails" / f"{raw_demo}.yaml").is_file()
@@ -611,8 +617,9 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         print(f"🎬 [DRY RUN] studio shoot {raw_demo} | display={STUDIO_DISPLAY}.0 | sink={STUDIO_SINK} | watch={watch} | slug={slug}")
         print(f"   • Choreography: {' '.join(d_argv)}")
         return run_studio_beats(raw_demo, dry_run=True) if is_beats else 0
+    pre_def, pre_b = {}, []
     if is_beats:
-        _, pre_b, pre_e = _load_beats_doc(raw_demo)
+        pre_def, pre_b, pre_e = _load_beats_doc(raw_demo)
         v_errs = [pre_e] if pre_e else _validate_studio_beats(pre_b)
         if v_errs:
             for ve in v_errs:
@@ -620,6 +627,9 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
             return 2
         _precache_beat_tts(pre_b)
     cmd_up(quiet=True)
+    if is_beats and shutil.which("xsetroot", path=_sys_env()["PATH"]):
+        init_bg = str((pre_b[0].get("bg") if (pre_b and pre_b[0].get("beat") == "desktop" and pre_b[0].get("bg")) else None) or pre_def.get("bg") or "#162238")
+        subprocess.run(["xsetroot", "-solid", init_bg], env=_sys_env(DISPLAY=f"{STUDIO_DISPLAY}.0"), check=False)
     if watch:
         cmd_monitor(enable=True)
         time.sleep(0.5)
@@ -637,14 +647,20 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         subprocess.Popen([paplay, f"--device={STUDIO_SINK}", str(ding)], env=_sys_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rc = 1
     try:
-        time.sleep(0.25)
-        rc = subprocess.run(d_argv, env=d_env, check=False).returncode
-        time.sleep(0.6)
+        if is_beats:
+            rc = run_studio_beats(raw_demo, stop_rec_before_teardown=True)
+        else:
+            time.sleep(0.25)
+            rc = subprocess.run(d_argv, env=d_env, check=False).returncode
+            time.sleep(0.6)
     finally:
-        cmd_stop_record()
+        if REC_STATE_FILE.is_file():
+            cmd_stop_record()
     ok = rc == 0 and rec_out.is_file() and rec_out.stat().st_size > 1024
     print(f"{'✅' if ok else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
-    print(f"   • Cut 16:9 MP4  : studio cut {rec_out.name} --preset yt\n   • Cut 9:16 Short: studio cut {rec_out.name} --preset short")
+    print(f"   • Cut deliverables: studio cut {rec_out.name} --preset all  (yt | short | 2ds | gif)")
+    if ok and cut_preset:
+        return cmd_cut(source=str(rec_out), preset=cut_preset)
     return 0 if ok else (rc or 1)
 
 def cmd_takes() -> int:
@@ -659,13 +675,14 @@ def cmd_takes() -> int:
         print(f"   • {p.name:<44} {mb:6.2f} MB  ({ts})")
     return 0
 
-def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", loudnorm: bool = True, dry_run: bool = False) -> int:
+def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", loudnorm: bool = True, out: str = "", dry_run: bool = False) -> int:
     if preset == "all":
-        return 0 if all(cmd_cut(source=source, preset=p, ss=ss, to=to, loudnorm=loudnorm, dry_run=dry_run) == 0 for p in ("yt", "short", "gif")) else 1
+        return 0 if all(cmd_cut(source=source, preset=p, ss=ss, to=to, loudnorm=loudnorm, dry_run=dry_run) == 0 for p in ("yt", "short", "2ds", "gif")) else 1
     ff_bin, _, has_nv = _resolve_ffmpeg()
     if not ff_bin:
         print("❌ ffmpeg not found.", file=sys.stderr)
         return 1
+    f_env = _sys_env() if ff_bin.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
     src = Path(source).expanduser() if (source and source != "latest") else None
     if src is not None and not src.is_file() and (TAKES_DIR / source).is_file():
         src = TAKES_DIR / source
@@ -675,24 +692,35 @@ def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", lo
     if src is None or (not dry_run and not src.is_file()):
         print(f"❌ No source .mkv found in {TAKES_DIR} — run `studio shoot vim` first.", file=sys.stderr)
         return 1
+    custom_out = Path(out).expanduser() if out else None
+    if custom_out and not dry_run:
+        custom_out.parent.mkdir(parents=True, exist_ok=True)
     trim = [*([ "-ss", ss] if ss else []), *(["-to", to] if to else [])]
     v_enc = ["-c:v", "h264_nvenc", "-preset", "p6", "-cq", "19"] if has_nv else ["-c:v", "libx264", "-preset", "medium", "-crf", "19"]
     a_enc = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if loudnorm else ["-c:a", "aac", "-b:a", "192k"]
     if preset == "gif":
-        out_p = src.with_name(f"{src.stem}_loop.gif")
-        vf = "fps=12,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer"
+        out_p = custom_out or src.with_name(f"{src.stem}_loop.gif")
+        vf = "fps=12,scale=960:-2:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
         argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-vf", vf, str(out_p)]
+    elif preset == "2ds":
+        out_p = custom_out or src.with_name(f"{src.stem}_2ds.mp4")
+        ffp = shutil.which("ffprobe", path=f_env["PATH"])
+        has_aud = True if dry_run else bool(ffp and (subprocess.run([ffp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(src)], env=f_env, capture_output=True, text=True, check=False).stdout or "").strip())
+        a_flt = "loudnorm=I=-16:TP=-1.5:LRA=11" if loudnorm else "anull"
+        bot_f = f"[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill[base];[0:a]asplit=2[aw][aa];[aw]showwaves=s=1080x360:mode=cline:rate=30:colors=0x38bdf8[sw];[base][sw]overlay=0:(H-h)/2:eof_action=pass[bot];[aa]{a_flt}[aout]" if has_aud else "[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill[bot]"
+        vf = f"[0:v]crop=760:640:1140:220,pad=1080:640:(ow-iw)/2:(oh-ih)/2:0x162238[top];[0:v]crop=1080:640:40:220[mid];{bot_f};[top][mid][bot]vstack=inputs=3[vout]"
+        a_map = ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if has_aud else []
+        argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-filter_complex", vf, "-map", "[vout]", *a_map, *v_enc, "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_p)]
     elif preset == "short":
-        out_p = src.with_name(f"{src.stem}_short.mp4")
+        out_p = custom_out or src.with_name(f"{src.stem}_short.mp4")
         vf = "split[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:4,eq=brightness=-0.28:saturation=0.75[b];[fg]scale=1080:-2[f];[b][f]overlay=0:(H-h)/2"
         argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-filter_complex", vf, *v_enc, "-pix_fmt", "yuv420p", *a_enc, "-movflags", "+faststart", str(out_p)]
     else:
-        out_p = src.with_name(f"{src.stem}_yt.mp4")
+        out_p = custom_out or src.with_name(f"{src.stem}_yt.mp4")
         argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), *v_enc, "-pix_fmt", "yuv420p", *a_enc, "-movflags", "+faststart", str(out_p)]
     if dry_run:
         print(f"✂️  [DRY RUN] studio cut ({preset}) | {src} -> {out_p}\n   • Command: {' '.join(argv)}")
         return 0
-    f_env = _sys_env() if ff_bin.startswith("/run/current-system/") else {**os.environ, "LD_LIBRARY_PATH": f"/run/opengl-driver/lib:{os.environ.get('LD_LIBRARY_PATH', '')}"}
     print(f"✂️  Cutting {preset} deliverable -> {out_p} ...")
     rc = subprocess.run(argv, env=f_env, check=False).returncode
     print(f"{'✅' if rc == 0 else '❌'} Finished {preset} cut (rc={rc}, size={out_p.stat().st_size if out_p.is_file() else 0:,} B): {out_p}")
@@ -706,7 +734,9 @@ def main() -> int:
     p.add_argument("--name", default="take", help="Filename slug for `record` or `shoot`.")
     p.add_argument("--url", default="", help="Target URL for `studio shoot optics --url ...`.")
     p.add_argument("--fast", action="store_true", help="Fast typing cadence for `studio shoot vim --fast`.")
-    p.add_argument("--preset", default="yt", choices=("yt", "short", "gif", "all"), help="Deliverable format for `studio cut`.")
+    p.add_argument("--preset", default="yt", choices=("yt", "short", "2ds", "gif", "all"), help="Deliverable format for `studio cut`.")
+    p.add_argument("--cut", dest="cut_preset", default="", choices=("", "yt", "short", "2ds", "gif", "all"), help="Auto-cut deliverable preset immediately after `studio shoot`.")
+    p.add_argument("--out", default="", help="Explicit output path for single-preset `studio cut` (e.g. article GIF).")
     p.add_argument("--ss", default="", help="Optional start timestamp (e.g. 00:00:01.5) for `studio cut`.")
     p.add_argument("--to", default="", help="Optional end timestamp for `studio cut`.")
     p.add_argument("--no-loudnorm", action="store_true", help="Skip EBU R128 loudness normalization in `studio cut`.")
@@ -722,9 +752,9 @@ def main() -> int:
     if args.action == "beats":
         return run_studio_beats(target=args.target or "kittyhawk", dry_run=args.dry_run)
     if args.action == "shoot":
-        return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, watch=args.watch, dry_run=args.dry_run)
+        return cmd_shoot(demo=args.target or "vim", url=args.url, fast=args.fast, name=args.name, watch=args.watch, cut_preset=args.cut_preset, dry_run=args.dry_run)
     if args.action == "cut":
-        return cmd_cut(source=args.target, preset=args.preset, ss=args.ss, to=args.to, loudnorm=not args.no_loudnorm, dry_run=args.dry_run)
+        return cmd_cut(source=args.target, preset=args.preset, ss=args.ss, to=args.to, loudnorm=not args.no_loudnorm, out=args.out, dry_run=args.dry_run)
     if args.action in ("takes", "list"):
         return cmd_takes()
     return {"up": cmd_up, "down": cmd_down, "sync": cmd_sync, "status": cmd_status, "stop-record": cmd_stop_record, "obs": cmd_obs}[args.action]()
