@@ -460,7 +460,7 @@ KITTYHAWK_BEATS = [
     {"beat": "weebo", "asset": "assets/images/ai-seo-software.png", "sound": "assets/sounds/ding.wav", "duration": 2.4, "hold": 0.7},
 ]
 
-def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_before_teardown: bool = False) -> int:
+def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_before_teardown: bool = False, on_stage_ready=None) -> int:
     defaults, beats, err = _load_beats_doc(target)
     v_errs = [err] if err else _validate_studio_beats(beats)
     if v_errs:
@@ -497,6 +497,12 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
         argv = [py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(wd.get("asset", "seal")), "-d", str(wd.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, "--pos", str(wd.get("pos", "center")), *extra_w]
         wp = subprocess.Popen(argv, env=x_env)
         wp.wait() if bool(wd.get("wait", default_wait)) else bg_procs.append(wp)
+    defer_to_term = bool(on_stage_ready and len(beats) >= 2 and str(beats[0].get("beat", "")).lower() == "desktop" and not any(beats[0].get(k) for k in ("say", "sound", "weebo")) and str(beats[1].get("beat", "")).lower() == "terminal")
+    stage_armed = False
+    if on_stage_ready and not defer_to_term:
+        if not on_stage_ready():
+            return 1
+        stage_armed = True
     fifo_p, alac_proc, fifo_fd = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None
     try:
         for b in beats:
@@ -504,6 +510,8 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
             if op == "desktop":
                 if shutil.which("xsetroot", path=x_env["PATH"]):
                     subprocess.run(["xsetroot", "-solid", str(b.get("bg", defaults.get("bg", "#162238")))], env=x_env, check=False)
+                if on_stage_ready and not stage_armed:
+                    continue
                 _play_wav(_resolve_repo_file(b.get("sound")))
                 say_t0, say_dur = _fire_say(b)
                 if b.get("weebo"):
@@ -511,11 +519,13 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
             elif op == "terminal":
                 ttl, alac = str(b.get("title", "Command Line")), shutil.which("alacritty", path=x_env["PATH"])
                 raw_g = str(b.get("geom") or "").strip()
+                is_xywh = len(raw_g.split(",")) == 4 and all(p.strip().lstrip("-").isdigit() for p in raw_g.split(","))
                 cols_n, lines_n = int(b.get("cols", 84)), int(b.get("lines", 21))
                 fs_opt = ["-o", 'window.startup_mode="Fullscreen"'] if raw_g == "fullscreen" else ["-o", f"window.dimensions.columns={cols_n}", "-o", f"window.dimensions.lines={lines_n}"]
+                dec_opt = [*(["-o", 'window.decorations="None"', "-o", "window.padding.x=18", "-o", "window.padding.y=14"] if not b.get("decorations", True) else []), *(["-o", f"window.position.x={raw_g.split(',')[0].strip()}", "-o", f"window.position.y={raw_g.split(',')[1].strip()}"] if is_xywh else [])]
                 fifo_p.unlink(missing_ok=True)
                 os.mkfifo(fifo_p)
-                alac_proc = subprocess.Popen([alac, "--title", ttl, *fs_opt, "-o", f"font.size={float(b.get('font_size', 21.0))}", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                alac_proc = subprocess.Popen([alac, "--title", ttl, *fs_opt, *dec_opt, "-o", f"font.size={float(b.get('font_size', 21.0))}", "-o", 'colors.primary.background="#0b0f19"', "-e", "sh", "-c", f'cat "{fifo_p}"'], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 for _ in range(35):
                     try:
                         fifo_fd = os.open(str(fifo_p), os.O_WRONLY | os.O_NONBLOCK)
@@ -524,16 +534,22 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                         time.sleep(0.08)
                 if shutil.which("wmctrl", path=x_env["PATH"]):
                     any((ttl in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(12))
-                    is_xywh = len(raw_g.split(",")) == 4 and all(p.strip().lstrip("-").isdigit() for p in raw_g.split(","))
                     wm_args = ["-b", "add,fullscreen"] if raw_g == "fullscreen" else ["-e", f"0,{raw_g}" if is_xywh else "0,210,130,1500,820"]
                     subprocess.run(["wmctrl", "-r", ttl, *wm_args], env=x_env, check=False)
                     subprocess.run(["wmctrl", "-a", ttl], env=x_env, check=False)
-                _play_wav(_resolve_repo_file(b.get("sound")))
                 if fifo_fd is not None:
                     os.write(fifo_fd, prompt_b)
-                say_t0, say_dur = _fire_say(b)
                 if b.get("weebo"):
                     _fire_weebo(b["weebo"], default_wait=False)
+                    if on_stage_ready and not stage_armed and shutil.which("xdotool", path=x_env["PATH"]):
+                        any(("" != (subprocess.run(["xdotool", "search", "--name", "honeybot_media_overlay"], env=x_env, capture_output=True, text=True, check=False).stdout or "").strip()) or time.sleep(0.05) for _ in range(24))
+                if on_stage_ready and not stage_armed:
+                    time.sleep(0.15)
+                    if not on_stage_ready():
+                        return 1
+                    stage_armed = True
+                _play_wav(_resolve_repo_file(b.get("sound")))
+                say_t0, say_dur = _fire_say(b)
             elif op in ("clear", "ascii") and fifo_fd is not None:
                 if op == "clear" or b.get("clear"):
                     os.write(fifo_fd, b"\x1b[2J\x1b[H")
@@ -638,17 +654,22 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
         if r_sha and r_sha != s_sha:
             _ensure_studio_server(sync_head=True)
-    if cmd_record(seconds=0, name=slug, ensure_up=False) != 0:
+    rec_holder: list[Path] = []
+    def _arm_rec() -> bool:
+        if cmd_record(seconds=0, name=slug, ensure_up=False) != 0:
+            return False
+        rec_holder.append(Path(json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))["out"]))
+        return True
+    if not is_beats and not _arm_rec():
         return 1
-    rec_out = Path(json.loads(REC_STATE_FILE.read_text(encoding="utf-8"))["out"])
     d_env = {**os.environ, "PIPULATE_PORT": str(STUDIO_PORT), "PIPULATE_AUDIO_SINK": STUDIO_SINK, "PULSE_SINK": STUDIO_SINK, "PIPULATE_VOICE": "yes"}
     ding, paplay = REPO_ROOT / "assets" / "sounds" / "ding.wav", shutil.which("paplay", path=_sys_env()["PATH"])
-    if fast and ding.is_file() and paplay:
+    if not is_beats and fast and ding.is_file() and paplay:
         subprocess.Popen([paplay, f"--device={STUDIO_SINK}", str(ding)], env=_sys_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rc = 1
     try:
         if is_beats:
-            rc = run_studio_beats(raw_demo, stop_rec_before_teardown=True)
+            rc = run_studio_beats(raw_demo, stop_rec_before_teardown=True, on_stage_ready=_arm_rec)
         else:
             time.sleep(0.25)
             rc = subprocess.run(d_argv, env=d_env, check=False).returncode
@@ -656,6 +677,7 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
     finally:
         if REC_STATE_FILE.is_file():
             cmd_stop_record()
+    rec_out = rec_holder[0] if rec_holder else Path("")
     ok = rc == 0 and rec_out.is_file() and rec_out.stat().st_size > 1024
     print(f"{'✅' if ok else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
     print(f"   • Cut deliverables: studio cut {rec_out.name} --preset all  (yt | short | 2ds | gif)")
@@ -707,8 +729,8 @@ def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", lo
         ffp = shutil.which("ffprobe", path=f_env["PATH"])
         has_aud = True if dry_run else bool(ffp and (subprocess.run([ffp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(src)], env=f_env, capture_output=True, text=True, check=False).stdout or "").strip())
         a_flt = "loudnorm=I=-16:TP=-1.5:LRA=11" if loudnorm else "anull"
-        bot_f = f"[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill[base];[0:a]asplit=2[aw][aa];[aw]showwaves=s=1080x360:mode=cline:rate=30:colors=0x38bdf8[sw];[base][sw]overlay=0:(H-h)/2:eof_action=pass[bot];[aa]{a_flt}[aout]" if has_aud else "[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill[bot]"
-        vf = f"[0:v]crop=760:640:1140:220,pad=1080:640:(ow-iw)/2:(oh-ih)/2:0x162238[top];[0:v]crop=1080:640:40:220[mid];{bot_f};[top][mid][bot]vstack=inputs=3[vout]"
+        bot_f = f"[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill,drawbox=x=0:y=0:w=1080:h=2:color=0x1e293b@1:t=fill[base];[0:a]asplit=2[aw][aa];[aw]showwaves=s=1080x360:mode=cline:rate=30:colors=0x38bdf8[sw];[base][sw]overlay=0:(H-h)/2:eof_action=pass[bot];[aa]{a_flt}[aout]" if has_aud else "[0:v]crop=1080:640:0:0,drawbox=x=0:y=0:w=1080:h=640:color=0x0b0f19@1:t=fill,drawbox=x=0:y=0:w=1080:h=2:color=0x1e293b@1:t=fill[bot]"
+        vf = f"[0:v]crop=760:640:1140:220,pad=1080:640:(ow-iw)/2:(oh-ih)/2:black[top];[0:v]crop=1080:640:40:220,drawbox=x=0:y=0:w=1080:h=2:color=0x1e293b@1:t=fill[mid];{bot_f};[top][mid][bot]vstack=inputs=3[vout]"
         a_map = ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if has_aud else []
         argv = [ff_bin, "-hide_banner", "-loglevel", "warning", "-y", *trim, "-i", str(src), "-filter_complex", vf, "-map", "[vout]", *a_map, *v_enc, "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_p)]
     elif preset == "short":

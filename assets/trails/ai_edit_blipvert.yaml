@@ -13,6 +13,7 @@ beats:
   - beat: terminal
     title: "AI-Edit Method (:20.0)"
     geom: "40,220,1080,640"
+    decorations: false
     cols: 56
     lines: 15
     font_size: 22.0
