@@ -160,3 +160,8 @@ remotes/honeybot/scripts/forest.py
 remotes/honeybot/scripts/stream.py
 assets/prompts/brain_start_here.md
 
+# Thinking through Video Production
+scripts/studio.py
+scripts/weebo.py
+@scripts/ytstage.py
+@scripts/articles/norma_extract.py
