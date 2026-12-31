@@ -1,0 +1,56 @@
+# Atomic Dual-Deck Blipvert: THE AI-EDIT METHOD (1080x640 Left CLI + 640x640 Right Weebo)
+defaults:
+  bg: "#162238"
+  foley: true
+  fast: true
+  prompt: "\n  \\x1b[1;32m(nix) $\\x1b[0m "
+
+beats:
+  - beat: desktop
+    bg: "#162238"
+    hold: 0.15
+
+  - beat: terminal
+    title: "AI-Edit Method (:20.0)"
+    geom: "40,220,1080,640"
+    cols: 56
+    lines: 15
+    font_size: 22.0
+    sound: "assets/sounds/pinball_flipper.wav"
+    weebo:
+      asset: "seal-ambigram"
+      pos: "1200,220"
+      duration: 14.0
+      wait: false
+    hold: 0.25
+
+  - beat: ascii
+    clear: true
+    text: "=== THE AI-EDIT METHOD (sunpug.io) ==="
+    color: "bold_cyan"
+    show_prompt: true
+    hold: 0.2
+
+  - beat: type
+    text: "sunpug probe --before"
+    output: "\\x1b[1;33m1. BEFORE : drift=1 (unverified)\\x1b[0m"
+    hold: 0.35
+
+  - beat: type
+    text: "cat patch | python apply.py"
+    output: "\\x1b[1;36m2. CHANGE : deterministic patch applied\\x1b[0m"
+    sound: "assets/sounds/ding.wav"
+    hold: 0.35
+
+  - beat: type
+    text: "sunpug probe --after"
+    output: "\\x1b[1;32m3. AFTER  : drift=0 (WITNESSED RECEIPT)\\x1b[0m"
+    say: "Before, change, after. Science, not guesswork. Sun Pug dot I O."
+    weebo:
+      asset: "seal-ambigram-wizard"
+      pos: "1200,220"
+      duration: 6.0
+      cut: true
+      sound: "assets/sounds/pinball_flipper_l.wav"
+      wait: false
+    hold: 1.8
