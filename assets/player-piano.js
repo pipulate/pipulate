@@ -765,8 +765,18 @@ function showContextTriggerHUD(appName, scriptName) {
         overlay.style.backgroundColor = 'rgba(0, 0, 0, 0)';
         
         setTimeout(() => overlay.remove(), 300);
-    }, 1500);
+    }, window.isFastDemo() ? 650 : 1500);
 }
+
+window.isFastDemo = function() {
+    return sessionStorage.getItem('pipulate_fast_demo') === '1';
+};
+
+window.setDemoWindowState = function(state) {
+    const cleanBase = String(document.title || 'Pipulate').replace(/^\[DEMO_[A-Z]+\]\s*/, '');
+    document.documentElement.dataset.demoState = state || '';
+    document.title = state ? `[DEMO_${state}] ${cleanBase}` : cleanBase;
+};
 
 window.resolveDemoTargetUrl = function(fallbackUrl = 'https://mikelev.in/') {
     let raw = '';
@@ -1795,7 +1805,11 @@ async function executeInteractiveDemoSequence(demoScript) {
     // CONDITIONAL: Only perform Oz transition (reload) for the main intro demo
     if (demoScript.name !== 'Interactive Pipulate Demo') {
         console.log('🎯 Generic test detected - running in-place without reload');
-        await executeStepsWithBranching(demoScript.steps, demoScript);
+        window.setDemoWindowState('RUNNING');
+        const completed = await executeStepsWithBranching(demoScript.steps, demoScript);
+        if (completed !== false && document.documentElement.dataset.demoState === 'RUNNING') {
+            window.setDemoWindowState('DONE');
+        }
         return false;
     }
 
@@ -1845,12 +1859,13 @@ async function executeInteractiveDemoSequence(demoScript) {
 
 // Execute steps with branching logic
 async function executeStepsWithBranching(steps, demoScript) {
+    const delayScale = window.isFastDemo() ? 0.35 : 1.0;
     for (const step of steps) {
         console.log(`🎯 Executing step: ${step.step_id}`);
         
         // Wait for delay before step
         if (step.timing && step.timing.delay_before) {
-            await new Promise(resolve => setTimeout(resolve, step.timing.delay_before));
+            await new Promise(resolve => setTimeout(resolve, Math.round(step.timing.delay_before * delayScale)));
         }
         
         // 🎯 THE NEW EYES: Wait for specific DOM element to settle before proceeding
@@ -1863,6 +1878,7 @@ async function executeStepsWithBranching(steps, demoScript) {
                 console.log(`✅ Element found. Proceeding with step.`);
             } catch (error) {
                 console.error(`❌ Sync failure: ${error.message}`);
+                window.setDemoWindowState('FAILED');
                 await addDemoMessage('system', `❌ **Test Stopped:** ${error.message}`);
                 return false; // Safely abort the entire async sequence
             }
@@ -2021,11 +2037,12 @@ async function executeStepsWithBranching(steps, demoScript) {
             // Reset page to normal color state after demo completion
             console.log('🎬 Resetting page to normal color state after demo completion');
             resetToNormalColor();
+            window.setDemoWindowState('DONE');
             break;
         }
         
         // Small delay between steps for natural flow
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, window.isFastDemo() ? 160 : 500));
     }
 }
 
@@ -2044,6 +2061,7 @@ async function executeDomActionStep(step) {
 
     if (!target) {
         console.error('🎯 DOM Action Error: Target not found after waiting', step.selector);
+        window.setDemoWindowState('FAILED');
         await addDemoMessage('system', '❌ **Error:** Could not find UI element: ' + step.selector);
         return false;
     }
@@ -2102,7 +2120,8 @@ async function executeDomActionStep(step) {
     }
     
     // Wait for UI update (allow snappy scenarios to override via timing.delay_after)
-    const postDelay = (step.timing && typeof step.timing.delay_after === 'number') ? step.timing.delay_after : 1000;
+    const rawPostDelay = (step.timing && typeof step.timing.delay_after === 'number') ? step.timing.delay_after : 1000;
+    const postDelay = Math.round(rawPostDelay * (window.isFastDemo() ? 0.35 : 1.0));
     if (postDelay > 0) {
         await new Promise(resolve => setTimeout(resolve, postDelay));
     }
@@ -3321,6 +3340,7 @@ const bootPlayerPiano = () => {
         }
     }
     if (sessionStorage.getItem('pipulate_auto_demo') === '1') {
+        window.setDemoWindowState('READY');
         let demoAttempts = 0;
         const tryStartAutoDemo = () => {
             if (document.querySelector('[id$="-container"]') || document.querySelector("form[hx-post$='/init']")) {
