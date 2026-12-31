@@ -497,13 +497,13 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
         argv = [py_bin, str(REPO_ROOT / "scripts" / "weebo.py"), str(wd.get("asset", "seal")), "-d", str(wd.get("duration", 2.2)), "--display", f"{STUDIO_DISPLAY}.0", "--sink", STUDIO_SINK, "--pos", str(wd.get("pos", "center")), *extra_w]
         wp = subprocess.Popen(argv, env=x_env)
         wp.wait() if bool(wd.get("wait", default_wait)) else bg_procs.append(wp)
-    defer_to_term = bool(on_stage_ready and len(beats) >= 2 and str(beats[0].get("beat", "")).lower() == "desktop" and not any(beats[0].get(k) for k in ("say", "sound", "weebo")) and str(beats[1].get("beat", "")).lower() == "terminal")
+    defer_to_stage = bool(on_stage_ready and len(beats) >= 2 and str(beats[0].get("beat", "")).lower() == "desktop" and not any(beats[0].get(k) for k in ("say", "sound", "weebo")) and str(beats[1].get("beat", "")).lower() in ("terminal", "browser"))
     stage_armed = False
-    if on_stage_ready and not defer_to_term:
+    if on_stage_ready and not defer_to_stage:
         if not on_stage_ready():
             return 1
         stage_armed = True
-    fifo_p, alac_proc, fifo_fd = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None
+    fifo_p, alac_proc, fifo_fd, ff_prof = Path(f"/tmp/pipulate_kh_{os.getpid()}.fifo"), None, None, None
     try:
         for b in beats:
             op, say_t0, say_dur = str(b.get("beat", "")).lower(), time.monotonic(), 0.0
@@ -590,9 +590,74 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                 elif not use_say_cue:
                     say_t0, say_dur = _fire_say(b)
             elif op == "browser":
-                _play_wav(_resolve_repo_file(b.get("sound")))
-                say_t0, say_dur = _fire_say(b)
-                ytstage._run_prime_local_app(str(b.get("url") or b.get("app") or "/"), STUDIO_PORT, f"{STUDIO_DISPLAY}.0", bool(b.get("wait_deed", False)), int(b.get("timeout", 90)), False)
+                sub_p = "/" + str(b.get("url") or b.get("app") or "/").lstrip("/")
+                raw_g = str(b.get("geom") or "").strip()
+                g_pts = [p.strip() for p in raw_g.split(",")]
+                is_xywh = len(g_pts) == 4 and all(p.lstrip("-").isdigit() for p in g_pts)
+                if is_xywh or b.get("wait_demo") or b.get("weebo"):
+                    _ensure_studio_server()
+                    (STUDIO_DIR / "data").mkdir(parents=True, exist_ok=True)
+                    (STUDIO_DIR / "data" / ".has_greeted").touch(exist_ok=True)
+                    ff_prof = Path(f"/tmp/pipulate_studio_ff_{STUDIO_PORT}")
+                    subprocess.run(["pkill", "-f", str(ff_prof)], check=False)
+                    shutil.rmtree(ff_prof, ignore_errors=True)
+                    (ff_prof / "chrome").mkdir(parents=True, exist_ok=True)
+                    (ff_prof / "downloads").mkdir(parents=True, exist_ok=True)
+                    u_js = ytstage.DARK_FIREFOX_PREFS.replace("/tmp/honeybot_ytapp_profile/downloads", str(ff_prof / "downloads")) + 'user_pref("browser.tabs.inTitlebar", 1);\n'
+                    (ff_prof / "user.js").write_text(u_js, encoding="utf-8")
+                    (ff_prof / "chrome" / "userChrome.css").write_text(ytstage.DARK_USERCHROME_CSS + ytstage.KIOSK_HIDE_TOOLBAR_CSS, encoding="utf-8")
+                    (ff_prof / "chrome" / "userContent.css").write_text(ytstage.DARK_USERCONTENT_CSS, encoding="utf-8")
+                    if shutil.which("xdotool", path=x_env["PATH"]):
+                        subprocess.run(["xdotool", "mousemove", "1916", "540"], env=x_env, check=False)
+                    w_m = shutil.which("wmctrl", path=x_env["PATH"])
+                    before_w = {ln.split()[0] for ln in ((subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines() if w_m else ()) if ln.strip()}
+                    ff_exe = shutil.which("firefox", path=x_env["PATH"])
+                    w_arg = ["--width", g_pts[2], "--height", g_pts[3]] if is_xywh else ["--kiosk"]
+                    ff_p = subprocess.Popen([ff_exe, "--profile", str(ff_prof), "--no-remote", "--new-instance", *w_arg, f"http://127.0.0.1:{STUDIO_PORT}{sub_p}"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    bg_procs.append(ff_p)
+                    ff_wid, map_t0 = "", 0.0
+                    for _ in range(70):
+                        time.sleep(0.1)
+                        rows_w = (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "").splitlines() if w_m else []
+                        hit = next((ln for ln in rows_w if ln.split()[:1] and ln.split()[0] not in before_w and ("Firefox" in ln or "[DEMO_" in ln or "Pipulate" in ln)), "")
+                        if hit:
+                            if not ff_wid:
+                                ff_wid, map_t0 = hit.split()[0], time.monotonic()
+                                if is_xywh and shutil.which("xprop", path=x_env["PATH"]):
+                                    subprocess.run(["xprop", "-id", ff_wid, "-f", "_MOTIF_WM_HINTS", "32c", "-set", "_MOTIF_WM_HINTS", "0x2, 0x0, 0x0, 0x0, 0x0"], env=x_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                                if w_m and is_xywh:
+                                    subprocess.run(["wmctrl", "-i", "-r", ff_wid, "-b", "remove,fullscreen,maximized_vert,maximized_horz"], env=x_env, check=False)
+                                    subprocess.run(["wmctrl", "-i", "-r", ff_wid, "-e", f"0,{raw_g}"], env=x_env, check=False)
+                            if "[DEMO_" in hit or (time.monotonic() - map_t0) >= 1.1:
+                                break
+                    if w_m and ff_wid and is_xywh:
+                        subprocess.run(["wmctrl", "-i", "-r", ff_wid, "-e", f"0,{raw_g}"], env=x_env, check=False)
+                        subprocess.run(["wmctrl", "-i", "-a", ff_wid], env=x_env, check=False)
+                    if b.get("weebo"):
+                        _fire_weebo(b["weebo"], default_wait=False)
+                        if on_stage_ready and not stage_armed and shutil.which("xdotool", path=x_env["PATH"]):
+                            any(("" != (subprocess.run(["xdotool", "search", "--name", "honeybot_media_overlay"], env=x_env, capture_output=True, text=True, check=False).stdout or "").strip()) or time.sleep(0.05) for _ in range(24))
+                    if on_stage_ready and not stage_armed:
+                        time.sleep(0.18)
+                        if not on_stage_ready():
+                            return 1
+                        stage_armed = True
+                    _play_wav(_resolve_repo_file(b.get("sound")))
+                    say_t0, say_dur = _fire_say(b)
+                    if b.get("wait_demo", "demo=1" in sub_p):
+                        end_t = time.monotonic() + float(b.get("timeout", 60.0))
+                        while time.monotonic() < end_t and ff_p.poll() is None:
+                            w_txt = (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "") if w_m else ""
+                            if "[DEMO_DONE]" in w_txt or "[DEMO_FAILED]" in w_txt:
+                                break
+                            time.sleep(0.12)
+                    if not b.get("keep_open", True):
+                        ff_p.terminate()
+                        subprocess.run(["pkill", "-f", str(ff_prof)], check=False)
+                else:
+                    _play_wav(_resolve_repo_file(b.get("sound")))
+                    say_t0, say_dur = _fire_say(b)
+                    ytstage._run_prime_local_app(sub_p, STUDIO_PORT, f"{STUDIO_DISPLAY}.0", bool(b.get("wait_deed", False)), int(b.get("timeout", 90)), False)
             rem_voice = max(0.0, say_dur - (time.monotonic() - say_t0))
             time.sleep(max(float(b.get("hold", 0.3)), rem_voice))
         if stop_rec_before_teardown and REC_STATE_FILE.is_file():
@@ -601,6 +666,8 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
         for bp in bg_procs:
             if bp.poll() is None:
                 bp.terminate()
+        if ff_prof is not None:
+            subprocess.run(["pkill", "-f", str(ff_prof)], check=False)
         if fifo_fd is not None:
             os.close(fifo_fd)
         if alac_proc and alac_proc.poll() is None:
@@ -649,7 +716,7 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
     if watch:
         cmd_monitor(enable=True)
         time.sleep(0.5)
-    if not is_beats:
+    if (not is_beats) or any(str(b.get("beat", "")).lower() == "browser" for b in pre_b):
         r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
         s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
         if r_sha and r_sha != s_sha:
@@ -685,8 +752,10 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
         return cmd_cut(source=str(rec_out), preset=cut_preset)
     return 0 if ok else (rc or 1)
 
+_TAKE_EXTS = frozenset({".mkv", ".mp4", ".gif", ".webm", ".mov"})
+
 def cmd_takes() -> int:
-    files = sorted((p for p in (TAKES_DIR.iterdir() if TAKES_DIR.is_dir() else ()) if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
+    files = sorted((p for p in (TAKES_DIR.iterdir() if TAKES_DIR.is_dir() else ()) if p.is_file() and p.suffix.lower() in _TAKE_EXTS), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
     if not files:
         print(f"📭 No takes in {TAKES_DIR} yet — try: studio shoot vim")
         return 0
