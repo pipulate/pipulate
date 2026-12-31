@@ -1,0 +1,34 @@
+# Atomic Dual-Deck Browser Blipvert: Inside-Out Player Piano (1080x640 FastHTML + 640x640 Right Weebo)
+defaults:
+  bg: "#162238"
+
+beats:
+  - beat: desktop
+    bg: "#162238"
+    hold: 0.15
+
+  - beat: browser
+    url: "/redirect/hello_workflow#demo=1&fast=1"
+    geom: "40,220,1080,640"
+    wait_demo: true
+    keep_open: true
+    timeout: 45
+    sound: "assets/sounds/pinball_flipper.wav"
+    say: "Zero external drivers. Fast H T M L plays its own browser from the inside."
+    wait_say: false
+    weebo:
+      asset: "seal-ambigram"
+      pos: "1200,220"
+      duration: 24.0
+      wait: false
+    hold: 0.25
+
+  - beat: weebo
+    asset: "seal-ambigram-wizard"
+    pos: "1200,220"
+    duration: 8.0
+    cut: true
+    wait: false
+    sound: "assets/sounds/ding.wav"
+    say: "Regression verified. One crisp take, everywhere. Sun Pug dot I O."
+    hold: 1.6
