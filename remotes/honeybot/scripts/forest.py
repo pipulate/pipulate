@@ -251,7 +251,7 @@ NOTES_FROM_THE_WIRE_BEAT = (
     "Lead on, adventurer. Your quest awaits!"
 )
 NOTES_FROM_THE_WIRE_RELAY_CARD = "NOTES FROM\nTHE WIRE"
-NOTES_FROM_THE_WIRE_RELAY_TICKER = "MIKELEV.IN/BRAIN.ZIP | YOUTUBE.COM/MIKELEVIN/LIVE"
+NOTES_FROM_THE_WIRE_RELAY_TICKER = "MIKELEV.IN/BRAIN.ZIP | YOUTUBE.COM/MIKELEVIN"
 NOTES_FROM_THE_WIRE_RELAY_BEAT = (
     "Mike-E: Quick booth note for our long-stay listener. "
     "When our simple theater counter holds steady across a full half-hour cycle without climbing — "
