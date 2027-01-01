@@ -309,30 +309,30 @@ def render_linkedin_chart(out_path: Path | None = None, headline: str = "", metr
     bg_ax.set_axis_off()
     for y0, h0 in ((0.50, 0.355), (0.065, 0.395)):
         bg_ax.add_patch(FancyBboxPatch((0.04, y0), 0.92, h0, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#111827", edgecolor="#1f2937", linewidth=1.5, transform=bg_ax.transAxes))
-    head_s = (headline.strip()[:56] + ("..." if len(headline.strip()) > 56 else "")) if headline.strip() else "99.8% Search Enclosure vs. 84.1K Unseen AI Reads"
+    head_s = (headline.strip()[:56] + ("..." if len(headline.strip()) > 56 else "")) if headline.strip() else f"{z_pct:.1f}% Search Enclosure vs. {tot_md / 1000.0:.1f}K Unseen AI Reads"
     bg_ax.text(0.045, 0.956, "FIRST-PARTY ORIGIN WIRE STUDY  •  THE JS-BLIND ANALYTICS GAP", color="#38bdf8", fontsize=9.5, fontweight="bold")
     bg_ax.text(0.045, 0.917, head_s, color="#f8fafc", fontsize=14.5, fontweight="bold")
     bg_ax.text(0.045, 0.886, f"Raw Nginx/SQLite Origin Logs vs. Google Search Console v1 API  ({m['span']})", color="#94a3b8", fontsize=9.2)
     ax_l = fig.add_axes([0.06, 0.515, 0.42, 0.285])
     ax_l.set(aspect="equal")
-    ax_l.pie([max(g_imp - g_clk, 0), max(g_clk, 1)], colors=["#273449", "#fb7185"], startangle=90, counterclock=False, wedgeprops={"width": 0.34, "linewidth": 0})
+    ax_l.pie([max(g_imp - g_clk, 0), max(g_clk, 1)], colors=["#273449", "#fb7185"], startangle=90, counterclock=False, wedgeprops={"width": 0.26, "linewidth": 0})
     ax_l.text(0, 1.18, "GOOGLE SEARCH PORTAL", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
-    ax_l.text(0, 0.11, f"{z_pct:.1f}%", ha="center", va="center", color="#fb7185", fontsize=21, fontweight="bold")
-    ax_l.text(0, -0.13, "Zero-Click Wall", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
-    ax_l.text(0, -0.32, f"{g_clk:,} clicks / {g_imp:,} impr", ha="center", va="center", color="#94a3b8", fontsize=8.0)
+    ax_l.text(0, 0.12, f"{z_pct:.1f}%", ha="center", va="center", color="#fb7185", fontsize=21, fontweight="bold")
+    ax_l.text(0, -0.11, "Zero-Click Wall", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
+    ax_l.text(0, -0.29, f"{g_clk:,} clicks / {g_imp:,} impr", ha="center", va="center", color="#94a3b8", fontsize=7.6)
     ax_r = fig.add_axes([0.52, 0.515, 0.42, 0.285])
     ax_r.set(aspect="equal")
-    ax_r.pie([max(s_md, 1), max(n_md, 1)], colors=["#f59e0b", "#06b6d4"], startangle=90, counterclock=False, wedgeprops={"width": 0.34, "edgecolor": "#111827", "linewidth": 2.0})
+    ax_r.pie([max(s_md, 1), max(n_md, 1)], colors=["#f59e0b", "#06b6d4"], startangle=90, counterclock=False, wedgeprops={"width": 0.26, "edgecolor": "#111827", "linewidth": 2.0})
     ax_r.text(0, 1.18, "FIRST-PARTY MARKDOWN WIRE", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
-    ax_r.text(0, 0.11, f"{tot_md / 1000.0:.1f}K", ha="center", va="center", color="#38bdf8", fontsize=21, fontweight="bold")
-    ax_r.text(0, -0.13, "Direct .md Reads", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
-    ax_r.text(0, -0.32, f"{s_pct:.0f}% stealth  •  {100.0 - s_pct:.0f}% named AI", ha="center", va="center", color="#94a3b8", fontsize=8.0)
+    ax_r.text(0, 0.12, f"{tot_md / 1000.0:.1f}K", ha="center", va="center", color="#38bdf8", fontsize=21, fontweight="bold")
+    ax_r.text(0, -0.11, "Direct .md Reads", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
+    ax_r.text(0, -0.29, f"{s_pct:.0f}% stealth  •  {100.0 - s_pct:.0f}% named AI", ha="center", va="center", color="#94a3b8", fontsize=7.6)
     bg_ax.text(0.065, 0.436, "30-DAY CHANNEL REALITY CHECK  (LOG-SCALED REACH & VERIFIED HUMAN YIELD)", color="#cbd5e1", fontsize=9.2, fontweight="bold")
     rows = [
         ("Stealth Browser AI Scrapers  (0% JS • RFC 9110 .md)", s_md, f"{s_md:,} reads", "#f59e0b"),
         ("Named AI Crawlers  (Meta, Claude, Apple, Exa .md)", n_md, f"{n_md:,} reads", "#06b6d4"),
-        ("Google Classic SERP  (0.22% CTR Outbound Ration)", g_imp, f"{g_imp:,} -> {g_clk} clicks", "#64748b"),
-        ("Google AI Overviews  (0.19% CTR • Rank Omitted)", a_imp, f"{a_imp:,} -> {a_clk} clicks", "#a855f7"),
+        (f"Google Classic SERP  ({100.0 * g_clk / g_imp:.2f}% CTR Outbound Ration)", g_imp, f"{g_imp:,} -> {g_clk} clicks", "#64748b"),
+        (f"Google AI Overviews  ({100.0 * a_clk / a_imp:.2f}% CTR • Rank Omitted)", a_imp, f"{a_imp:,} -> {a_clk} clicks", "#a855f7"),
         ("Paid Search Escape Valve  (Kagi vs. Google Humans)", k_hum, f"{k_hum} Kagi vs. {g_hum} Google ({k_rat:.1f}x)", "#10b981"),
     ]
     ax_b = fig.add_axes([0.065, 0.075, 0.87, 0.34], facecolor="#111827")
@@ -344,9 +344,10 @@ def render_linkedin_chart(out_path: Path | None = None, headline: str = "", metr
         fill = max(0.06, min(1.0, math.log10(max(val, 1) + 10.0) / denom))
         ax_b.barh(idx - 0.12, 1.0, height=0.28, color="#1e293b", edgecolor="none")
         ax_b.barh(idx - 0.12, fill, height=0.28, color=col, edgecolor="none")
-        ax_b.text(0.0, idx + 0.18, lbl, va="bottom", ha="left", color="#e2e8f0", fontsize=8.8, fontweight="medium")
+        ax_b.text(0.0, idx + 0.18, lbl, va="bottom", ha="left", color="#e2e8f0", fontsize=8.8, fontweight="normal")
         ax_b.text(1.0, idx + 0.18, badge, va="bottom", ha="right", color=col if col != "#64748b" else "#cbd5e1", fontsize=8.8, fontweight="bold")
-    bg_ax.text(0.045, 0.022, "Methodology: First-party Nginx/SQLite wire telemetry + GSC v1 API  •  Verifiable receipts: mikelev.in", color="#64748b", fontsize=8.3)
+    foot_s = "Data: RFC9110" + ".org Commerce-Bot Honeypot  •  First-Party Nginx/SQLite Wire + GSC v1 API  •  MikeLev" + ".in"
+    bg_ax.text(0.045, 0.022, foot_s, color="#94a3b8", fontsize=8.4)
     fig.savefig(str(dest), dpi=150, facecolor=fig.get_facecolor())
     return {**m, "chart_path": str(dest), "bytes": dest.stat().st_size}
 
@@ -710,7 +711,7 @@ def build_linkedin_prompt(md_path: Path, metrics: dict | None = None) -> dict:
     info = _read_header_and_preview(path)
     title = info["meta"].get("title") or path.stem
     permalink = info["meta"].get("permalink") or f"/futureproof/{path.stem[11:]}/"
-    dyed_url = "https://" + f"mikelev.in{permalink}?src=linkedin"
+    canon_url = "https://" + "mikelev" + f".in{permalink}"
     lean_body, fences_stripped = articleizer.strip_fences(_RAW_LIQUID_RE.sub("", body).strip())
     _, pillars = score_pillars(title, f"{fm_block}\n{lean_body[:4000]}")
     pillar_csv = ", ".join(pillars) if pillars else "WIRE_RESEARCH"
@@ -721,16 +722,17 @@ def build_linkedin_prompt(md_path: Path, metrics: dict | None = None) -> dict:
     prompt = (
         "You are writing a HIGH-CREDIBILITY LINKEDIN EMPIRICAL RESEARCH POST (the 'Trojan Horse')\n"
         "designed to accompany our 1200x1350 (4:5) dark-slate Bento Donut + BarList chart.\n"
-        f"SOURCE ARTICLE: #{aid} — {title}\nSELF-NOTARIZING RECEIPT LINK: {dyed_url}\n"
+        f"SOURCE ARTICLE: #{aid} — {title}\nLOCAL PROVENANCE (YAML ONLY, NEVER IN BODY): {canon_url}\n"
         f"LIVE 28-30D WIRE BASELINE: {z_pct:.1f}% Google zero-click wall ({m['gsc_clk']} clicks / {m['gsc_impr']:,} impr; AI Overviews {m['ai_clk']}/{m['ai_impr']:,}), "
         f"{tot_md:,} direct RFC 9110 Markdown reads ({m['stealth_md']:,} Zero-JS stealth scrapers + {m['named_md']:,} named AI crawlers), "
         f"and Kagi delivering {k_rat:.1f}x Google's verified human referrals ({m['kagi_hum']} vs. {m['goog_hum']}).\n\n"
         "LINKEDIN RESEARCH POST CONTRACT (ENCLOSE ENTIRE REPLY IN ONE ```markdown FENCE):\n"
         f"- Length: strictly {LINKEDIN_MIN_WORDS}–{LINKEDIN_MAX_WORDS} words (zero code fences inside body, zero internal repo filenames/personas).\n"
-        f"- Start with YAML frontmatter: `title: \"<Scroll-Stopping Headline Research>\"`, `article_id: {aid}`, `edition: linkedin`, `pillars: [{pillar_csv}]`, `chart: \"linkedin_chart_latest.png\"`, `layout: post`.\n"
+        f"- Start with YAML frontmatter: `title: \"<Scroll-Stopping Headline Research>\"`, `article_id: {aid}`, `edition: linkedin`, `pillars: [{pillar_csv}]`, `chart: \"linkedin_chart_latest.png\"`, `source_url: \"{canon_url}\"`, `layout: post`.\n"
+        "- ZERO URLs or bare dot-domains anywhere in the post body (LinkedIn's feed ranker throttles external links; 'Data: RFC9110" + ".org Commerce-Bot Honeypot • MikeLev" + ".in' is already baked into the 4:5 PNG footer).\n"
         "- Lines 1–2 (<=190 chars before LinkedIn's '...see more' fold): Lead with an emotional, Intel-Pentium-style dashboard trust gap from the seed article (never 'I wrote a post').\n"
         "- Middle: 3–4 short empirical bullets uniting this article's specific finding with the attached 4:5 Donut Bento chart, glossing every acronym on first mention.\n"
-        f"- Close: 1 sharp executive question inviting peers to compare origin logs against JS dashboards, then `{dyed_url}` and 3–4 relevant hashtags.\n\n"
+        "- Close: 1 sharp executive question inviting peers to compare raw server logs against JS dashboards (pointing curious readers to the RFC 9110 Commerce-Bot Honeypot source in the chart footer) + 3–4 hashtags.\n\n"
         f"--- SOURCE ARTICLE (CODE FENCES CONDENSED) ---\n{lean_body}\n--- END SOURCE ARTICLE ---\n"
     )
     return {"article_id": aid, "title": title, "edition": "linkedin", "pillars": pillars, "fences_stripped": fences_stripped, "linkedin_path": str(linkedin_path_for_post(path)), "prompt": prompt}
@@ -747,7 +749,8 @@ def save_linkedin_for_post(md_path: Path, raw_text: str) -> dict:
     body_only = text.split("\n---\n", 1)[1] if has_fm else text
     words = len(re.findall(r"\b\w+\b", body_only))
     leak = _LINKEDIN_FORBIDDEN_RE.search(body_only)
-    errs = [e for e, bad in (("missing YAML frontmatter", not has_fm), ("missing `?src=linkedin` receipt URL", "src=linkedin" not in body_only), (f"word count {words} outside {LINKEDIN_MIN_WORDS}–{LINKEDIN_MAX_WORDS}", not (LINKEDIN_MIN_WORDS <= words <= LINKEDIN_MAX_WORDS)), (f"forbidden internal token {leak.group(0)!r}" if leak else "", leak is not None)) if bad]
+    url_hit = re.search(r"(?:https?://|www\.|(?:mikelev|sunpug|rfc9110|rfc9111|pipulate)\.(?:in|io|org|com))\b", body_only, re.IGNORECASE)
+    errs = [e for e, bad in (("missing YAML frontmatter", not has_fm), (f"outbound link/domain {url_hit.group(0)!r} in body triggers LinkedIn reach throttle" if url_hit else "", url_hit is not None), (f"word count {words} outside {LINKEDIN_MIN_WORDS}–{LINKEDIN_MAX_WORDS}", not (LINKEDIN_MIN_WORDS <= words <= LINKEDIN_MAX_WORDS)), (f"forbidden internal token {leak.group(0)!r}" if leak else "", leak is not None)) if bad]
     if errs:
         return {"ok": False, "error": "; ".join(errs)}
     dest = linkedin_path_for_post(path)
