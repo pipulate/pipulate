@@ -1,4 +1,5 @@
 from collections import Counter
+import contextlib
 import hashlib
 import math
 import re
@@ -121,6 +122,40 @@ def normalize_external_referrer(referrer: str | None, raw_path: str = "") -> tup
     clean_p = clean_p.rstrip("/") if len(clean_p) > 1 and clean_p.endswith("/") else clean_p
     canon = f"https://{host}{clean_p}" + (f"?{urlencode(kept_q)}" if kept_q else "")
     return canon[:200], host
+
+def cc_to_flag(cc: str | None) -> str:
+    """Convert a 2-letter ISO country code to its UTF-8 flag emoji, or 🌐."""
+    s = str(cc or "").strip().upper()
+    return "".join(chr(127397 + ord(c)) for c in s) if (len(s) == 2 and s.isalpha() and s not in ("ZZ", "EU", "XX")) else "🌐"
+
+
+def ip_to_prefix3(ip_str: str | None) -> str:
+    """Collapse IPv4 to 3-octet /24 key ('A.B.C') or IPv6 to 3-hextet /48 key ('h1:h2:h3')."""
+    s = str(ip_str or "").strip()
+    if not s:
+        return ""
+    if s.lower().startswith("::ffff:"):
+        s = s[7:]
+    base = s.split("/", 1)[0].strip()
+    pts = base.split(".")
+    if len(pts) in (3, 4) and (len(pts) == 4 or "/" not in s) and all(p.isdigit() and 0 <= int(p) <= 255 for p in pts):
+        if pts[0] in ("127", "10") or (pts[0] == "192" and pts[1] == "168") or (pts[0] == "172" and 16 <= int(pts[1]) <= 31):
+            return ""
+        return f"{int(pts[0])}.{int(pts[1])}.{int(pts[2])}"
+    if ":" in base:
+        import ipaddress
+        try:
+            addr = ipaddress.ip_address(base)
+            if addr.is_loopback or addr.is_private or addr.is_link_local:
+                return ""
+            if isinstance(addr, ipaddress.IPv6Address):
+                return ":".join(f"{int(g, 16):x}" for g in addr.exploded.split(":")[:3])
+        except ValueError:
+            gs = base.lower().split(":")
+            if len(gs) == 3 and all(1 <= len(g) <= 4 and all(c in "0123456789abcdef" for c in g) for g in gs):
+                return ":".join(f"{int(g, 16):x}" for g in gs)
+    return ""
+
 
 # The single file that holds the truth
 DB_PATH = Path("/home/mike/www/mikelev.in/honeybot.db")
@@ -330,6 +365,7 @@ class HoneyDB:
         cur.execute("CREATE TABLE IF NOT EXISTS pulse_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, surface TEXT NOT NULL, event TEXT NOT NULL, dim TEXT NOT NULL DEFAULT '', actor_tag TEXT NOT NULL DEFAULT '')")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_pulse_events_ts ON pulse_events(ts)")
         cur.execute("CREATE TABLE IF NOT EXISTS daily_quests (day TEXT NOT NULL, actor_tag TEXT NOT NULL, entry_ref TEXT NOT NULL DEFAULT '', first_dim TEXT NOT NULL DEFAULT '', last_dim TEXT NOT NULL DEFAULT '', max_ring INTEGER NOT NULL DEFAULT 1, steps INTEGER NOT NULL DEFAULT 0, pages INTEGER NOT NULL DEFAULT 0, flags TEXT NOT NULL DEFAULT '', first_ts INTEGER NOT NULL DEFAULT 0, last_ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, actor_tag)) WITHOUT ROWID")
+        cur.execute("CREATE TABLE IF NOT EXISTS subnet_intel (prefix TEXT PRIMARY KEY, cc TEXT NOT NULL DEFAULT '', asn INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', ptr TEXT NOT NULL DEFAULT '', src INTEGER NOT NULL DEFAULT 0, cloaked INTEGER NOT NULL DEFAULT 0, checked_ts INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
 
         conn.commit()
         self.backfill_rfc9421_from_access_log()
@@ -1697,6 +1733,81 @@ class HoneyDB:
             self.increment_counter("www_doors_v1", 1)
         except Exception:
             pass
+
+    @contextlib.contextmanager
+    def _ro_cursor(self):
+        """Yield a thread-isolated read-only cursor on disk WAL DBs, or self.get_conn().cursor() for :memory:."""
+        if str(self.db_path) != ":memory:" and Path(self.db_path).is_file():
+            c = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=5.0)
+            try:
+                yield c.cursor()
+            finally:
+                c.close()
+        else:
+            yield self.get_conn().cursor()
+
+    def upsert_subnet_intel_batch(self, rows) -> int:
+        """Upsert 3-octet /24 (or IPv6 /48) intelligence rows and bump kv_store['subnet_intel_rev']."""
+        src_map = {"bgp": 0, "canary": 1, "none": 2, 0: 0, 1: 1, 2: 2}
+        now_i = int(time.time())
+        batch = []
+        for r in rows or ():
+            p_raw = (r.get("prefix") or r.get("cidr") or r.get("ip") or "") if isinstance(r, dict) else r[0]
+            pfx = ip_to_prefix3(p_raw)
+            if not pfx:
+                continue
+            if isinstance(r, dict):
+                cc = str(r.get("cc") or "").strip().upper()[:2]
+                a_s = str(r.get("asn") or "").upper().removeprefix("AS").strip()
+                asn_i = int(a_s) if a_s.isdigit() else 0
+                lbl = str(r.get("label") or "").strip()[:16]
+                ptr = str(r.get("ptr") or "").strip()[:28]
+                if ptr == "no-ptr" or ";" in ptr or "timed out" in ptr.lower():
+                    ptr = ""
+                src_i = int(src_map.get(r.get("source", r.get("src", 0)), 0))
+                clk_i = 1 if r.get("cloaked", True) else 0
+                ts_i = int(r.get("checked_ts") or now_i)
+            else:
+                cc, asn_i, lbl, ptr, src_i, clk_i, ts_i = str(r[1] or "")[:2].upper(), int(r[2] or 0), str(r[3] or "")[:16], str(r[4] or "")[:28], int(r[5] or 0), int(bool(r[6])), int(r[7] or now_i)
+            batch.append((pfx, cc, asn_i, lbl, ptr, src_i, clk_i, ts_i))
+        if not batch:
+            return 0
+        conn = self.get_conn()
+        conn.executemany(
+            "INSERT INTO subnet_intel (prefix, cc, asn, label, ptr, src, cloaked, checked_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(prefix) DO UPDATE SET "
+            "cc = CASE WHEN excluded.cc != '' THEN excluded.cc ELSE subnet_intel.cc END, "
+            "asn = CASE WHEN excluded.asn > 0 THEN excluded.asn ELSE subnet_intel.asn END, "
+            "label = CASE WHEN subnet_intel.src = 1 AND excluded.src != 1 THEN subnet_intel.label ELSE excluded.label END, "
+            "ptr = CASE WHEN excluded.ptr != '' THEN excluded.ptr ELSE subnet_intel.ptr END, "
+            "src = CASE WHEN subnet_intel.src = 1 AND excluded.src != 1 THEN 1 ELSE excluded.src END, "
+            "cloaked = CASE WHEN subnet_intel.src = 1 AND excluded.src != 1 THEN 1 ELSE excluded.cloaked END, "
+            "checked_ts = excluded.checked_ts",
+            batch,
+        )
+        conn.execute("INSERT INTO kv_store (key, value) VALUES ('subnet_intel_rev', 1) ON CONFLICT(key) DO UPDATE SET value = value + 1, updated_at = CURRENT_TIMESTAMP")
+        conn.commit()
+        return len(batch)
+
+    def get_subnet_intel_snapshot(self, since_rev: int = -1) -> tuple[int, dict[str, dict] | None]:
+        """Return (rev, {prefix3: info_dict}) when kv_store['subnet_intel_rev'] != since_rev, else (rev, None)."""
+        with self._ro_cursor() as cur:
+            row = cur.execute("SELECT value FROM kv_store WHERE key = 'subnet_intel_rev'").fetchone()
+            rev = int(row[0] or 0) if row else 0
+            if rev == int(since_rev) and since_rev >= 0:
+                return rev, None
+            out: dict[str, dict] = {}
+            for pfx, cc, asn, lbl, src_i, clk in cur.execute("SELECT prefix, cc, asn, label, src, cloaked FROM subnet_intel WHERE src IN (0, 1) AND (label != '' OR asn > 0)").fetchall():
+                asn_s = f"AS{int(asn)}" if int(asn or 0) > 0 else ""
+                out[str(pfx)] = {"cc": str(cc or ""), "flag": cc_to_flag(cc), "asn": asn_s, "label": str(lbl or asn_s or "Net"), "source": "canary" if int(src_i or 0) == 1 else "bgp", "cloaked": bool(clk)}
+            return rev, out
+
+    def get_js_confirmed_ips(self, days: int = 1) -> list[str]:
+        """Return distinct IP strings that triggered js_confirm.gif within the last N days."""
+        cut = (datetime.date.today() - datetime.timedelta(days=max(0, int(days)))).isoformat()
+        with self._ro_cursor() as cur:
+            rows = cur.execute("SELECT DISTINCT i.value FROM daily_logs l JOIN ips i ON l.ip_id = i.id WHERE l.path_id IN (SELECT id FROM paths WHERE value LIKE '%js_confirm.gif%') AND l.date >= ?", (cut,)).fetchall()
+            return [str(r[0]) for r in rows if r and r[0]]
 
 # Global Instance
 db = HoneyDB()
