@@ -357,6 +357,16 @@
             exec "$python_bin" "$root/scripts/articles/extract_404_ghosts.py" "$@"
           fi
         '';
+        uncloakCommand = pkgs.writeShellScriptBin "uncloak" ''
+          set -euo pipefail
+          root="''${PIPULATE_ROOT:-$PWD}"
+          python_bin="$root/.venv/bin/python"
+          if [ ! -x "$python_bin" ]; then
+            echo "uncloak: missing $python_bin; enter the Pipulate Nix shell first." >&2
+            exit 1
+          fi
+          exec "$python_bin" "$root/scripts/uncloak.py" "$@"
+        '';
 
         # THE `norma` COMMAND: 1-word Norma Centroid Storytime backfill & plunger.
         # `norma` lists the newest-first un-minted queue; `norma next` pulls the
@@ -378,6 +388,21 @@
             save)
               shift
               exec "$python_bin" "$root/scripts/articles/norma_extract.py" --save-clipboard "$@"
+              ;;
+            chart)
+              shift
+              case "''${1:-}" in
+                next|pull)
+                  shift
+                  exec "$python_bin" "$root/scripts/articles/norma_extract.py" --next --chart "$@"
+                  ;;
+                \#[0-9]*|[0-9]*)
+                  aid="''${1#\#}"
+                  shift
+                  exec "$python_bin" "$root/scripts/articles/norma_extract.py" --chart -s "#$aid" "$@"
+                  ;;
+              esac
+              exec "$python_bin" "$root/scripts/articles/norma_extract.py" --chart "$@"
               ;;
             \#[0-9]*|[0-9]*)
               aid="''${1#\#}"
@@ -1433,6 +1458,7 @@
           markovCommand                # Markov transition matrix + river streaming ML lens for ! markov
           swatCommand                  # 7-at-one-swat JSON dry-run lens for ! swat
           heal404Command               # 1-word iterative 404 healer + Honeybot Nginx RAM reload
+          uncloakCommand               # 1-word Passive/Active Sonar BGP/RDAP country-flag scraper uncloaker
           normaCommand                 # 1-word Norma Centroid Storytime backfill & plunger
           storiesCommand               # 1-word circular Norma Centroid 3-voice audio binge player
           opticsCommand                # 1-word 911 LLM Optics AI-Readiness audit & SHA-256 deed
