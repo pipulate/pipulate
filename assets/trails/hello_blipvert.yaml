@@ -1,34 +1,67 @@
-# Atomic Dual-Deck Browser Blipvert: Inside-Out Player Piano (1080x640 FastHTML + 640x640 Right Weebo)
+# Two-Act Dual-Deck Exemplar Blipvert: Unix Pipe (A-B-C / 1-2-3) -> FastHTML Hello Workflow
 defaults:
   bg: "#162238"
+  foley: true
+  mute_app: true
 
 beats:
   - beat: desktop
     bg: "#162238"
     hold: 0.15
 
+  - beat: terminal
+    title: "Unix Pipes (:20.0)"
+    geom: "40,220,1080,640"
+    cols: 52
+    lines: 14
+    font_size: 22.0
+    decorations: false
+    sound: "assets/sounds/pinball_flipper.wav"
+    say: "Unix pipes snap small tools together like garden hoses."
+    weebo:
+      asset: "card-claude-shannon"
+      pos: "1200,220"
+      duration: 18.0
+      wait: false
+    hold: 0.25
+
+  - beat: type
+    text: 'echo "a b c" | tr a-z A-Z'
+    exec: true
+    say: "Pour A B C through a filter into uppercase."
+    hold: 0.25
+
+  - beat: type
+    text: 'echo "a b c" | wc -w'
+    exec: true
+    sound: "assets/sounds/ding.wav"
+    say: "Or count the words: easy as one, two, three."
+    hold: 0.35
+
   - beat: browser
     url: "/redirect/hello_workflow#demo=1&fast=1"
     geom: "40,220,1080,640"
+    mute_app: true
+    close_terminal: true
     wait_demo: true
     keep_open: true
     timeout: 45
-    sound: "assets/sounds/pinball_flipper.wav"
-    say: "Zero external drivers. Fast H T M L plays its own browser from the inside."
-    wait_say: false
+    sound: "assets/sounds/pinball_flipper_l.wav"
+    say: "Fast H T M L brings that pipe to the web. Step one feeds step two, like a notebook without raw code."
     weebo:
-      asset: "seal-ambigram"
+      asset: "card-grace-hopper"
       pos: "1200,220"
-      duration: 24.0
+      duration: 20.0
+      cut: true
       wait: false
     hold: 0.25
 
   - beat: weebo
     asset: "seal-ambigram-wizard"
     pos: "1200,220"
-    duration: 8.0
+    duration: 7.0
     cut: true
     wait: false
     sound: "assets/sounds/ding.wav"
-    say: "Regression verified. One crisp take, everywhere. Sun Pug dot I O."
-    hold: 1.6
+    say: "Locked in local S Q Lite. Sun Pug dot eye oh."
+    hold: 1.4
