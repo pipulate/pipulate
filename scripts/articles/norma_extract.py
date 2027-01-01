@@ -761,7 +761,7 @@ def save_linkedin_for_post(md_path: Path, raw_text: str) -> dict:
         common.stamp_frontmatter_value(dest, common.ARTICLE_ID_KEY, str(aid), preserve_mtime=False)
     common.stamp_frontmatter_value(dest, "edition", "linkedin", preserve_mtime=False)
     st = common.stamp_frontmatter_value(path, "linkedin_post", "true", preserve_mtime=True)
-    return {"ok": True, "linkedin_path": str(dest), "linkedin_status": st, "words": words, "article_id": aid}
+    return {"ok": True, "linkedin_path": str(dest), "linkedin_status": st, "words": words, "article_id": aid, "clean_body": body_only.strip()}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -811,6 +811,8 @@ def main(argv: list[str] | None = None) -> int:
             args.slug = args.extra[1]
 
     posts_dir = common.get_target_path(args)
+    if args.chart and (args.slug or args.best or args.save_clipboard):
+        args.linkedin = True
     if args.chart and not (args.linkedin and (args.slug or args.best)):
         ch = render_linkedin_chart(out_path=Path(args.chart_out) if args.chart_out else None)
         print(f"📊 Rendered 1200x1350 (4:5) LinkedIn Bento Chart ({ch['bytes']:,} B) -> {ch['chart_path']}")
@@ -882,7 +884,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"❌ Refused {'LinkedIn post' if is_li else ('C-Suite brief' if is_cs else 'abstract')} for {post_p.name}: {res['error']}")
             return 1
         if is_li:
+            articleizer.clipboard_copy(res["clean_body"])
             print(f"📊 Saved LinkedIn Research Post ({res['words']} words) -> {res['linkedin_path']} & [{res['linkedin_status']}] linkedin_post on #{res['article_id']}!")
+            print(f"📋 Clean zero-URL LinkedIn post copied to clipboard! Attach {LINKEDIN_CHART_LATEST} on LinkedIn.")
         elif is_cs:
             print(f"💼 Saved C-Suite Executive Brief ({res['words']} words) -> {res['brief_path']} & [{res['brief_status']}] csuite_brief on #{res['article_id']}!")
         else:
@@ -899,13 +903,13 @@ def main(argv: list[str] | None = None) -> int:
     if not args.slug and not args.best:
         rows = rank_candidates(posts_dir, limit=args.limit, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand, linkedin=args.linkedin)
         mode_lbl = "Wire-Demand Radar" if args.demand else ("3-Pillar Radar" if args.pillars else "Newest-First Backfill Queue")
-        ed_lbl, cs_flag = ("LinkedIn Research Post", " --linkedin") if args.linkedin else (("C-Suite Executive Brief", " --csuite") if args.csuite else ("Norma Centroid", ""))
+        ed_lbl, cs_flag = ("LinkedIn Research Post", " --chart") if args.linkedin else (("C-Suite Executive Brief", " --csuite") if args.csuite else ("Norma Centroid", ""))
         print(f"🎯 {ed_lbl} {mode_lbl} (Top {len(rows)} un-minted in {posts_dir}):")
         for idx, r in enumerate(rows, 1):
             p_tag = "+".join(r["pillars"]) or "GOOD_READ"
             w_tag = f" | P={r.get('wire_p', 0):2d} IPs, md={r.get('wire_md', 0):3d}, hops={r.get('wire_hops', 0)}" if args.demand else ""
             print(f"  {idx:2d}. #{r['article_id']:<4d} [{r['date']}{w_tag} | {p_tag:<24s}] {r['title']}")
-            print(f"       ↳ Plunger: .venv/bin/python scripts/articles/norma_extract.py{cs_flag} -s #{r['article_id']} --copy")
+            print(f"       ↳ Plunger: norma #{r['article_id']}{cs_flag}   (or: norma next{cs_flag})")
         return 0
 
     if args.best and not args.slug:
