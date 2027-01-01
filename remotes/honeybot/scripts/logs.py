@@ -52,6 +52,8 @@ PINBALL_SPOTLIGHT_SEC = 28.0
 PINBALL_IDLE_RESET_SEC = 600.0
 SPOTLIGHT_SAY_PATH = "/tmp/honeybot_spotlight_say.json"
 SPOTLIGHT_SAY_COOLDOWN_SEC = 22.0
+UNCLOAK_MAP_PATH = os.environ.get("HONEYBOT_UNCLOAK_MAP", "/home/mike/www/mikelev.in/uncloak_map.json")
+UNCLOAK_POLL_SEC = 2.0
 _SPOTLIGHT_RAG_VOICES = {"OPENAI": "Chat G P T", "ANTHROPIC": "Claude", "PERPLEXITY": "Perplexity"}
 _SPOTLIGHT_QUEST_VOICES = {
     "ai_bumper": "Quest two, A I Bumper",
@@ -918,7 +920,7 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
     if "?" not in p:
         return p, "", False
     base_path, qs = p.split("?", 1)
-    src_dye, tip_ref, tip_tag, is_paid = "", "", "", False
+    src_dye, tip_ref, tip_tag, canary_dye, is_paid = "", "", "", "", False
     for part in qs.split("&"):
         if not part:
             continue
@@ -944,7 +946,9 @@ def parse_tracking_dyes(raw_path: str) -> tuple[str, str, bool]:
             tip_ref = f"ref={vl}"
         elif kl == "tag" and base_path.startswith("/tip") and re.match(r"^[a-z0-9]{1,6}$", vl):
             tip_tag = f"tag={vl.upper()}"
-    kept = ([src_dye] if src_dye else []) + ([tip_ref] if tip_ref else []) + ([tip_tag] if tip_tag else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord") or base_path.startswith("/tip")) else [])
+        elif kl == "canary" and re.match(r"^[a-z0-9_-]{2,24}$", vl):
+            canary_dye = f"canary={vl}"
+    kept = ([src_dye] if src_dye else []) + ([tip_ref] if tip_ref else []) + ([tip_tag] if tip_tag else []) + ([canary_dye] if canary_dye else []) + (["paid=1"] if is_paid and (src_dye or base_path.rstrip("/") in ("/live", "/discord") or base_path.startswith("/tip")) else [])
     return (f"{base_path}?{'&'.join(kept)}" if kept else base_path), src_dye, is_paid
 
 try:
@@ -2368,7 +2372,39 @@ class SonarApp(App):
         ok = (len(s.split(".")) == 4 and all(p.isdigit() for p in s.split("."))) or ":" in s
         return hashlib.md5(f"{s}-{datetime.now().strftime('%Y-%m-%d')}-{_IP_TAG_SECRET}".encode()).hexdigest()[:4] if ok else ""
 
-    def anonymize_ip(self, ip_str, highlight_player: bool = False):
+    def _get_uncloak_nets(self) -> dict:
+        now_m = time.monotonic()
+        if (now_m - getattr(self, "_uncloak_poll_mono", 0.0)) >= UNCLOAK_POLL_SEC:
+            self._uncloak_poll_mono = now_m
+            try:
+                if os.path.isfile(UNCLOAK_MAP_PATH):
+                    st_ns = os.stat(UNCLOAK_MAP_PATH).st_mtime_ns
+                    if st_ns != getattr(self, "_uncloak_mtime_ns", None):
+                        import json as _ujson
+                        with open(UNCLOAK_MAP_PATH, "r", encoding="utf-8") as uf:
+                            self._uncloak_nets = dict((_ujson.load(uf) or {}).get("nets") or {})
+                        self._uncloak_mtime_ns = st_ns
+                elif getattr(self, "_uncloak_nets", None):
+                    self._uncloak_nets, self._uncloak_mtime_ns = {}, None
+            except Exception:
+                pass
+        return getattr(self, "_uncloak_nets", None) or {}
+
+    def lookup_uncloak_net(self, ip_str) -> dict | None:
+        nets = self._get_uncloak_nets()
+        if not nets:
+            return None
+        s = str(ip_str or "").strip()
+        s = s[7:] if s.lower().startswith("::ffff:") else s
+        parts = s.split(".")
+        if len(parts) == 4 and all(p.isdigit() for p in parts):
+            return nets.get(f"{parts[0]}.{parts[1]}.{parts[2]}.0/24") or nets.get(f"{parts[0]}.{parts[1]}.0.0/16")
+        if ":" in s:
+            hx = [g for g in s.lower().split(":") if g][:3]
+            return nets.get(f"{':'.join(hx)}::/48") if hx else None
+        return None
+
+    def anonymize_ip(self, ip_str, highlight_player: bool = False, net_info: dict = None):
         try:
             s = str(ip_str or "").strip()
             s = s[7:] if s.lower().startswith("::ffff:") else s
@@ -2377,6 +2413,14 @@ class SonarApp(App):
             h_dig = self.compute_ip_actor_hash(s) if masked else ""
             if not h_dig:
                 return Text("unknown-ip", style="dim cyan")
+            info = net_info if net_info is not None else self.lookup_uncloak_net(s)
+            if info and (info.get("label") or info.get("asn")):
+                fl_s = str(info.get("flag") or "🌐").strip()
+                lb_s = str(info.get("label") or info.get("asn") or "Net").strip()[:14]
+                is_can = str(info.get("source") or "") == "canary"
+                b_txt = f"[{fl_s} 🎯{lb_s} · {h_dig}]" if is_can else f"[{fl_s} {lb_s} · {h_dig}]"
+                b_st = "bold black on #ffd700" if highlight_player else ("bold bright_white on #be123c" if is_can else "bold #fbbf24")
+                return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (b_txt, b_st))
             h_st = "bold black on #ffd700" if highlight_player else "bold cyan"
             return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (f"[{h_dig}]", h_st))
         except Exception:
@@ -2736,12 +2780,15 @@ class SonarApp(App):
             prefix = "🏴‍☠️ "
         else:
             ua_text = self.stylize_agent(ua, is_spoof=is_spoof, is_verified=is_verified, bot_token=bot_token)
+            net_info = self.lookup_uncloak_net(data.get('ip'))
             if is_spoof:
                 prefix = "🛑 "
             elif is_verified:
                 prefix = "🔷 "
             elif bot_token:
                 prefix = "🟠 "
+            elif net_info and net_info.get("cloaked", True):
+                prefix = "🎭 "
             else:
                 prefix = "👤 "
 
@@ -2806,6 +2853,9 @@ class SonarApp(App):
             text.append("[🔴 LIVE] ", style="bold bright_white on #b91c1c")
         if not is_pirate and path_is_paid:
             text.append("[💰 PAID] ", style="bold black on #fbbf24")
+        m_can = re.search(r"(?:^|[?&])canary=([a-z0-9_-]{2,24})", path, re.IGNORECASE)
+        if m_can:
+            text.append(f"[🎯 CANARY:{m_can.group(1).upper()}] ", style="bold bright_white on #be123c")
         probe_ref_path = f"{path} {norm_dye}" if norm_dye else path
         for ref_tag, ref_label in (
             ("src=youtube", "YOUTUBE"),
