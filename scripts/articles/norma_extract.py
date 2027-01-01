@@ -30,6 +30,7 @@ import common
 STORYTIME_MIN_WORDS = 900
 STORYTIME_MAX_WORDS = 1200
 CSUITE_MIN_WORDS, CSUITE_MAX_WORDS = 250, 655
+LINKEDIN_MIN_WORDS, LINKEDIN_MAX_WORDS = 110, 360
 
 PILLAR_TERMS = {
     "RFC_9110": (
@@ -67,7 +68,10 @@ _RAW_LIQUID_RE = re.compile(r"^\s*\{%\s*(?:raw|endraw)\s*%\}\s*$", re.MULTILINE)
 _WEEBO_CUE_RE = re.compile(r"\[\[\[weebo:([^\]]+)\]\]\]", re.IGNORECASE)
 ABSTRACTS_SUBDIR = "_abstracts"
 BRIEFS_SUBDIR = "_briefs"
+LINKEDIN_SUBDIR = "_linkedin"
+LINKEDIN_CHART_LATEST = Path.home() / "Downloads" / "linkedin_chart_latest.png"
 _CSUITE_FORBIDDEN_RE = re.compile(r"(?:\*\*Me\*\*\s*:|\*\*MikeLev\.in\*\*\s*:|\*\*Gemini[^*]*\*\*\s*:|\[\[\[weebo:|shipmunk|norma centroid|foo_files\.py|trimnoir|mikelev\.in)", re.IGNORECASE)
+_LINKEDIN_FORBIDDEN_RE = re.compile(r"(?:\*\*Me\*\*\s*:|\*\*MikeLev\.in\*\*\s*:|\*\*Gemini[^*]*\*\*\s*:|\[\[\[weebo:|shipmunk|norma centroid|foo_files\.py|trimnoir|apply\.py)", re.IGNORECASE)
 _TICKER_STOPWORDS = frozenset({
     "THE", "A", "AN", "AND", "OR", "BUT", "FOR", "NOR", "ON", "AT", "TO", "FROM",
     "BY", "WITH", "IN", "OF", "INTO", "OVER", "AFTER", "UNDER", "HOW", "WHY", "WHAT",
@@ -244,6 +248,107 @@ def brief_path_for_post(md_path: Path) -> Path:
     """Return the 1-to-1 `_posts/_briefs/<YYYY-MM-DD-slug>.md` executive brief path."""
     p = Path(md_path).expanduser().resolve()
     return p.parent / BRIEFS_SUBDIR / p.name
+
+
+def linkedin_path_for_post(md_path: Path) -> Path:
+    """Return the 1-to-1 `_posts/_linkedin/<YYYY-MM-DD-slug>.md` Trojan-horse LinkedIn post path."""
+    p = Path(md_path).expanduser().resolve()
+    return p.parent / LINKEDIN_SUBDIR / p.name
+
+
+def _collect_linkedin_wire_metrics() -> dict:
+    """Gather reconciled 28-30d GSC v1 + Honeybot SQLite wire metrics with offline cache fallback."""
+    import subprocess
+    gsc_p = common.CONFIG_DIR / "gsc_portal_cache.json"
+    gsc = json.loads(gsc_p.read_text(encoding="utf-8")) if gsc_p.is_file() else {}
+    gsc_impr = int(gsc.get("total_impr") or 20220)
+    gsc_clk = int(gsc.get("total_clicks") or 44)
+    ai_impr = int(gsc.get("ai_total_impr") or 1067)
+    ai_clk = int(gsc.get("ai_total_clicks") or 2)
+    span_s = f"{gsc.get('start', '2026-11-30')} .. {gsc.get('end', '2026-12-27')}"
+    named_md, stealth_md, kagi_hum, goog_hum = 28206, 55906, 120, 57
+    scripts_dir = str(Path(__file__).resolve().parents[1])
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        import markov as _markov
+        ext = _markov._fetch_honeybot_referrals(days=30, limit=120, force_refresh=False)
+        wd_txt = "\n".join(_markov._format_wire_demand_lines(ext))
+        m_n, m_s = re.search(r"named_ai=(\d+)", wd_txt), re.search(r"stealth_browser=(\d+)", wd_txt)
+        if m_n and m_s:
+            named_md, stealth_md = int(m_n.group(1)), int(m_s.group(1))
+    except Exception:
+        pass
+    try:
+        sql = "SELECT COALESCE(SUM(CASE WHEN ref_apex='kagi.com' THEN human_count ELSE 0 END),0), COALESCE(SUM(CASE WHEN ref_apex LIKE 'google.%' THEN human_count ELSE 0 END),0) FROM referrer_daily_logs WHERE date >= date('now','-28 days');"
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", common.HONEYBOT_SSH_HOST, f'sqlite3 ~/www/mikelev.in/honeybot.db "{sql}"'], capture_output=True, text=True, timeout=5, check=False)
+        pts = (r.stdout or "").strip().split("|")
+        if r.returncode == 0 and len(pts) == 2 and pts[0].isdigit() and pts[1].isdigit() and (int(pts[0]) + int(pts[1])) > 0:
+            kagi_hum, goog_hum = int(pts[0]), int(pts[1])
+    except Exception:
+        pass
+    return {"gsc_impr": gsc_impr, "gsc_clk": gsc_clk, "ai_impr": ai_impr, "ai_clk": ai_clk, "named_md": named_md, "stealth_md": stealth_md, "kagi_hum": kagi_hum, "goog_hum": goog_hum, "span": span_s}
+
+
+def render_linkedin_chart(out_path: Path | None = None, headline: str = "", metrics: dict | None = None) -> dict:
+    """Render a 1200x1350 (4:5) Tremor-style dark-slate Bento Dual-Donut + BarList PNG for LinkedIn."""
+    import math
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.patches import FancyBboxPatch
+    m = dict(metrics or _collect_linkedin_wire_metrics())
+    dest = Path(out_path).expanduser().resolve() if out_path else LINKEDIN_CHART_LATEST
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    g_imp, g_clk, a_imp, a_clk = max(int(m["gsc_impr"]), 1), int(m["gsc_clk"]), max(int(m["ai_impr"]), 1), int(m["ai_clk"])
+    n_md, s_md, k_hum, g_hum = int(m["named_md"]), int(m["stealth_md"]), int(m["kagi_hum"]), int(m["goog_hum"])
+    tot_md = max(n_md + s_md, 1)
+    z_pct, s_pct, k_rat = 100.0 * (1.0 - min(g_clk / g_imp, 1.0)), 100.0 * (s_md / tot_md), k_hum / max(g_hum, 1)
+    fig = Figure(figsize=(8.0, 9.0), dpi=150, facecolor="#090d16")
+    FigureCanvasAgg(fig)
+    bg_ax = fig.add_axes([0, 0, 1, 1], facecolor="#090d16")
+    bg_ax.set_axis_off()
+    for y0, h0 in ((0.50, 0.355), (0.065, 0.395)):
+        bg_ax.add_patch(FancyBboxPatch((0.04, y0), 0.92, h0, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#111827", edgecolor="#1f2937", linewidth=1.5, transform=bg_ax.transAxes))
+    head_s = (headline.strip()[:56] + ("..." if len(headline.strip()) > 56 else "")) if headline.strip() else "99.8% Search Enclosure vs. 84.1K Unseen AI Reads"
+    bg_ax.text(0.045, 0.956, "FIRST-PARTY ORIGIN WIRE STUDY  •  THE JS-BLIND ANALYTICS GAP", color="#38bdf8", fontsize=9.5, fontweight="bold")
+    bg_ax.text(0.045, 0.917, head_s, color="#f8fafc", fontsize=14.5, fontweight="bold")
+    bg_ax.text(0.045, 0.886, f"Raw Nginx/SQLite Origin Logs vs. Google Search Console v1 API  ({m['span']})", color="#94a3b8", fontsize=9.2)
+    ax_l = fig.add_axes([0.06, 0.515, 0.42, 0.285])
+    ax_l.set(aspect="equal")
+    ax_l.pie([max(g_imp - g_clk, 0), max(g_clk, 1)], colors=["#273449", "#fb7185"], startangle=90, counterclock=False, wedgeprops={"width": 0.34, "linewidth": 0})
+    ax_l.text(0, 1.18, "GOOGLE SEARCH PORTAL", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
+    ax_l.text(0, 0.11, f"{z_pct:.1f}%", ha="center", va="center", color="#fb7185", fontsize=21, fontweight="bold")
+    ax_l.text(0, -0.13, "Zero-Click Wall", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
+    ax_l.text(0, -0.32, f"{g_clk:,} clicks / {g_imp:,} impr", ha="center", va="center", color="#94a3b8", fontsize=8.0)
+    ax_r = fig.add_axes([0.52, 0.515, 0.42, 0.285])
+    ax_r.set(aspect="equal")
+    ax_r.pie([max(s_md, 1), max(n_md, 1)], colors=["#f59e0b", "#06b6d4"], startangle=90, counterclock=False, wedgeprops={"width": 0.34, "edgecolor": "#111827", "linewidth": 2.0})
+    ax_r.text(0, 1.18, "FIRST-PARTY MARKDOWN WIRE", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
+    ax_r.text(0, 0.11, f"{tot_md / 1000.0:.1f}K", ha="center", va="center", color="#38bdf8", fontsize=21, fontweight="bold")
+    ax_r.text(0, -0.13, "Direct .md Reads", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
+    ax_r.text(0, -0.32, f"{s_pct:.0f}% stealth  •  {100.0 - s_pct:.0f}% named AI", ha="center", va="center", color="#94a3b8", fontsize=8.0)
+    bg_ax.text(0.065, 0.436, "30-DAY CHANNEL REALITY CHECK  (LOG-SCALED REACH & VERIFIED HUMAN YIELD)", color="#cbd5e1", fontsize=9.2, fontweight="bold")
+    rows = [
+        ("Stealth Browser AI Scrapers  (0% JS • RFC 9110 .md)", s_md, f"{s_md:,} reads", "#f59e0b"),
+        ("Named AI Crawlers  (Meta, Claude, Apple, Exa .md)", n_md, f"{n_md:,} reads", "#06b6d4"),
+        ("Google Classic SERP  (0.22% CTR Outbound Ration)", g_imp, f"{g_imp:,} -> {g_clk} clicks", "#64748b"),
+        ("Google AI Overviews  (0.19% CTR • Rank Omitted)", a_imp, f"{a_imp:,} -> {a_clk} clicks", "#a855f7"),
+        ("Paid Search Escape Valve  (Kagi vs. Google Humans)", k_hum, f"{k_hum} Kagi vs. {g_hum} Google ({k_rat:.1f}x)", "#10b981"),
+    ]
+    ax_b = fig.add_axes([0.065, 0.075, 0.87, 0.34], facecolor="#111827")
+    ax_b.set_xlim(0, 1.0)
+    ax_b.set_ylim(-0.45, len(rows) - 0.15)
+    ax_b.set_axis_off()
+    denom = math.log10(max(r[1] for r in rows) + 10.0)
+    for idx, (lbl, val, badge, col) in enumerate(reversed(rows)):
+        fill = max(0.06, min(1.0, math.log10(max(val, 1) + 10.0) / denom))
+        ax_b.barh(idx - 0.12, 1.0, height=0.28, color="#1e293b", edgecolor="none")
+        ax_b.barh(idx - 0.12, fill, height=0.28, color=col, edgecolor="none")
+        ax_b.text(0.0, idx + 0.18, lbl, va="bottom", ha="left", color="#e2e8f0", fontsize=8.8, fontweight="medium")
+        ax_b.text(1.0, idx + 0.18, badge, va="bottom", ha="right", color=col if col != "#64748b" else "#cbd5e1", fontsize=8.8, fontweight="bold")
+    bg_ax.text(0.045, 0.022, "Methodology: First-party Nginx/SQLite wire telemetry + GSC v1 API  •  Verifiable receipts: mikelev.in", color="#64748b", fontsize=8.3)
+    fig.savefig(str(dest), dpi=150, facecolor=fig.get_facecolor())
+    return {**m, "chart_path": str(dest), "bytes": dest.stat().st_size}
 
 
 def _read_header_and_preview(md_path: Path) -> dict:
