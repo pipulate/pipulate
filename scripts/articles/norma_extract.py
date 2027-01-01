@@ -304,29 +304,62 @@ def render_linkedin_chart(out_path: Path | None = None, headline: str = "", metr
     tot_md = max(n_md + s_md, 1)
     z_pct, s_pct, k_rat = 100.0 * (1.0 - min(g_clk / g_imp, 1.0)), 100.0 * (s_md / tot_md), k_hum / max(g_hum, 1)
     fig = Figure(figsize=(8.0, 9.0), dpi=150, facecolor="#090d16")
-    FigureCanvasAgg(fig)
+    canvas = FigureCanvasAgg(fig)
+    renderer = canvas.get_renderer()
     bg_ax = fig.add_axes([0, 0, 1, 1], facecolor="#090d16")
     bg_ax.set_axis_off()
     for y0, h0 in ((0.50, 0.355), (0.065, 0.395)):
         bg_ax.add_patch(FancyBboxPatch((0.04, y0), 0.92, h0, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#111827", edgecolor="#1f2937", linewidth=1.5, transform=bg_ax.transAxes))
-    head_s = (headline.strip()[:56] + ("..." if len(headline.strip()) > 56 else "")) if headline.strip() else f"{z_pct:.1f}% Search Enclosure vs. {tot_md / 1000.0:.1f}K Unseen AI Reads"
-    bg_ax.text(0.045, 0.956, "FIRST-PARTY ORIGIN WIRE STUDY  •  THE JS-BLIND ANALYTICS GAP", color="#38bdf8", fontsize=9.5, fontweight="bold")
-    bg_ax.text(0.045, 0.917, head_s, color="#f8fafc", fontsize=14.5, fontweight="bold")
-    bg_ax.text(0.045, 0.886, f"Raw Nginx/SQLite Origin Logs vs. Google Search Console v1 API  ({m['span']})", color="#94a3b8", fontsize=9.2)
-    ax_l = fig.add_axes([0.06, 0.515, 0.42, 0.285])
-    ax_l.set(aspect="equal")
-    ax_l.pie([max(g_imp - g_clk, 0), max(g_clk, 1)], colors=["#273449", "#fb7185"], startangle=90, counterclock=False, wedgeprops={"width": 0.26, "linewidth": 0})
-    ax_l.text(0, 1.18, "GOOGLE SEARCH PORTAL", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
-    ax_l.text(0, 0.12, f"{z_pct:.1f}%", ha="center", va="center", color="#fb7185", fontsize=21, fontweight="bold")
-    ax_l.text(0, -0.11, "Zero-Click Wall", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
-    ax_l.text(0, -0.29, f"{g_clk:,} clicks / {g_imp:,} impr", ha="center", va="center", color="#94a3b8", fontsize=7.6)
-    ax_r = fig.add_axes([0.52, 0.515, 0.42, 0.285])
-    ax_r.set(aspect="equal")
-    ax_r.pie([max(s_md, 1), max(n_md, 1)], colors=["#f59e0b", "#06b6d4"], startangle=90, counterclock=False, wedgeprops={"width": 0.26, "edgecolor": "#111827", "linewidth": 2.0})
-    ax_r.text(0, 1.18, "FIRST-PARTY MARKDOWN WIRE", ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
-    ax_r.text(0, 0.12, f"{tot_md / 1000.0:.1f}K", ha="center", va="center", color="#38bdf8", fontsize=21, fontweight="bold")
-    ax_r.text(0, -0.11, "Direct .md Reads", ha="center", va="center", color="#f1f5f9", fontsize=9.2, fontweight="bold")
-    ax_r.text(0, -0.29, f"{s_pct:.0f}% stealth  •  {100.0 - s_pct:.0f}% named AI", ha="center", va="center", color="#94a3b8", fontsize=7.6)
+    raw_head = " ".join((headline or "").split()) or f"{z_pct:.1f}% Search Enclosure vs. {tot_md / 1000.0:.1f}K Unseen AI Reads"
+    max_head_px = fig.bbox.width * 0.91
+    t_kick = bg_ax.text(0.045, 0.958, "FIRST-PARTY ORIGIN WIRE STUDY  •  THE JS-BLIND ANALYTICS GAP", color="#38bdf8", fontsize=9.5, fontweight="bold")
+    t_head = bg_ax.text(0.045, 0.918, raw_head, color="#f8fafc", fontsize=14.5, fontweight="bold")
+    fs_h = 14.5
+    while fs_h > 10.5 and t_head.get_window_extent(renderer=renderer).width > max_head_px:
+        fs_h = round(fs_h - 0.5, 2)
+        t_head.set_fontsize(fs_h)
+    sub_y = 0.886
+    if t_head.get_window_extent(renderer=renderer).width > max_head_px and " " in raw_head:
+        words = raw_head.split(" ")
+        k_best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+        t_kick.set_position((0.045, 0.966))
+        t_head.set_text(" ".join(words[:k_best]) + "\n" + " ".join(words[k_best:]))
+        t_head.set_position((0.045, 0.950))
+        t_head.set_verticalalignment("top")
+        t_head.set_linespacing(1.18)
+        fs_h = 12.5
+        t_head.set_fontsize(fs_h)
+        while fs_h > 8.5 and t_head.get_window_extent(renderer=renderer).width > max_head_px:
+            fs_h = round(fs_h - 0.5, 2)
+            t_head.set_fontsize(fs_h)
+        sub_y = 0.882
+    bg_ax.text(0.045, sub_y, f"Raw Nginx/SQLite Origin Logs vs. Google Search Console v1 API  ({m['span']})", color="#94a3b8", fontsize=9.1)
+    ring_w = 0.23
+    r_in = round(1.0 - ring_w, 4)
+
+    def _populate_donut(ax, vals, cols, top_lbl, big_s, big_col, mid_s, sub_s, edge_kw):
+        ax.set(aspect="equal")
+        ax.pie(vals, colors=cols, startangle=90, counterclock=False, wedgeprops={"width": ring_w, **edge_kw})
+        ax.apply_aspect()
+        ax.text(0, 1.18, top_lbl, ha="center", va="center", color="#cbd5e1", fontsize=9.5, fontweight="bold")
+        ax.text(0, 0.15, big_s, ha="center", va="center", color=big_col, fontsize=20.5, fontweight="bold")
+        ax.text(0, -0.07, mid_s, ha="center", va="center", color="#f1f5f9", fontsize=9.0, fontweight="bold")
+        t_sub = ax.text(0, -0.23, sub_s, ha="center", va="center", color="#94a3b8", fontsize=7.4)
+        inv = ax.transData.inverted()
+        fs_s = 7.4
+        while fs_s > 5.2:
+            bb = t_sub.get_window_extent(renderer=renderer)
+            (x0, y0), (x1, y1) = inv.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])
+            if math.hypot(max(abs(x0), abs(x1)), max(abs(y0), abs(y1))) <= r_in - 0.065:
+                break
+            fs_s = round(fs_s - 0.25, 2)
+            t_sub.set_fontsize(fs_s)
+        bb = t_sub.get_window_extent(renderer=renderer)
+        (x0, y0), (x1, y1) = inv.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])
+        return round(math.hypot(max(abs(x0), abs(x1)), max(abs(y0), abs(y1))), 4)
+
+    rad_l = _populate_donut(fig.add_axes([0.06, 0.515, 0.42, 0.285]), [max(g_imp - g_clk, 0), max(g_clk, 1)], ["#273449", "#fb7185"], "GOOGLE SEARCH PORTAL", f"{z_pct:.1f}%", "#fb7185", "Zero-Click Wall", f"{g_clk:,} clicks / {g_imp:,} impr", {"linewidth": 0})
+    rad_r = _populate_donut(fig.add_axes([0.52, 0.515, 0.42, 0.285]), [max(s_md, 1), max(n_md, 1)], ["#f59e0b", "#06b6d4"], "FIRST-PARTY MARKDOWN WIRE", f"{tot_md / 1000.0:.1f}K", "#38bdf8", "Direct .md Reads", f"{s_pct:.0f}% stealth • {100.0 - s_pct:.0f}% named AI", {"edgecolor": "#111827", "linewidth": 2.0})
     bg_ax.text(0.065, 0.436, "30-DAY CHANNEL REALITY CHECK  (LOG-SCALED REACH & VERIFIED HUMAN YIELD)", color="#cbd5e1", fontsize=9.2, fontweight="bold")
     rows = [
         ("Stealth Browser AI Scrapers  (0% JS • RFC 9110 .md)", s_md, f"{s_md:,} reads", "#f59e0b"),
@@ -348,8 +381,9 @@ def render_linkedin_chart(out_path: Path | None = None, headline: str = "", metr
         ax_b.text(1.0, idx + 0.18, badge, va="bottom", ha="right", color=col if col != "#64748b" else "#cbd5e1", fontsize=8.8, fontweight="bold")
     foot_s = "Data: RFC9110" + ".org Commerce-Bot Honeypot  •  First-Party Nginx/SQLite Wire + GSC v1 API  •  MikeLev" + ".in"
     bg_ax.text(0.045, 0.022, foot_s, color="#94a3b8", fontsize=8.4)
+    head_px = round(t_head.get_window_extent(renderer=renderer).width, 1)
     fig.savefig(str(dest), dpi=150, facecolor=fig.get_facecolor())
-    return {**m, "chart_path": str(dest), "bytes": dest.stat().st_size}
+    return {**m, "chart_path": str(dest), "bytes": dest.stat().st_size, "headline_rendered": t_head.get_text(), "headline_px": head_px, "donut_inner_r": r_in, "donut_sub_max_r": max(rad_l, rad_r)}
 
 
 def _read_header_and_preview(md_path: Path) -> dict:
@@ -811,10 +845,17 @@ def main(argv: list[str] | None = None) -> int:
             args.slug = args.extra[1]
 
     posts_dir = common.get_target_path(args)
-    if args.chart and (args.slug or args.best or args.save_clipboard):
+    if args.chart and (args.best or args.save_clipboard or (args.slug and args.copy)):
         args.linkedin = True
     if args.chart and not (args.linkedin and (args.slug or args.best)):
-        ch = render_linkedin_chart(out_path=Path(args.chart_out) if args.chart_out else None)
+        chart_head = ""
+        if args.slug:
+            p_hit, _ = common._latest_post_for_target(args.target, slug_match=args.slug)
+            if not p_hit or not p_hit.is_file():
+                print(f"❌ No post matched {args.slug!r}.")
+                return 1
+            chart_head = _read_header_and_preview(p_hit)["meta"].get("title") or ""
+        ch = render_linkedin_chart(out_path=Path(args.chart_out) if args.chart_out else None, headline=chart_head)
         print(f"📊 Rendered 1200x1350 (4:5) LinkedIn Bento Chart ({ch['bytes']:,} B) -> {ch['chart_path']}")
         if not args.linkedin:
             return 0
