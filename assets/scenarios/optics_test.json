@@ -122,7 +122,7 @@
         "step_id": "08_voice_seal",
         "type": "mcp_tool_call",
         "tool_name": "voice_synthesis",
-        "tool_args": { "text": "Now we seal all sixteen wire-truth receipts into one cryptographic S H A 256 zip deed — ready to email to a client or five friends right away. Grab your own free Sun Pug at Sun Pug dot eye oh!", "wait": false },
+        "tool_args": { "text": "Now we seal all sixteen wire-truth receipts into one cryptographic S H A 256 zip deed — ready to email to a client or friend right away. Grab your own free Sun Pug at Sun Pug dot eye oh!", "wait": false },
         "timing": { "delay_before": 150 },
         "description": "🎤 Concurrent cryptographic deed seal & tell-5-friends SunPug.io CTA"
       },
