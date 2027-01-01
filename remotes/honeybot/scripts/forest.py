@@ -175,7 +175,7 @@ LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
 LOOP_SIGNOFF_SAY = (
     "Norma: That wraps a full two-story broadcast cycle from Sun Pug dot eye oh — more skills, less A.I. — "
     "proudly brought to you by Entertaining Ermine Productions: actually just one guy and a rescued 10 year old "
-    "laptop that performs like you see here by dumping Windows Eleven and using the Nix techniques you're learning here."
+    "laptop that performs like you see here by dumping Windows Eleven and using the Portable Operating System Interface standards."
 )
 
 # --- 5. Breaking-News Standby & Scheduled Refresh (stream.py) ---
