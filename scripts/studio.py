@@ -545,10 +545,10 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                     os.write(fifo_fd, prompt_b)
                 if b.get("weebo"):
                     _fire_weebo(b["weebo"], default_wait=False)
-                    if on_stage_ready and not stage_armed and shutil.which("xdotool", path=x_env["PATH"]):
-                        any(("" != (subprocess.run(["xdotool", "search", "--name", "honeybot_media_overlay"], env=x_env, capture_output=True, text=True, check=False).stdout or "").strip()) or time.sleep(0.05) for _ in range(24))
+                    if on_stage_ready and not stage_armed and shutil.which("wmctrl", path=x_env["PATH"]):
+                        any(("honeybot_media_overlay" in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(60))
                 if on_stage_ready and not stage_armed:
-                    time.sleep(0.15)
+                    time.sleep(0.25)
                     if not on_stage_ready():
                         return 1
                     stage_armed = True
@@ -647,10 +647,10 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                         alac_proc = None
                     if b.get("weebo"):
                         _fire_weebo(b["weebo"], default_wait=False)
-                        if on_stage_ready and not stage_armed and shutil.which("xdotool", path=x_env["PATH"]):
-                            any(("" != (subprocess.run(["xdotool", "search", "--name", "honeybot_media_overlay"], env=x_env, capture_output=True, text=True, check=False).stdout or "").strip()) or time.sleep(0.05) for _ in range(24))
+                        if on_stage_ready and not stage_armed and shutil.which("wmctrl", path=x_env["PATH"]):
+                            any(("honeybot_media_overlay" in (subprocess.run(["wmctrl", "-l"], env=x_env, capture_output=True, text=True, check=False).stdout or "")) or time.sleep(0.05) for _ in range(60))
                     if on_stage_ready and not stage_armed:
-                        time.sleep(0.18)
+                        time.sleep(0.25)
                         if not on_stage_ready():
                             return 1
                         stage_armed = True
@@ -760,7 +760,7 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
     rec_out = rec_holder[0] if rec_holder else Path("")
     ok = rc == 0 and rec_out.is_file() and rec_out.stat().st_size > 1024
     print(f"{'✅' if ok else '⚠️'} Studio shoot '{kind}' finished (rc={rc}) -> {rec_out}")
-    print(f"   • Cut deliverables: studio cut {rec_out.name} --preset all  (yt | short | 2ds | gif)")
+    print(f"   • Cut deliverables: studio cut {rec_out.name} --preset all  (yt | 2ds | gif)")
     if ok and cut_preset:
         return cmd_cut(source=str(rec_out), preset=cut_preset)
     return 0 if ok else (rc or 1)
@@ -781,7 +781,7 @@ def cmd_takes() -> int:
 
 def cmd_cut(source: str = "", preset: str = "yt", ss: str = "", to: str = "", loudnorm: bool = True, out: str = "", dry_run: bool = False) -> int:
     if preset == "all":
-        return 0 if all(cmd_cut(source=source, preset=p, ss=ss, to=to, loudnorm=loudnorm, dry_run=dry_run) == 0 for p in ("yt", "short", "2ds", "gif")) else 1
+        return 0 if all(cmd_cut(source=source, preset=p, ss=ss, to=to, loudnorm=loudnorm, dry_run=dry_run) == 0 for p in ("yt", "2ds", "gif")) else 1
     ff_bin, _, has_nv = _resolve_ffmpeg()
     if not ff_bin:
         print("❌ ffmpeg not found.", file=sys.stderr)
