@@ -28,6 +28,8 @@ from db import (  # Import shared bot/domain/installer gates
     _INSTALLER_UA_RE,
     _STATIC_SUBRESOURCE_RE,
     normalize_external_referrer,
+    ip_to_prefix3,
+    cc_to_flag,
 )
 
 # --- Configuration ---
@@ -2249,6 +2251,7 @@ class SonarApp(App):
         self.sub_title = self.get_sub_title() # Trigger header update
         self.refresh_chat_sliver()
         _reload_pinball_card_if_needed()
+        self._get_uncloak_nets()
         self._sync_spotlight_hud()
 
     def _trigger_hud_bottom_bump(self, target: str, active_table: DataTable, max_y: int):
@@ -2374,35 +2377,52 @@ class SonarApp(App):
 
     def _get_uncloak_nets(self) -> dict:
         now_m = time.monotonic()
-        if (now_m - getattr(self, "_uncloak_poll_mono", 0.0)) >= UNCLOAK_POLL_SEC:
+        if (now_m - getattr(self, "_uncloak_poll_mono", -99.0)) >= UNCLOAK_POLL_SEC:
             self._uncloak_poll_mono = now_m
+            dirty = False
             try:
                 if os.path.isfile(UNCLOAK_MAP_PATH):
                     st_ns = os.stat(UNCLOAK_MAP_PATH).st_mtime_ns
                     if st_ns != getattr(self, "_uncloak_mtime_ns", None):
                         import json as _ujson
                         with open(UNCLOAK_MAP_PATH, "r", encoding="utf-8") as uf:
-                            self._uncloak_nets = dict((_ujson.load(uf) or {}).get("nets") or {})
-                        self._uncloak_mtime_ns = st_ns
-                elif getattr(self, "_uncloak_nets", None):
-                    self._uncloak_nets, self._uncloak_mtime_ns = {}, None
+                            raw_j = (_ujson.load(uf) or {}).get("nets") or {}
+                        self._uncloak_json_nets = {p: {**v, "flag": v.get("flag") or cc_to_flag(v.get("cc"))} for k, v in raw_j.items() if (p := ip_to_prefix3(k))}
+                        self._uncloak_mtime_ns, dirty = st_ns, True
+                elif getattr(self, "_uncloak_json_nets", None):
+                    self._uncloak_json_nets, self._uncloak_mtime_ns, dirty = {}, None, True
             except Exception:
                 pass
+            try:
+                if db and hasattr(db, "get_subnet_intel_snapshot"):
+                    rev, db_map = db.get_subnet_intel_snapshot(getattr(self, "_uncloak_db_rev", -1))
+                    if db_map is not None:
+                        self._uncloak_db_nets, self._uncloak_db_rev, dirty = db_map, rev, True
+                    if not getattr(self, "_js_seeded", False) and hasattr(db, "get_js_confirmed_ips"):
+                        self._js_seeded = True
+                        self._js_actors = {h for ip in db.get_js_confirmed_ips(days=1) if (h := self.compute_ip_actor_hash(ip))}
+            except Exception:
+                pass
+            if dirty:
+                self._uncloak_nets = {**getattr(self, "_uncloak_json_nets", {}), **getattr(self, "_uncloak_db_nets", {})}
         return getattr(self, "_uncloak_nets", None) or {}
 
+    def note_js_confirmed_ip(self, ip_str) -> None:
+        h = self.compute_ip_actor_hash(ip_str)
+        if h:
+            js_set = getattr(self, "_js_actors", None)
+            if js_set is None or len(js_set) > 4096:
+                js_set = set()
+                self._js_actors = js_set
+            js_set.add(h)
+
+    def is_js_confirmed_ip(self, ip_str) -> bool:
+        h = self.compute_ip_actor_hash(ip_str)
+        return bool(h and h in (getattr(self, "_js_actors", None) or ()))
+
     def lookup_uncloak_net(self, ip_str) -> dict | None:
-        nets = self._get_uncloak_nets()
-        if not nets:
-            return None
-        s = str(ip_str or "").strip()
-        s = s[7:] if s.lower().startswith("::ffff:") else s
-        parts = s.split(".")
-        if len(parts) == 4 and all(p.isdigit() for p in parts):
-            return nets.get(f"{parts[0]}.{parts[1]}.{parts[2]}.0/24") or nets.get(f"{parts[0]}.{parts[1]}.0.0/16")
-        if ":" in s:
-            hx = [g for g in s.lower().split(":") if g][:3]
-            return nets.get(f"{':'.join(hx)}::/48") if hx else None
-        return None
+        pfx = ip_to_prefix3(ip_str)
+        return self._get_uncloak_nets().get(pfx) if pfx else None
 
     def anonymize_ip(self, ip_str, highlight_player: bool = False, net_info: dict = None):
         try:
@@ -2415,11 +2435,12 @@ class SonarApp(App):
                 return Text("unknown-ip", style="dim cyan")
             info = net_info if net_info is not None else self.lookup_uncloak_net(s)
             if info and (info.get("label") or info.get("asn")):
-                fl_s = str(info.get("flag") or "🌐").strip()
+                fl_s = str(info.get("flag") or cc_to_flag(info.get("cc"))).strip()
                 lb_s = str(info.get("label") or info.get("asn") or "Net").strip()[:14]
                 is_can = str(info.get("source") or "") == "canary"
+                is_clk = bool(info.get("cloaked", True))
                 b_txt = f"[{fl_s} 🎯{lb_s} · {h_dig}]" if is_can else f"[{fl_s} {lb_s} · {h_dig}]"
-                b_st = "bold black on #ffd700" if highlight_player else ("bold bright_white on #be123c" if is_can else "bold #fbbf24")
+                b_st = "bold black on #ffd700" if highlight_player else ("bold bright_white on #be123c" if is_can else ("bold #fbbf24" if is_clk else "bold #38bdf8"))
                 return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (b_txt, b_st))
             h_st = "bold black on #ffd700" if highlight_player else "bold cyan"
             return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (f"[{h_dig}]", h_st))
@@ -2536,6 +2557,8 @@ class SonarApp(App):
                             is_pirate=is_pirate_req,
                         )
                         db.increment_counter("global_hits")
+                        if "js_confirm.gif" in clean_path:
+                            self.note_js_confirmed_ip(data.get('ip'))
                         if not str(data['ip']).startswith(('127.', '10.', '192.168.')):
                             now_ts = time.time()
                             if is_pirate_req and hasattr(self, "rickroll_gate"):
@@ -2787,6 +2810,8 @@ class SonarApp(App):
                 prefix = "🔷 "
             elif bot_token:
                 prefix = "🟠 "
+            elif "js_confirm.gif" in path or self.is_js_confirmed_ip(data.get('ip')):
+                prefix = "👤 "
             elif net_info and net_info.get("cloaked", True):
                 prefix = "🎭 "
             else:
