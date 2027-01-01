@@ -425,8 +425,8 @@ def _wire_demand_by_slug() -> dict[str, tuple[int, int, int]]:
     return {k: (p_by_s.get(k, 0), h_by_s.get(k, 0), m_by_s.get(k, 0)) for k in keys}
 
 
-def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False, csuite: bool = False, demand: bool = False) -> list[dict]:
-    """Return un-minted Storytime or C-Suite backfill candidates (newest-first, wire-demand, or 3-Pillar ranked)."""
+def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False, csuite: bool = False, demand: bool = False, linkedin: bool = False) -> list[dict]:
+    """Return un-minted Storytime, C-Suite, or LinkedIn candidates (newest-first, wire-demand, or 3-Pillar ranked)."""
     pdir = Path(posts_dir).expanduser().resolve()
     if not pdir.is_dir():
         return []
@@ -443,7 +443,10 @@ def rank_candidates(posts_dir: Path, limit: int = 10, pillars_only: bool = False
         meta = info["meta"]
         if meta.get("aside", "").lower() in ("true", "yes", "1"):
             continue
-        if csuite:
+        if linkedin:
+            if meta.get("linkedin_post", "").lower() in ("true", "yes", "1") or linkedin_path_for_post(md_path).is_file():
+                continue
+        elif csuite:
             if meta.get("csuite_brief", "").lower() in ("true", "yes", "1") or brief_path_for_post(md_path).is_file():
                 continue
         else:
@@ -697,6 +700,67 @@ def save_brief_for_post(md_path: Path, raw_text: str) -> dict:
     return {"ok": True, "brief_path": str(dest), "brief_status": st, "words": words, "article_id": aid}
 
 
+def build_linkedin_prompt(md_path: Path, metrics: dict | None = None) -> dict:
+    """Build the Trojan-Horse LinkedIn empirical research post prompt paired with the 4:5 Bento chart."""
+    path = Path(md_path).expanduser().resolve()
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    parts = raw.split("---", 2) if raw.startswith("---") else []
+    fm_block, body = (parts[1], parts[2]) if len(parts) >= 3 else ("", raw)
+    aid = common.read_article_id(path) or 0
+    info = _read_header_and_preview(path)
+    title = info["meta"].get("title") or path.stem
+    permalink = info["meta"].get("permalink") or f"/futureproof/{path.stem[11:]}/"
+    dyed_url = "https://" + f"mikelev.in{permalink}?src=linkedin"
+    lean_body, fences_stripped = articleizer.strip_fences(_RAW_LIQUID_RE.sub("", body).strip())
+    _, pillars = score_pillars(title, f"{fm_block}\n{lean_body[:4000]}")
+    pillar_csv = ", ".join(pillars) if pillars else "WIRE_RESEARCH"
+    m = dict(metrics or _collect_linkedin_wire_metrics())
+    tot_md = int(m["named_md"]) + int(m["stealth_md"])
+    z_pct = 100.0 * (1.0 - (int(m["gsc_clk"]) / max(int(m["gsc_impr"]), 1)))
+    k_rat = int(m["kagi_hum"]) / max(int(m["goog_hum"]), 1)
+    prompt = (
+        "You are writing a HIGH-CREDIBILITY LINKEDIN EMPIRICAL RESEARCH POST (the 'Trojan Horse')\n"
+        "designed to accompany our 1200x1350 (4:5) dark-slate Bento Donut + BarList chart.\n"
+        f"SOURCE ARTICLE: #{aid} — {title}\nSELF-NOTARIZING RECEIPT LINK: {dyed_url}\n"
+        f"LIVE 28-30D WIRE BASELINE: {z_pct:.1f}% Google zero-click wall ({m['gsc_clk']} clicks / {m['gsc_impr']:,} impr; AI Overviews {m['ai_clk']}/{m['ai_impr']:,}), "
+        f"{tot_md:,} direct RFC 9110 Markdown reads ({m['stealth_md']:,} Zero-JS stealth scrapers + {m['named_md']:,} named AI crawlers), "
+        f"and Kagi delivering {k_rat:.1f}x Google's verified human referrals ({m['kagi_hum']} vs. {m['goog_hum']}).\n\n"
+        "LINKEDIN RESEARCH POST CONTRACT (ENCLOSE ENTIRE REPLY IN ONE ```markdown FENCE):\n"
+        f"- Length: strictly {LINKEDIN_MIN_WORDS}–{LINKEDIN_MAX_WORDS} words (zero code fences inside body, zero internal repo filenames/personas).\n"
+        f"- Start with YAML frontmatter: `title: \"<Scroll-Stopping Headline Research>\"`, `article_id: {aid}`, `edition: linkedin`, `pillars: [{pillar_csv}]`, `chart: \"linkedin_chart_latest.png\"`, `layout: post`.\n"
+        "- Lines 1–2 (<=190 chars before LinkedIn's '...see more' fold): Lead with an emotional, Intel-Pentium-style dashboard trust gap from the seed article (never 'I wrote a post').\n"
+        "- Middle: 3–4 short empirical bullets uniting this article's specific finding with the attached 4:5 Donut Bento chart, glossing every acronym on first mention.\n"
+        f"- Close: 1 sharp executive question inviting peers to compare origin logs against JS dashboards, then `{dyed_url}` and 3–4 relevant hashtags.\n\n"
+        f"--- SOURCE ARTICLE (CODE FENCES CONDENSED) ---\n{lean_body}\n--- END SOURCE ARTICLE ---\n"
+    )
+    return {"article_id": aid, "title": title, "edition": "linkedin", "pillars": pillars, "fences_stripped": fences_stripped, "linkedin_path": str(linkedin_path_for_post(path)), "prompt": prompt}
+
+
+def save_linkedin_for_post(md_path: Path, raw_text: str) -> dict:
+    """Validate Trojan-Horse LinkedIn research post, write `_posts/_linkedin/<name>`, and stamp `linkedin_post: true`."""
+    path = Path(md_path).expanduser().resolve()
+    text = (raw_text or "").replace("\r\n", "\n").strip()
+    m_fence = re.match(r"^(`{3,})[a-zA-Z0-9_-]*\n([\s\S]*?)\n\1\s*$", text) or re.search(r"(`{3,})[a-zA-Z0-9_-]*\n(---\n[\s\S]*?)\n\1", text)
+    if m_fence:
+        text = m_fence.group(2).strip()
+    has_fm = text.startswith("---\n") and "\n---\n" in text[4:]
+    body_only = text.split("\n---\n", 1)[1] if has_fm else text
+    words = len(re.findall(r"\b\w+\b", body_only))
+    leak = _LINKEDIN_FORBIDDEN_RE.search(body_only)
+    errs = [e for e, bad in (("missing YAML frontmatter", not has_fm), ("missing `?src=linkedin` receipt URL", "src=linkedin" not in body_only), (f"word count {words} outside {LINKEDIN_MIN_WORDS}–{LINKEDIN_MAX_WORDS}", not (LINKEDIN_MIN_WORDS <= words <= LINKEDIN_MAX_WORDS)), (f"forbidden internal token {leak.group(0)!r}" if leak else "", leak is not None)) if bad]
+    if errs:
+        return {"ok": False, "error": "; ".join(errs)}
+    dest = linkedin_path_for_post(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+    aid = common.read_article_id(path)
+    if aid:
+        common.stamp_frontmatter_value(dest, common.ARTICLE_ID_KEY, str(aid), preserve_mtime=False)
+    common.stamp_frontmatter_value(dest, "edition", "linkedin", preserve_mtime=False)
+    st = common.stamp_frontmatter_value(path, "linkedin_post", "true", preserve_mtime=True)
+    return {"ok": True, "linkedin_path": str(dest), "linkedin_status": st, "words": words, "article_id": aid}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Norma Centroid Newest-First Storytime Backfill & Plunger.")
     common.add_standard_arguments(parser)
@@ -710,8 +774,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--weebo", action="store_true", help="Inspect Weebo cues, search brief, & local enrollment for a saved Storytime abstract.")
     parser.add_argument("--lint", action="store_true", help="Run Previous Leon 5-sentence unexplained-acronym check on a saved Storytime abstract.")
     parser.add_argument("--csuite", action="store_true", help="Build or list Buttoned-Up C-Suite Executive Briefs (`_posts/_briefs/`).")
+    parser.add_argument("--linkedin", action="store_true", help="Build or list Trojan-Horse LinkedIn Research Posts (`_posts/_linkedin/`) + 4:5 Bento chart.")
+    parser.add_argument("--chart", action="store_true", help="Render 1200x1350 (4:5) dark-bento LinkedIn Donut + BarList PNG (`~/Downloads/linkedin_chart_latest.png`).")
+    parser.add_argument("--chart-out", type=str, default="", help="Optional output PNG path for `--chart`.")
     parser.add_argument("--stamp-coin", action="store_true", help="Stamp `jukebox_coin: true` on -s <post>.")
-    parser.add_argument("extra", nargs="*", help="Optional subcommand (`weebo [#ID]`, `lint [#ID]`, or `csuite [#ID|next]`).")
+    parser.add_argument("extra", nargs="*", help="Optional subcommand (`weebo [#ID]`, `lint [#ID]`, `csuite [#ID|next]`, or `linkedin [#ID|next]`).")
     args = parser.parse_args(argv)
     if args.extra and args.extra[0].lower() in ("weebo", "brief"):
         args.weebo = True
@@ -733,8 +800,19 @@ def main(argv: list[str] | None = None) -> int:
             args.best = True
         elif len(args.extra) > 1 and not args.slug:
             args.slug = args.extra[1]
+    elif args.extra and args.extra[0].lower() in ("linkedin", "li"):
+        args.linkedin = True
+        if len(args.extra) > 1 and args.extra[1].lower() in ("next", "best"):
+            args.best = True
+        elif len(args.extra) > 1 and not args.slug:
+            args.slug = args.extra[1]
 
     posts_dir = common.get_target_path(args)
+    if args.chart and not (args.linkedin and (args.slug or args.best)):
+        ch = render_linkedin_chart(out_path=Path(args.chart_out) if args.chart_out else None)
+        print(f"📊 Rendered 1200x1350 (4:5) LinkedIn Bento Chart ({ch['bytes']:,} B) -> {ch['chart_path']}")
+        if not args.linkedin:
+            return 0
     if args.lint:
         abs_dir = posts_dir / ABSTRACTS_SUBDIR
         if args.slug:
@@ -794,12 +872,15 @@ def main(argv: list[str] | None = None) -> int:
         if not post_p or not post_p.is_file():
             print(f"❌ No post matched {slug_q!r}.")
             return 1
-        is_cs = args.csuite or bool(re.search(r"(?m)^edition\s*:\s*['\"]?csuite['\"]?\s*$", clip_raw or ""))
-        res = save_brief_for_post(post_p, clip_raw) if is_cs else save_abstract_for_post(post_p, clip_raw)
+        is_li = args.linkedin or bool(re.search(r"(?m)^edition\s*:\s*['\"]?linkedin['\"]?\s*$", clip_raw or ""))
+        is_cs = (not is_li) and (args.csuite or bool(re.search(r"(?m)^edition\s*:\s*['\"]?csuite['\"]?\s*$", clip_raw or "")))
+        res = save_linkedin_for_post(post_p, clip_raw) if is_li else (save_brief_for_post(post_p, clip_raw) if is_cs else save_abstract_for_post(post_p, clip_raw))
         if not res["ok"]:
-            print(f"❌ Refused {'C-Suite brief' if is_cs else 'abstract'} for {post_p.name}: {res['error']}")
+            print(f"❌ Refused {'LinkedIn post' if is_li else ('C-Suite brief' if is_cs else 'abstract')} for {post_p.name}: {res['error']}")
             return 1
-        if is_cs:
+        if is_li:
+            print(f"📊 Saved LinkedIn Research Post ({res['words']} words) -> {res['linkedin_path']} & [{res['linkedin_status']}] linkedin_post on #{res['article_id']}!")
+        elif is_cs:
             print(f"💼 Saved C-Suite Executive Brief ({res['words']} words) -> {res['brief_path']} & [{res['brief_status']}] csuite_brief on #{res['article_id']}!")
         else:
             print(f"🎭 Saved 3-voice Socratic abstract ({res['words']} words, ticker_tag={res.get('ticker_tag')!r}, weebo_cues={len(res.get('weebo_cues', []))}) -> {res['abstract_path']} & [{res['coin_status']}] jukebox_coin on #{res['article_id']}!")
@@ -807,15 +888,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"⚠️  [Previous Leon 5-Sentence Acronym Lint] Unexplained opening acronym(s): {', '.join(res['unexplained_opening_acronyms'])} — consider glossing on first mention.")
             if res.get("weebo_brief"):
                 print(format_weebo_brief_report(res["weebo_brief"], res["article_id"]))
-        nxt = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=is_cs)
+        nxt = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=is_cs, linkedin=is_li)
         if nxt:
             print(f"⏭️  Next un-minted in queue: #{nxt[0]['article_id']} ({nxt[0]['date']}) — {nxt[0]['title']}")
         return 0
 
     if not args.slug and not args.best:
-        rows = rank_candidates(posts_dir, limit=args.limit, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand)
+        rows = rank_candidates(posts_dir, limit=args.limit, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand, linkedin=args.linkedin)
         mode_lbl = "Wire-Demand Radar" if args.demand else ("3-Pillar Radar" if args.pillars else "Newest-First Backfill Queue")
-        ed_lbl, cs_flag = ("C-Suite Executive Brief", " --csuite") if args.csuite else ("Norma Centroid", "")
+        ed_lbl, cs_flag = ("LinkedIn Research Post", " --linkedin") if args.linkedin else (("C-Suite Executive Brief", " --csuite") if args.csuite else ("Norma Centroid", ""))
         print(f"🎯 {ed_lbl} {mode_lbl} (Top {len(rows)} un-minted in {posts_dir}):")
         for idx, r in enumerate(rows, 1):
             p_tag = "+".join(r["pillars"]) or "GOOD_READ"
@@ -825,7 +906,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.best and not args.slug:
-        top = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand)
+        top = rank_candidates(posts_dir, limit=1, pillars_only=args.pillars, csuite=args.csuite, demand=args.demand, linkedin=args.linkedin)
         if not top:
             print("⚠️ No un-minted Storytime candidates found.")
             return 1
@@ -836,9 +917,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ No post matched {args.slug!r}.")
         return 1
 
-    pkt = build_csuite_prompt(post_p) if args.csuite else build_extraction_prompt(post_p)
+    li_metrics = None
+    if args.linkedin or args.chart:
+        li_metrics = render_linkedin_chart(out_path=Path(args.chart_out) if args.chart_out else None, headline=(_read_header_and_preview(post_p)["meta"].get("title") or ""))
+        print(f"📊 Rendered 1200x1350 (4:5) LinkedIn Bento Chart ({li_metrics['bytes']:,} B) -> {li_metrics['chart_path']}")
+    pkt = build_linkedin_prompt(post_p, metrics=li_metrics) if args.linkedin else (build_csuite_prompt(post_p) if args.csuite else build_extraction_prompt(post_p))
     est_tok = int(len(pkt["prompt"]) / 3.5)
-    ed_name = "C-Suite Executive Brief" if args.csuite else "Norma Centroid"
+    ed_name = "LinkedIn Research Post" if args.linkedin else ("C-Suite Executive Brief" if args.csuite else "Norma Centroid")
     print(
         f"🎰 Pinball Plunger Pulled ({ed_name}): #{pkt['article_id']} {pkt['title']!r} | "
         f"pillars={pkt['pillars']} | fences_stripped={pkt['fences_stripped']} | "
