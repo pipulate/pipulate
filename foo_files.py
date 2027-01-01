@@ -2210,7 +2210,7 @@ apply.py
 # ============================================================================
 # Files tracked by git but not yet mixed into the palette above.
 # Move these into the active chapters to paint them onto the context canvas.
-# Coverage: 242/311 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
+# Coverage: 242/312 tracked files claimed. The compiler reads this line back on the next compile and prints the delta beside the live count, so an unclaimed file rings once.
 
 # AGENTS.md  # [1,039 tokens | 4,223 bytes]
 # AUDIT.md  # [2,992 tokens | 13,897 bytes]
@@ -2278,6 +2278,7 @@ apply.py
 # scripts/test_car_b.py  # [283 tokens | 1,090 bytes]
 # scripts/test_packages.sh  # [607 tokens | 2,134 bytes]
 # scripts/two_arm.py  # [4,665 tokens | 17,790 bytes]
+# scripts/uncloak.py  # [4,933 tokens | 15,500 bytes]
 # scripts/variance_probe.py  # [967 tokens | 3,913 bytes]
 # tools/advanced_automation_tools.py  # [27,123 tokens | 137,636 bytes]
 # tools/connector_tools.py  # [1,027 tokens | 4,201 bytes]
