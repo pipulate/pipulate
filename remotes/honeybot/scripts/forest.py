@@ -361,7 +361,7 @@ YOUTUBE_LIVE_ATTRACT_LINE = (
     "but for your Shopify, Salesforce Commerce Cloud and cloud-hosted enterprise servers too. "
     "Everything you see here can be done on your own site through Cloudflare's Orange two Orange chained-DNS "
     "and things exactly like it from Akamai, Fastly and the other content distribution networks also known as C D N's. "
-    "This is what is replacing SEO in the world today. You know that feeling you have about Screaming Frog? "
+    "This is what is replacing search engine optimization in the world today. You know that feeling you have about Screaming Frog? "
     "This is that, except explicitly for AI-Readiness, hand-holding you through your first AI-Readiness audit from the desktop of any Mac or Windows laptop. "
     "Your site is your primary commerce feed. "
     "This is all based on the ratified standards of the Net by HTTP authors Roy Fielding, Mark Nottingham, Julian Reschke in use at your CDN today. "
