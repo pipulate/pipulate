@@ -27,7 +27,7 @@ OBSIDIAN_RGB = (17, 17, 17)
 SUPPORTED_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mkv", ".mov")
 VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov")
 DEFAULT_SEAL_ALIASES = frozenset({"", "seal", "wax", "ambigram", "seal-ambigram", "ambigram-209", "default"})
-WEEBO_ROLE_PREFIXES = ("art", "brand", "chart", "clip", "pair", "photo", "seal")
+WEEBO_ROLE_PREFIXES = ("art", "brand", "card", "chart", "clip", "pair", "photo", "seal")
 _VALID_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 STUDIO_MAX_W = 1360
@@ -224,7 +224,8 @@ def enroll_in_local_library(src_path, max_w=STUDIO_MAX_W, max_h=STUDIO_MAX_H, sl
                 with Image.open(master_dest) as raw_im:
                     mode = "RGBA" if (out_ext == ".png" or alpha) else "RGB"
                     tmp_dest = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-                    raw_im.convert(mode).resize((fit_w, fit_h), Image.Resampling.LANCZOS).save(tmp_dest, "PNG" if mode == "RGBA" else ("WEBP" if out_ext == ".webp" else "JPEG"))
+                    fmt = "PNG" if mode == "RGBA" else ("WEBP" if out_ext == ".webp" else "JPEG")
+                    raw_im.convert(mode).resize((fit_w, fit_h), Image.Resampling.LANCZOS).save(tmp_dest, fmt, **({} if fmt == "PNG" else {"quality": 93}))
                     os.replace(tmp_dest, dest)
                 if dest.resolve() != src and src.parent.resolve() == base_dir.resolve():
                     src.unlink(missing_ok=True)
