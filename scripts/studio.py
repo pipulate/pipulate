@@ -161,8 +161,11 @@ def cmd_up(quiet: bool = False) -> int:
     _ensure_studio_server()
     return 0 if quiet else cmd_status()
 
-def _ensure_studio_server(sync_head: bool = False) -> bool:
-    if not sync_head and _http_alive(STUDIO_PORT):
+def _ensure_studio_server(sync_head: bool = False, mute_voice: bool | None = None) -> bool:
+    v_cfg = Path.home() / ".config" / "pipulate" / f"voice_{STUDIO_PORT}"
+    want_v = None if mute_voice is None else ("no" if mute_voice else "yes")
+    cur_v = v_cfg.read_text(encoding="utf-8").strip().lower() if v_cfg.is_file() else ""
+    if not sync_head and _http_alive(STUDIO_PORT) and (want_v is None or cur_v == want_v):
         return True
     STUDIO_DIR.parent.mkdir(parents=True, exist_ok=True)
     if not (STUDIO_DIR / ".git").exists():
@@ -186,9 +189,10 @@ def _ensure_studio_server(sync_head: bool = False) -> bool:
         if sha:
             subprocess.run(["git", "-C", str(STUDIO_DIR), "checkout", "--quiet", "--detach", "--force", sha], check=False)
     (Path.home() / ".config" / "pipulate").mkdir(parents=True, exist_ok=True)
-    (Path.home() / ".config" / "pipulate" / f"voice_{STUDIO_PORT}").write_text("yes\n", encoding="utf-8")
+    eff_v = want_v or (cur_v if cur_v in ("yes", "no") else "yes")
+    v_cfg.write_text(f"{eff_v}\n", encoding="utf-8")
     subprocess.run(["tmux", "kill-session", "-t", STUDIO_TMUX], capture_output=True, check=False)
-    boot = f'export DISPLAY="{STUDIO_DISPLAY}.0" LD_LIBRARY_PATH="{os.environ.get("LD_LIBRARY_PATH", "")}" PIPULATE_ROOT="{STUDIO_DIR}" PIPULATE_PORT="{STUDIO_PORT}" PIPULATE_NO_WATCHDOG=1 PIPULATE_QUIET_START=1 PIPULATE_AUDIO_SINK="{STUDIO_SINK}" PULSE_SINK="{STUDIO_SINK}" && source "{STUDIO_DIR}/.venv/bin/activate" && exec python server.py --quiet-start'
+    boot = f'export DISPLAY="{STUDIO_DISPLAY}.0" LD_LIBRARY_PATH="{os.environ.get("LD_LIBRARY_PATH", "")}" PIPULATE_ROOT="{STUDIO_DIR}" PIPULATE_PORT="{STUDIO_PORT}" PIPULATE_NO_WATCHDOG=1 PIPULATE_QUIET_START=1 PIPULATE_VOICE="{eff_v}" PIPULATE_AUDIO_SINK="{STUDIO_SINK}" PULSE_SINK="{STUDIO_SINK}" && source "{STUDIO_DIR}/.venv/bin/activate" && exec python server.py --quiet-start'
     subprocess.run(["tmux", "new-session", "-d", "-s", STUDIO_TMUX, "-c", str(STUDIO_DIR), boot], check=True)
     return any(_http_alive(STUDIO_PORT) or time.sleep(0.5) for _ in range(40))
 
@@ -594,8 +598,9 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                 raw_g = str(b.get("geom") or "").strip()
                 g_pts = [p.strip() for p in raw_g.split(",")]
                 is_xywh = len(g_pts) == 4 and all(p.lstrip("-").isdigit() for p in g_pts)
+                b_mute = b.get("mute_app", defaults.get("mute_app"))
                 if is_xywh or b.get("wait_demo") or b.get("weebo"):
-                    _ensure_studio_server()
+                    _ensure_studio_server(mute_voice=(bool(b_mute) if b_mute is not None else None))
                     (STUDIO_DIR / "data").mkdir(parents=True, exist_ok=True)
                     (STUDIO_DIR / "data" / ".has_greeted").touch(exist_ok=True)
                     ff_prof = Path(f"/tmp/pipulate_studio_ff_{STUDIO_PORT}")
@@ -633,6 +638,13 @@ def run_studio_beats(target: str = "kittyhawk", dry_run: bool = False, stop_rec_
                     if w_m and ff_wid and is_xywh:
                         subprocess.run(["wmctrl", "-i", "-r", ff_wid, "-e", f"0,{raw_g}"], env=x_env, check=False)
                         subprocess.run(["wmctrl", "-i", "-a", ff_wid], env=x_env, check=False)
+                    if b.get("close_terminal", True) and alac_proc is not None:
+                        if fifo_fd is not None:
+                            os.close(fifo_fd)
+                            fifo_fd = None
+                        if alac_proc.poll() is None:
+                            alac_proc.terminate()
+                        alac_proc = None
                     if b.get("weebo"):
                         _fire_weebo(b["weebo"], default_wait=False)
                         if on_stage_ready and not stage_armed and shutil.which("xdotool", path=x_env["PATH"]):
@@ -716,11 +728,12 @@ def cmd_shoot(demo: str = "vim", url: str = "", fast: bool = False, name: str = 
     if watch:
         cmd_monitor(enable=True)
         time.sleep(0.5)
-    if (not is_beats) or any(str(b.get("beat", "")).lower() == "browser" for b in pre_b):
+    has_br = any(str(b.get("beat", "")).lower() == "browser" for b in pre_b)
+    mute_app = bool(pre_def.get("mute_app") or any(b.get("mute_app") for b in pre_b if str(b.get("beat", "")).lower() == "browser")) if is_beats else False
+    if (not is_beats) or has_br:
         r_sha = (subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
         s_sha = (subprocess.run(["git", "-C", str(STUDIO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout or "").strip()
-        if r_sha and r_sha != s_sha:
-            _ensure_studio_server(sync_head=True)
+        _ensure_studio_server(sync_head=bool(r_sha and r_sha != s_sha), mute_voice=mute_app)
     rec_holder: list[Path] = []
     def _arm_rec() -> bool:
         if cmd_record(seconds=0, name=slug, ensure_up=False) != 0:
