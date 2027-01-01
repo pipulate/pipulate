@@ -1,4 +1,4 @@
-# Two-Act Dual-Deck Exemplar Blipvert: Unix Pipe (A-B-C / 1-2-3) -> FastHTML Hello Workflow
+# Two-Act Dual-Deck Exemplar Blipvert: Douglas McIlroy Unix Pipe (A-B-C / 1-2-3) -> FastHTML Hello Workflow
 defaults:
   bg: "#162238"
   foley: true
@@ -17,11 +17,11 @@ beats:
     font_size: 22.0
     decorations: false
     sound: "assets/sounds/pinball_flipper.wav"
-    say: "Unix pipes snap small tools together like garden hoses."
+    say: "Douglas McIlroy fought so Unix programs could snap together like garden hoses."
     weebo:
-      asset: "card-claude-shannon"
+      asset: "card-douglas-mcilroy"
       pos: "1200,220"
-      duration: 18.0
+      duration: 32.0
       wait: false
     hold: 0.25
 
@@ -51,7 +51,7 @@ beats:
     weebo:
       asset: "card-grace-hopper"
       pos: "1200,220"
-      duration: 20.0
+      duration: 24.0
       cut: true
       wait: false
     hold: 0.25
