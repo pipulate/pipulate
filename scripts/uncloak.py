@@ -2,6 +2,8 @@
 """uncloak.py — Passive & Active Sonar Netblock Uncloaker for Honeybot (`logs.py`)."""
 
 import argparse
+import concurrent.futures
+from datetime import datetime, timezone
 import ipaddress
 import json
 import os
@@ -36,9 +38,70 @@ OPERATOR_RULES = (
 def _sys_env() -> dict:
     return {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
 
+CANARY_NAMES = {"grok": "Grok", "xai": "xAI/Grok", "x": "X/Grok", "chatgpt": "ChatGPT", "openai": "OpenAI", "claude": "Claude", "perplexity": "Perplexity", "gemini": "Gemini"}
+
 def cc_to_flag(cc: str) -> str:
     s = str(cc or "").strip().upper()
     return "".join(chr(127397 + ord(c)) for c in s) if (len(s) == 2 and s.isalpha() and s not in ("ZZ", "EU")) else "🌐"
+
+def ip_to_subnet(ip_str: str) -> str:
+    s = str(ip_str or "").strip().removeprefix("::ffff:")
+    pts = s.split(".")
+    if len(pts) == 4 and all(p.isdigit() for p in pts):
+        return f"{pts[0]}.{pts[1]}.{pts[2]}.0/24"
+    hx = [g for g in s.lower().split(":") if g][:3] if ":" in s else []
+    return f"{':'.join(hx)}::/48" if hx else ""
+
+def mint_canary_url(actor: str) -> int:
+    slug = re.sub(r"[^a-z0-9_-]+", "", actor.strip().lower())[:24]
+    if len(slug) < 2:
+        print("❌ Provide a 2-24 char canary actor name (e.g. `uncloak --mint grok`).")
+        return 1
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "articles"))
+    import common
+    post_p, meta = common._latest_post_for_target("1")
+    perm = (meta or {}).get("permalink") or (f"/futureproof/{post_p.stem[11:]}/" if post_p else "/")
+    print(f"🎯 Active Sonar Canary URL for {slug!r} (feed ONLY to this assistant, then run `uncloak`):\n   " + "https://" + "mikelev" + f".in{perm}?canary={slug}")
+    return 0
+
+def fetch_honeybot_candidates(host: str, days: int = 30) -> dict:
+    sql = (
+        "SELECT l.ip_id, i.value, SUBSTR(u.value,1,64), SUM(CASE WHEN p.value LIKE '%.md' OR p.value LIKE '%.md?%' THEN l.count ELSE 0 END) AS md_h, "
+        "SUM(CASE WHEN l.status BETWEEN 200 AND 299 AND p.value LIKE '/futureproof/%' AND p.value NOT LIKE '%.md%' THEN l.count ELSE 0 END) AS ht_h "
+        f"FROM daily_logs l JOIN ips i ON l.ip_id=i.id JOIN user_agents u ON l.ua_id=u.id JOIN paths p ON l.path_id=p.id WHERE l.date >= date('now', '-{int(days)} days') "
+        "AND u.value LIKE 'Mozilla/5.0%' AND lower(u.value) NOT LIKE '%bot%' AND lower(u.value) NOT LIKE '%spider%' AND lower(u.value) NOT LIKE '%crawler%' "
+        "GROUP BY l.ip_id HAVING md_h > 0 OR ht_h > 0"
+    )
+    remote_lines = [
+        "import json, re, sqlite3",
+        "conn = sqlite3.connect('/home/mike/www/mikelev.in/honeybot.db', timeout=5.0)",
+        "js_ips = {r[0] for r in conn.execute(\"SELECT DISTINCT l.ip_id FROM daily_logs l JOIN paths p ON l.path_id=p.id WHERE p.value LIKE '%js_confirm.gif%'\")}",
+        "canaries, nets = {}, {}",
+        "for pid, pval in conn.execute(\"SELECT id, value FROM paths WHERE lower(value) LIKE '%canary=%'\"):",
+        "    m = re.search(r'(?:^|[?&])canary=([a-z0-9_-]{2,24})', pval, re.I)",
+        "    if not m: continue",
+        "    for ip, h, ua in conn.execute('SELECT i.value, SUM(l.count), SUBSTR(u.value,1,60) FROM daily_logs l JOIN ips i ON l.ip_id=i.id JOIN user_agents u ON l.ua_id=u.id WHERE l.path_id=? GROUP BY l.ip_id', (pid,)):",
+        "        s = ip[7:] if ip.lower().startswith('::ffff:') else ip",
+        "        net = '.'.join(s.split('.')[:3]) + '.0/24' if s.count('.') == 3 else (':'.join([g for g in s.lower().split(':') if g][:3]) + '::/48')",
+        "        cur = canaries.setdefault(net, {'actor': m.group(1).lower(), 'hits': 0, 'sample_ip': s, 'ua': ua})",
+        "        cur['hits'] += int(h or 0)",
+        f"for ip_id, ip, ua, md_h, ht_h in conn.execute({sql!r}):",
+        "    s = ip[7:] if ip.lower().startswith('::ffff:') else ip",
+        "    if s.startswith(('127.', '10.', '192.168.')): continue",
+        "    net = '.'.join(s.split('.')[:3]) + '.0/24' if s.count('.') == 3 else (':'.join([g for g in s.lower().split(':') if g][:3]) + '::/48')",
+        "    b = nets.setdefault(net, {'md': 0, 'ht': 0, 'js_ips': 0, 'sample_ip': s, 'ua': ua, 'top_h': 0})",
+        "    if ip_id in js_ips: b['js_ips'] += 1",
+        "    else:",
+        "        b['md'], b['ht'] = b['md'] + int(md_h or 0), b['ht'] + int(ht_h or 0)",
+        "        if (md_h + ht_h) > b['top_h']: b['top_h'], b['sample_ip'], b['ua'] = (md_h + ht_h), s, ua",
+        "qual = {k: v for k, v in nets.items() if (v['js_ips'] == 0 or 'compatible;' in v['ua'].lower()) and (v['md'] >= 1 or v['ht'] >= 15)}",
+        "top_l = sorted(qual.items(), key=lambda kv: (kv[1]['md'] * 3 + kv[1]['ht']), reverse=True)[:400]",
+        "print(json.dumps({'total_qual_nets': len(qual), 'total_qual_md': sum(v['md'] for v in qual.values()), 'canaries': canaries, 'candidates': dict(top_l)}))",
+    ]
+    res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "python3", "-"], input="\n".join(remote_lines), text=True, capture_output=True, env=_sys_env(), timeout=25, check=False)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "SSH query failed").strip())
+    return json.loads(res.stdout.strip())
 
 def normalize_operator_label(asn: str, org_raw: str, ptr_dom: str, ua_sample: str) -> str:
     a_num = str(asn or "").upper().removeprefix("AS").strip()
@@ -105,12 +168,52 @@ def print_scoreboard(data: dict, added: int = 0, synced: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Passive & Active Sonar BGP/RDAP country-flag scraper uncloaker.")
     ap.add_argument("--status", action="store_true", help="Print local uncloak_map.json scoreboard.")
-    _ = ap.parse_args(argv)
+    ap.add_argument("--batch", type=int, default=32, help="Max unmapped /24 subnets to enrich per run (default: 32).")
+    ap.add_argument("--days", type=int, default=30, help="Lookback window in honeybot.db (default: 30 days).")
+    ap.add_argument("--refresh", action="store_true", help="Re-query BGP/RDAP for top subnets even if cached.")
+    ap.add_argument("--no-sync", action="store_true", help="Update local map without SCP syncing to Honeybot.")
+    ap.add_argument("--mint", type=str, default="", help="Mint an Active Sonar `?canary=<actor>` URL on newest post.")
+    ap.add_argument("--pin", nargs=2, metavar=("ACTOR", "IP_OR_NET"), help="Pin an Active Sonar actor to a /24 subnet.")
+    ap.add_argument("--cc", type=str, default="US", help="2-letter country code for `--pin` (default: US).")
+    args = ap.parse_args(argv)
+    if args.mint:
+        return mint_canary_url(args.mint)
     state = json.loads(LOCAL_MAP_PATH.read_text(encoding="utf-8")) if LOCAL_MAP_PATH.is_file() else {"nets": {}}
-    if not state.get("nets"):
-        print("UNCLOAK_MAP: EMPTY (run `uncloak` to enrich top Zero-JS subnets)")
-        return 1
-    print_scoreboard(state)
+    nets = dict(state.get("nets") or {})
+    if args.status:
+        if not nets:
+            print("UNCLOAK_MAP: EMPTY (run `uncloak` to enrich top Zero-JS subnets)")
+            return 1
+        print_scoreboard(state)
+        return 0
+    if args.pin:
+        act, cidr = args.pin[0].strip().lower(), (args.pin[1].strip() if "/" in args.pin[1] else ip_to_subnet(args.pin[1]))
+        if not cidr:
+            print(f"❌ Invalid IP or CIDR: {args.pin[1]!r}")
+            return 1
+        cc_u = args.cc.strip().upper()[:2]
+        nets[cidr] = {**(nets.get(cidr) or {}), "cc": cc_u, "flag": cc_to_flag(cc_u), "label": CANARY_NAMES.get(act, act.capitalize()[:12]), "source": "canary", "cloaked": True}
+        state.update({"nets": nets, "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        print_scoreboard(state, added=1, synced=save_and_sync_map(state, args.no_sync))
+        return 0
+    hb = fetch_honeybot_candidates(REMOTE_HOST, days=args.days)
+    cands, canaries = hb.get("candidates") or {}, hb.get("canaries") or {}
+    raw_q = [n for n in [*canaries, *cands] if (n in canaries and (args.refresh or nets.get(n, {}).get("source") != "canary")) or (n not in canaries and (args.refresh or n not in nets))]
+    todo = list(dict.fromkeys(raw_q))[: max(1, args.batch)]
+    asn_cache, lock, added = {}, threading.Lock(), 0
+    if todo:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            jobs = [(n, (canaries.get(n) or cands.get(n) or {}).get("sample_ip", n.split("/")[0])) for n in todo]
+            for net_k, (cc, asn, org_raw, ptr_t) in zip((j[0] for j in jobs), pool.map(lambda j: lookup_subnet_intel(j[1], asn_cache, lock), jobs)):
+                cm, zm = canaries.get(net_k), cands.get(net_k) or {}
+                lbl = CANARY_NAMES.get(cm["actor"], cm["actor"].capitalize()[:12]) if cm else normalize_operator_label(asn, org_raw, ptr_t, zm.get("ua", ""))
+                nets[net_k] = {"cc": cc, "flag": cc_to_flag(cc), "asn": asn, "label": lbl, "org": org_raw, "ptr": ptr_t, "source": "canary" if cm else "bgp", "cloaked": True, "md_hits": int(zm.get("md") or 0), "html_hits": int(zm.get("ht") or (cm or {}).get("hits") or 0)}
+                added += 1
+    for net_k, zm in cands.items():
+        if net_k in nets:
+            nets[net_k]["md_hits"], nets[net_k]["html_hits"] = int(zm.get("md") or 0), max(int(zm.get("ht") or 0), int(nets[net_k].get("html_hits") or 0))
+    state.update({"updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "total_qual_nets": hb.get("total_qual_nets", 0), "total_qual_md": hb.get("total_qual_md", 0), "nets": nets})
+    print_scoreboard(state, added=added, synced=save_and_sync_map(state, args.no_sync))
     return 0
 
 if __name__ == "__main__":
