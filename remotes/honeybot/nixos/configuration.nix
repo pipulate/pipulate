@@ -24,6 +24,8 @@ let
     background #000000
     enable_audio_bell no
     confirm_os_window_close 0
+    mouse_hide_wait -1
+    update_check_interval 0
     linux_display_server x11
   '';
 
@@ -1235,12 +1237,18 @@ in
     '')
 
     (writeShellScriptBin "stream-stage" ''
+      uid="$(id -u)"
       export DISPLAY="''${DISPLAY:-:10.0}"
+      export XAUTHORITY="''${XAUTHORITY:-$HOME/.Xauthority}"
+      export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$uid}"
+      if [ -z "''${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+      fi
       exec ${pkgs.kitty}/bin/kitty \
         --config "${honeybotKittyConf}" \
         --class "honeybot-stage" \
         --title "HONEYBOT A.I. FISHTANK" \
-        --start-as=maximized \
+        --start-as=fullscreen \
         stream "$@"
     '')
 
