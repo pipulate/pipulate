@@ -225,8 +225,11 @@ def format_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_ke
         lines.append(f"  🏆 Top All-Time Uncloaked Subnets (showing {len(rows)} of {len(nets):,}):")
     for idx, (cidr, v) in enumerate(rows[:32], 1):
         disp_c = cidr if "/" in str(cidr) else prefix3_to_cidr(cidr)
-        tag = f"{v.get('flag', '🌐')} {'🎯' if v.get('source') == 'canary' else ''}{v.get('label', 'Net')}"
-        lines.append(f"  {idx:2d}. {disp_c:<18} | {tag:<16} | {str(v.get('asn') or '-'):<9} | md={int(v.get('md_hits') or 0):5d} html={int(v.get('html_hits') or 0):4d} | ptr={(sanitize_ptr(v.get('ptr', '')) or '-'):<22}")
+        cc_s = str(v.get("cc") or "").strip().upper()
+        fl_s = str(v.get("flag") or cc_to_flag(cc_s)).strip()
+        geo_s = f"{cc_s} {fl_s}" if (len(cc_s) == 2 and cc_s.isalpha() and cc_s not in ("ZZ", "XX")) else fl_s
+        tag = f"{geo_s} {'🎯' if v.get('source') == 'canary' else ''}{v.get('label', 'Net')}"
+        lines.append(f"  {idx:2d}. {disp_c:<18} | {tag:<19} | {str(v.get('asn') or '-'):<9} | md={int(v.get('md_hits') or 0):5d} html={int(v.get('html_hits') or 0):4d} | ptr={(sanitize_ptr(v.get('ptr', '')) or '-'):<22}")
     return "\n".join(lines)
 
 def print_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_keys: list[str] | None = None, show_top: bool = False) -> None:
