@@ -82,39 +82,42 @@ def mint_canary_url(actor: str) -> int:
     print(f"🎯 Active Sonar Canary URL for {slug!r} (feed ONLY to this assistant, then run `uncloak`):\n   " + "https://" + "mikelev" + f".in{perm}?canary={slug}")
     return 0
 
-def fetch_honeybot_candidates(host: str, days: int = 30) -> dict:
-    sql = (
-        "SELECT l.ip_id, i.value, SUBSTR(u.value,1,64), SUM(CASE WHEN p.value LIKE '%.md' OR p.value LIKE '%.md?%' THEN l.count ELSE 0 END) AS md_h, "
-        "SUM(CASE WHEN l.status BETWEEN 200 AND 299 AND p.value LIKE '/futureproof/%' AND p.value NOT LIKE '%.md%' THEN l.count ELSE 0 END) AS ht_h "
-        f"FROM daily_logs l JOIN ips i ON l.ip_id=i.id JOIN user_agents u ON l.ua_id=u.id JOIN paths p ON l.path_id=p.id WHERE l.date >= date('now', '-{int(days)} days') "
-        "AND u.value LIKE 'Mozilla/5.0%' AND lower(u.value) NOT LIKE '%bot%' AND lower(u.value) NOT LIKE '%spider%' AND lower(u.value) NOT LIKE '%crawler%' "
-        "GROUP BY l.ip_id HAVING md_h > 0 OR ht_h > 0"
-    )
+def fetch_honeybot_candidates(host: str, days: int = 30, batch: int = 32, refresh: bool = False) -> dict:
+    lim, ref_r = max(1, int(batch)), repr(bool(refresh))
+    q = f"SELECT l.ip_id, i.value, MAX(l.ua_id), SUM(l.count), SUM(CASE WHEN l.path_id IN (SELECT id FROM _md_p) THEN l.count ELSE 0 END) FROM daily_logs l JOIN ips i ON l.ip_id=i.id WHERE l.date >= date('now', '-{int(days)} days') GROUP BY l.ip_id"
     remote_lines = [
-        "import json, re, sqlite3",
-        "conn = sqlite3.connect('/home/mike/www/mikelev.in/honeybot.db', timeout=5.0)",
+        "import json, os, re, sqlite3, sys",
+        "os.environ['HONEYBOT_DB_READONLY'] = '1'; sys.path.insert(0, '/home/mike/www/mikelev.in/scripts')",
+        "from db import ip_to_prefix3",
+        "conn = sqlite3.connect('/home/mike/www/mikelev.in/honeybot.db', timeout=10.0)",
+        "mapped = {r[0]: int(r[1]) for r in conn.execute('SELECT prefix, src FROM subnet_intel')}",
         "js_ips = {r[0] for r in conn.execute(\"SELECT DISTINCT l.ip_id FROM daily_logs l JOIN paths p ON l.path_id=p.id WHERE p.value LIKE '%js_confirm.gif%'\")}",
+        "conn.execute('CREATE TEMP TABLE _md_p (id INTEGER PRIMARY KEY)')",
+        "conn.execute(\"INSERT INTO _md_p SELECT id FROM paths WHERE lower(value) LIKE '%.md%' OR lower(value) LIKE '%src=content_neg%' OR lower(value) LIKE '%src=llms.txt%' OR lower(value) LIKE '%src=link+rel%'\")",
+        "ua_map = {r[0]: r[1][:64] for r in conn.execute('SELECT id, value FROM user_agents')}",
+        "decl_re = re.compile(r'googlebot|bingbot|applebot|gptbot|oai-search|chatgpt-user|claude|meta-external|meta-webindexer|amazonbot|perplexity|ahrefs|semrush|bytespider|yandex|petalbot|baiduspider|duckassist|exa|keenable', re.I)",
+        "st_uids = {u for u, s in ua_map.items() if s.startswith('Mozilla/5.0') and not decl_re.search(s)}",
         "canaries, nets = {}, {}",
         "for pid, pval in conn.execute(\"SELECT id, value FROM paths WHERE lower(value) LIKE '%canary=%'\"):",
         "    m = re.search(r'(?:^|[?&])canary=([a-z0-9_-]{2,24})', pval, re.I)",
         "    if not m: continue",
-        "    for ip, h, ua in conn.execute('SELECT i.value, SUM(l.count), SUBSTR(u.value,1,60) FROM daily_logs l JOIN ips i ON l.ip_id=i.id JOIN user_agents u ON l.ua_id=u.id WHERE l.path_id=? GROUP BY l.ip_id', (pid,)):",
-        "        s = ip[7:] if ip.lower().startswith('::ffff:') else ip",
-        "        net = '.'.join(s.split('.')[:3]) + '.0/24' if s.count('.') == 3 else (':'.join([g for g in s.lower().split(':') if g][:3]) + '::/48')",
-        "        cur = canaries.setdefault(net, {'actor': m.group(1).lower(), 'hits': 0, 'sample_ip': s, 'ua': ua})",
-        "        cur['hits'] += int(h or 0)",
-        f"for ip_id, ip, ua, md_h, ht_h in conn.execute({sql!r}):",
-        "    s = ip[7:] if ip.lower().startswith('::ffff:') else ip",
-        "    if s.startswith(('127.', '10.', '192.168.')): continue",
-        "    net = '.'.join(s.split('.')[:3]) + '.0/24' if s.count('.') == 3 else (':'.join([g for g in s.lower().split(':') if g][:3]) + '::/48')",
-        "    b = nets.setdefault(net, {'md': 0, 'ht': 0, 'js_ips': 0, 'sample_ip': s, 'ua': ua, 'top_h': 0})",
-        "    if ip_id in js_ips: b['js_ips'] += 1",
-        "    else:",
-        "        b['md'], b['ht'] = b['md'] + int(md_h or 0), b['ht'] + int(ht_h or 0)",
-        "        if (md_h + ht_h) > b['top_h']: b['top_h'], b['sample_ip'], b['ua'] = (md_h + ht_h), s, ua",
-        "qual = {k: v for k, v in nets.items() if (v['js_ips'] == 0 or 'compatible;' in v['ua'].lower()) and (v['md'] >= 1 or v['ht'] >= 15)}",
-        "top_l = sorted(qual.items(), key=lambda kv: (kv[1]['md'] * 3 + kv[1]['ht']), reverse=True)[:400]",
-        "print(json.dumps({'total_qual_nets': len(qual), 'total_qual_md': sum(v['md'] for v in qual.values()), 'canaries': canaries, 'candidates': dict(top_l)}))",
+        "    for ip, h, uid in conn.execute('SELECT i.value, SUM(l.count), MAX(l.ua_id) FROM daily_logs l JOIN ips i ON l.ip_id=i.id WHERE l.path_id=? GROUP BY l.ip_id', (pid,)):",
+        "        pfx, clean_ip = ip_to_prefix3(ip), (ip[7:] if ip.lower().startswith('::ffff:') else ip)",
+        f"        if pfx and ({ref_r} or mapped.get(pfx) != 1):",
+        "            c = canaries.setdefault(pfx, {'actor': m.group(1).lower(), 'hits': 0, 'sample_ip': clean_ip, 'ua': ua_map.get(uid, '')}); c['hits'] += int(h or 0)",
+        f"for ip_id, ip, uid, tot_h, md_h in conn.execute({q!r}):",
+        "    pfx, clean_ip = ip_to_prefix3(ip), (ip[7:] if ip.lower().startswith('::ffff:') else ip)",
+        "    if not pfx: continue",
+        "    t_i, m_i, is_js = int(tot_h or 0), int(md_h or 0), (ip_id in js_ips)",
+        "    is_st = (not is_js) and (uid in st_uids)",
+        "    b = nets.setdefault(pfx, {'md': 0, 'ht': 0, 'st': 0, 'tot': 0, 'js': 0, 'sample_ip': clean_ip, 'ua': ua_map.get(uid, ''), 'top_h': 0})",
+        "    b['md'] += m_i if is_st else 0; b['ht'] += max(0, t_i - m_i); b['st'] += t_i if is_st else 0; b['tot'] += t_i; b['js'] += int(is_js)",
+        "    if t_i > b['top_h']: b['top_h'], b['sample_ip'], b['ua'] = t_i, clean_ip, ua_map.get(uid, '')",
+        f"unmapped = sorted([k for k in nets if {ref_r} or k not in mapped], key=lambda k: (nets[k]['md'] * 4 + nets[k]['st'] * 2 + nets[k]['tot'], k), reverse=True)",
+        f"pick = list(dict.fromkeys([*canaries, *unmapped]))[:{lim}]",
+        "cov_md = sum(v['md'] for k, v in nets.items() if mapped.get(k, -1) in (0, 1))",
+        "act_rules = sum(1 for s in mapped.values() if s in (0, 1))",
+        "print(json.dumps({'active_rules': act_rules, 'unmapped_before': len(unmapped), 'total_qual_nets': len(nets), 'total_qual_md': sum(v['md'] for v in nets.values()), 'cov_md_mapped': cov_md, 'canaries': {k: canaries[k] for k in pick if k in canaries}, 'candidates': {k: nets[k] for k in pick if k in nets}}))",
     ]
     res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "python3", "-"], input="\n".join(remote_lines), text=True, capture_output=True, env=_sys_env(), timeout=25, check=False)
     if res.returncode != 0:
@@ -177,14 +180,27 @@ def lookup_subnet_intel(sample_ip: str, asn_cache: dict, lock: threading.Lock) -
             pass
     return cc, (f"AS{asn}" if asn and not asn.startswith("AS") else asn), org_raw[:36], ptr_tail[:28]
 
-def save_and_sync_map(state: dict, no_sync: bool = False) -> bool:
+def save_local_map(state: dict) -> None:
     LOCAL_MAP_PATH.parent.mkdir(parents=True, exist_ok=True)
     LOCAL_MAP_PATH.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if no_sync:
+
+def sync_honeybot_db(host: str, rows: list[dict], no_sync: bool = False) -> bool:
+    if no_sync or not rows:
         return False
-    r1 = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", str(LOCAL_MAP_PATH), f"{REMOTE_HOST}:{REMOTE_MAP_PATH}.tmp"], env=_sys_env(), timeout=10, check=False)
-    r2 = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", REMOTE_HOST, f"mv -f {REMOTE_MAP_PATH}.tmp {REMOTE_MAP_PATH}"], env=_sys_env(), timeout=8, check=False) if r1.returncode == 0 else r1
-    return r2.returncode == 0
+    remote_py = "\n".join([
+        "import contextlib, json, os, sys",
+        "os.environ['HONEYBOT_DB_READONLY'] = '1'; sys.path.insert(0, '/home/mike/www/mikelev.in/scripts')",
+        "import db",
+        f"n = db.db.upsert_subnet_intel_batch(json.loads({json.dumps(rows)!r}))",
+        f"with contextlib.suppress(OSError): os.unlink({REMOTE_MAP_PATH!r})",
+        "print(n)",
+    ])
+    res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "python3", "-"], input=remote_py, text=True, capture_output=True, env=_sys_env(), timeout=20, check=False)
+    return res.returncode == 0
+
+def save_and_sync_map(state: dict, no_sync: bool = False) -> bool:
+    save_local_map(state)
+    return not no_sync
 
 def format_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_keys: list[str] | None = None, show_top: bool = False) -> str:
     nets = data.get("nets") or {}
