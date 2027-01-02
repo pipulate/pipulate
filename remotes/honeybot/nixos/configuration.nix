@@ -11,6 +11,22 @@ let
   tipJukeboxCheckoutUrl = "https://mikelev.in/patronage/";
   tipOpticsCheckoutUrl = "https://mikelev.in/patronage/";
 
+  # HarfBuzz grapheme-shaping stage terminal config (ligates Regional Indicator flag pairs + seamless LED blocks)
+  honeybotKittyConf = pkgs.writeText "honeybot-kitty.conf" ''
+    font_family DejaVu Sans Mono
+    bold_font auto
+    italic_font auto
+    bold_italic_font auto
+    font_size 9.0
+    disable_ligatures never
+    hide_window_decorations yes
+    window_padding_width 0
+    background #000000
+    enable_audio_bell no
+    confirm_os_window_close 0
+    linux_display_server x11
+  '';
+
   teapotBanner = builtins.concatStringsSep "\\n" [
     "418 I'm a Teapot (RFC 9110 Section 15.5.19) -- HONEYBOT A.I. FISHTANK"
     "====================================================================="
@@ -178,6 +194,19 @@ in
     LC_PAPER = "en_US.UTF-8";
     LC_TELEPHONE = "en_US.UTF-8";
     LC_TIME = "en_US.UTF-8";
+  };
+
+  # Declarative Broadcast Typography & Color Flag Emoji Stack
+  fonts = {
+    enableDefaultPackages = true;
+    packages = with pkgs; [
+      dejavu_fonts
+      noto-fonts-color-emoji
+    ];
+    fontconfig.defaultFonts = {
+      monospace = [ "DejaVu Sans Mono" ];
+      emoji = [ "Noto Color Emoji" ];
+    };
   };
 
   # Enable the X11 windowing system.
@@ -1137,6 +1166,7 @@ in
     tmux
     sqlite
     alacritty
+    kitty
     (python312.withPackages (ps: with ps; [
       rich
       pyfiglet
@@ -1202,6 +1232,16 @@ in
         echo "🛑 Process died. Rebooting in 5s..."
         sleep 5
       done
+    '')
+
+    (writeShellScriptBin "stream-stage" ''
+      export DISPLAY="''${DISPLAY:-:10.0}"
+      exec ${pkgs.kitty}/bin/kitty \
+        --config "${honeybotKittyConf}" \
+        --class "honeybot-stage" \
+        --title "HONEYBOT A.I. FISHTANK" \
+        --start-as=maximized \
+        stream "$@"
     '')
 
     (writeShellScriptBin "window" ''
