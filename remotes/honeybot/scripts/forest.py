@@ -156,7 +156,7 @@ END_OF_STORY_CTA_SAY = (
     "Grab the free local-first tools at SunPug.io, read or listen on demand at MikeLev.in, "
     "and join the Founding 1,000 at MikeLev.in/discord — "
     "a human operator monitors this fishtank and can break in live at any time. "
-    "Reach out to him in chat but please permit him at least a minute to reply before you skedaddle. "
+    "Give him a few moments to reply when you reach out on chat. "
 )
 END_OF_STORY_SEAL_STEM = "seal-ambigram"
 END_OF_STORY_WIZARD_STEM = "seal-ambigram-wizard"
@@ -169,7 +169,7 @@ END_OF_STORY_CTA_CARD_SAY = (
 )
 END_OF_STORY_CTA_BODY_SAY = f"Norma: {END_OF_STORY_CTA_INTRO_SAY} {END_OF_STORY_CTA_CARD_SAY}"
 END_OF_STORY_CTA_LEAD_SAY = "Norma: A human operator monitors this fishtank..."
-END_OF_STORY_CTA_CUT_SAY = "Norma: and can break in live at any time. Reach out to him in the chat but please allow him at least a minute to reply before you skedaddle."
+END_OF_STORY_CTA_CUT_SAY = "Norma: and can break in live at any time. Give him a few moments to reply when you reach out on chat."
 LOOP_SIGNOFF_STEM = "brand-sunpug-ermine"
 LOOP_SIGNOFF_DURATION = 18.0
 LOOP_SIGNOFF_HEADING = "Full-Loop Studio Sign-Off"
