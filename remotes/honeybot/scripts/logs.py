@@ -2434,16 +2434,15 @@ class SonarApp(App):
             if not h_dig:
                 return Text("unknown-ip", style="dim cyan")
             info = net_info if net_info is not None else self.lookup_uncloak_net(s)
+            ip_st = "bold #ffd700" if highlight_player else "cyan"
+            b_st = "bold black on #ffd700" if highlight_player else "cyan"
             if info and (info.get("label") or info.get("asn")):
                 fl_s = str(info.get("flag") or cc_to_flag(info.get("cc"))).strip()
                 lb_s = str(info.get("label") or info.get("asn") or "Net").strip()[:14]
                 is_can = str(info.get("source") or "") == "canary"
-                is_clk = bool(info.get("cloaked", True))
                 b_txt = f"[{fl_s} 🎯{lb_s} · {h_dig}]" if is_can else f"[{fl_s} {lb_s} · {h_dig}]"
-                b_st = "bold black on #ffd700" if highlight_player else ("bold bright_white on #be123c" if is_can else ("bold #fbbf24" if is_clk else "bold #38bdf8"))
-                return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (b_txt, b_st))
-            h_st = "bold black on #ffd700" if highlight_player else "bold cyan"
-            return Text.assemble((masked, "bold #ffd700" if highlight_player else "cyan"), " ", (f"[{h_dig}]", h_st))
+                return Text.assemble((masked, ip_st), " ", (b_txt, b_st))
+            return Text.assemble((masked, ip_st), " ", (f"[{h_dig}]", b_st))
         except Exception:
             return Text("unknown-ip", style="dim cyan")
 
