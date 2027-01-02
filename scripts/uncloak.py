@@ -198,22 +198,20 @@ def sync_honeybot_db(host: str, rows: list[dict], no_sync: bool = False) -> bool
     res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "python3", "-"], input=remote_py, text=True, capture_output=True, env=_sys_env(), timeout=20, check=False)
     return res.returncode == 0
 
-def save_and_sync_map(state: dict, no_sync: bool = False) -> bool:
-    save_local_map(state)
-    return not no_sync
-
 def format_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_keys: list[str] | None = None, show_top: bool = False) -> str:
     nets = data.get("nets") or {}
     can_n = sum(1 for v in nets.values() if v.get("source") == "canary")
-    cov_md = sum(int(v.get("md_hits") or 0) for v in nets.values())
+    cov_md = int(data["cov_md_mapped"]) if data.get("cov_md_mapped") is not None else sum(int(v.get("md_hits") or 0) for v in nets.values())
     tot_md = max(int(data.get("total_qual_md") or cov_md or 1), 1)
-    q_rem = max(0, int(data.get("unmapped_after", max(0, int(data.get("total_qual_nets") or 0) - len(nets)))))
+    act_n = int(data.get("active_rules") or len(nets))
+    chk_n = int(data["checked_batch"]) if data.get("checked_batch") is not None else int(added or 0)
+    q_rem = max(0, int(data.get("unmapped_after", max(0, int(data.get("total_qual_nets") or 0) - act_n))))
     sync_s = "synced -> Honeybot :10.0" if synced else "local cache"
     lines = [
-        "\n🕵️  UNCLOAK SONAR SCOREBOARD (3-Octet /24 Map -> Honeybot O(1) RAM)",
+        "\n🕵️  UNCLOAK SONAR SCOREBOARD (3-Octet /24 SQLite -> Honeybot O(1) RAM)",
         "─" * 74,
-        f"  • Unmapped Queue (30d)  : {q_rem + int(added or 0):,} -> {q_rem:,} subnet(s) remaining",
-        f"  • Active /24 Rules      : {max(0, len(nets) - int(added or 0)):,} -> {len(nets):,} (+{added} new, {can_n} 🎯 canary | {sync_s})",
+        f"  • Unmapped Queue (30d)  : {q_rem + chk_n:,} -> {q_rem:,} subnet(s) remaining",
+        f"  • Active /24 Rules      : {max(0, act_n - int(added or 0)):,} -> {act_n:,} (+{added} new, {can_n} 🎯 canary | {sync_s})",
         f"  • Zero-JS .md Coverage  : {cov_md:,}/{tot_md:,} ({min(100.0, 100.0 * cov_md / tot_md):.1f}%)",
         "─" * 74,
     ]
@@ -249,41 +247,63 @@ def main(argv: list[str] | None = None) -> int:
     if args.mint:
         return mint_canary_url(args.mint)
     state = json.loads(LOCAL_MAP_PATH.read_text(encoding="utf-8")) if LOCAL_MAP_PATH.is_file() else {"nets": {}}
-    nets = dict(state.get("nets") or {})
+    nets, dirty_local = {}, False
+    for raw_k, v in (state.get("nets") or {}).items():
+        pfx = ip_to_prefix3(raw_k)
+        if not pfx:
+            continue
+        cp, cidr = sanitize_ptr(v.get("ptr", "")), prefix3_to_cidr(pfx)
+        nl = v.get("label", "") if (v.get("source") == "canary" or not v.get("org")) else normalize_operator_label(v.get("asn", ""), v.get("org", ""), cp, "")
+        dirty_local = dirty_local or (cp != v.get("ptr", "")) or (nl != v.get("label", "")) or (cidr != raw_k)
+        nets[cidr] = {**v, "ptr": cp, "label": nl, "flag": cc_to_flag(v.get("cc"))}
+    if dirty_local:
+        state["nets"] = nets
+        save_local_map(state)
     if args.status:
         if not nets:
             print("UNCLOAK_MAP: EMPTY (run `uncloak` to enrich top Zero-JS subnets)")
             return 1
-        print_scoreboard(state)
+        print_scoreboard(state, show_top=True)
         return 0
     if args.pin:
-        act, cidr = args.pin[0].strip().lower(), (args.pin[1].strip() if "/" in args.pin[1] else ip_to_subnet(args.pin[1]))
+        act, cidr = args.pin[0].strip().lower(), ip_to_subnet(args.pin[1])
         if not cidr:
             print(f"❌ Invalid IP or CIDR: {args.pin[1]!r}")
             return 1
         cc_u = args.cc.strip().upper()[:2]
         nets[cidr] = {**(nets.get(cidr) or {}), "cc": cc_u, "flag": cc_to_flag(cc_u), "label": CANARY_NAMES.get(act, act.capitalize()[:12]), "source": "canary", "cloaked": True}
-        state.update({"nets": nets, "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
-        print_scoreboard(state, added=1, synced=save_and_sync_map(state, args.no_sync))
+        state.update({"nets": nets, "active_rules": len(nets), "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        save_local_map(state)
+        print_scoreboard(state, added=1, synced=sync_honeybot_db(REMOTE_HOST, [{"cidr": cidr, **nets[cidr]}], args.no_sync), newly_keys=[cidr], show_top=args.top)
         return 0
-    hb = fetch_honeybot_candidates(REMOTE_HOST, days=args.days)
+    if nets and not args.no_sync and not state.get("db_seeded"):
+        state["db_seeded"] = sync_honeybot_db(REMOTE_HOST, [{"cidr": k, **v} for k, v in nets.items()], False)
+    hb = fetch_honeybot_candidates(REMOTE_HOST, days=args.days, batch=args.batch, refresh=args.refresh)
+    if hb.get("active_rules", 0) == 0 and nets and not args.no_sync and sync_honeybot_db(REMOTE_HOST, [{"cidr": k, **v} for k, v in nets.items()], False):
+        state["db_seeded"] = True
+        hb = fetch_honeybot_candidates(REMOTE_HOST, days=args.days, batch=args.batch, refresh=args.refresh)
     cands, canaries = hb.get("candidates") or {}, hb.get("canaries") or {}
-    raw_q = [n for n in [*canaries, *cands] if (n in canaries and (args.refresh or nets.get(n, {}).get("source") != "canary")) or (n not in canaries and (args.refresh or n not in nets))]
-    todo = list(dict.fromkeys(raw_q))[: max(1, args.batch)]
-    asn_cache, lock, added_keys = {}, threading.Lock(), []
+    todo = list(dict.fromkeys([*canaries, *cands]))[: max(1, args.batch)]
+    asn_cache, lock, added_keys, db_batch, new_md = {}, threading.Lock(), [], [], 0
     if todo:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            jobs = [(n, (canaries.get(n) or cands.get(n) or {}).get("sample_ip", n.split("/")[0])) for n in todo]
-            for net_k, (cc, asn, org_raw, ptr_t) in zip((j[0] for j in jobs), pool.map(lambda j: lookup_subnet_intel(j[1], asn_cache, lock), jobs)):
-                cm, zm = canaries.get(net_k), cands.get(net_k) or {}
+            jobs = [(p, (canaries.get(p) or cands.get(p) or {}).get("sample_ip", p + (".1" if "." in p else "::1"))) for p in todo]
+            for pfx, (cc, asn, org_raw, ptr_t) in zip((j[0] for j in jobs), pool.map(lambda j: lookup_subnet_intel(j[1], asn_cache, lock), jobs)):
+                cm, zm, cidr = canaries.get(pfx), (cands.get(pfx) or {}), prefix3_to_cidr(pfx)
+                if not cm and not asn and not org_raw:
+                    db_batch.append({"prefix": pfx, "cc": "", "asn": 0, "label": "", "ptr": ptr_t, "source": "none", "cloaked": False})
+                    continue
                 lbl = CANARY_NAMES.get(cm["actor"], cm["actor"].capitalize()[:12]) if cm else normalize_operator_label(asn, org_raw, ptr_t, zm.get("ua", ""))
-                nets[net_k] = {"cc": cc, "flag": cc_to_flag(cc), "asn": asn, "label": lbl, "org": org_raw, "ptr": ptr_t, "source": "canary" if cm else "bgp", "cloaked": True, "md_hits": int(zm.get("md") or 0), "html_hits": int(zm.get("ht") or (cm or {}).get("hits") or 0)}
-                added_keys.append(net_k)
-    for net_k, zm in cands.items():
-        if net_k in nets:
-            nets[net_k]["md_hits"], nets[net_k]["html_hits"] = int(zm.get("md") or 0), max(int(zm.get("ht") or 0), int(nets[net_k].get("html_hits") or 0))
-    state.update({"updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "total_qual_nets": hb.get("total_qual_nets", 0), "total_qual_md": hb.get("total_qual_md", 0), "nets": nets})
-    print_scoreboard(state, added=len(added_keys), synced=save_and_sync_map(state, args.no_sync), newly_keys=added_keys, show_top=args.top)
+                clk = bool(cm or (int(zm.get("st") or 0) > 0 and int(zm.get("js") or 0) == 0))
+                rec = {"cc": cc, "flag": cc_to_flag(cc), "asn": asn, "label": lbl, "org": org_raw, "ptr": ptr_t, "source": "canary" if cm else "bgp", "cloaked": clk, "md_hits": int(zm.get("md") or 0), "html_hits": int(zm.get("ht") or (cm or {}).get("hits") or 0)}
+                nets[cidr], new_md = rec, new_md + rec["md_hits"]
+                db_batch.append({"prefix": pfx, **rec})
+                added_keys.append(cidr)
+    synced = sync_honeybot_db(REMOTE_HOST, db_batch, args.no_sync)
+    act_after = int(hb.get("active_rules") or 0) + (0 if args.refresh else len(added_keys))
+    state.update({"updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "active_rules": max(act_after, len(nets)), "checked_batch": 0 if args.refresh else len(todo), "unmapped_after": max(0, int(hb.get("unmapped_before") or 0) - (0 if args.refresh else len(todo))), "cov_md_mapped": int(hb.get("cov_md_mapped") or 0) + (0 if args.refresh else new_md), "total_qual_nets": hb.get("total_qual_nets", 0), "total_qual_md": hb.get("total_qual_md", 0), "nets": nets})
+    save_local_map(state)
+    print_scoreboard(state, added=len(added_keys), synced=synced, newly_keys=added_keys, show_top=args.top)
     return 0
 
 if __name__ == "__main__":
