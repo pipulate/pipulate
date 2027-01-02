@@ -32,7 +32,10 @@ OPERATOR_RULES = (
     ("14061", r"digitalocean", "DigitalOcean"), ("51167", r"contabo", "Contabo"),
     ("12876", r"scaleway|online s\.a\.s", "Scaleway"), ("63949", r"linode|akamai", "Akamai"),
     ("20473", r"choopa|vultr", "Vultr"), ("9009", r"\bm247\b", "M247"),
-    ("", r"turkcell", "Turkcell"), ("", r"pin-homeusers|petersburg", "PIN-SPB"),
+    ("137280", r"ksyun|kingsoft", "Kingsoft"), ("7922", r"comcast", "Comcast"),
+    ("3320", r"deutsche telekom|\bdtag\b", "DeutscheTel"), ("55836", r"\bjio\b|reliance", "RelianceJio"),
+    ("54113", r"fastly", "Fastly"), ("20940", r"akamai", "Akamai"), ("714", r"\bapple\b", "Apple"),
+    ("", r"baidu", "Baidu"), ("", r"turkcell", "Turkcell"), ("", r"pin-homeusers|petersburg", "PIN-SPB"),
 )
 
 def _sys_env() -> dict:
@@ -44,13 +47,28 @@ def cc_to_flag(cc: str) -> str:
     s = str(cc or "").strip().upper()
     return "".join(chr(127397 + ord(c)) for c in s) if (len(s) == 2 and s.isalpha() and s not in ("ZZ", "EU")) else "🌐"
 
-def ip_to_subnet(ip_str: str) -> str:
-    s = str(ip_str or "").strip().removeprefix("::ffff:")
+def ip_to_prefix3(ip_str: str) -> str:
+    s = str(ip_str or "").strip().removeprefix("::ffff:").split("/", 1)[0].strip()
     pts = s.split(".")
-    if len(pts) == 4 and all(p.isdigit() for p in pts):
-        return f"{pts[0]}.{pts[1]}.{pts[2]}.0/24"
-    hx = [g for g in s.lower().split(":") if g][:3] if ":" in s else []
-    return f"{':'.join(hx)}::/48" if hx else ""
+    if len(pts) in (3, 4) and all(p.isdigit() and 0 <= int(p) <= 255 for p in pts):
+        if pts[0] in ("127", "10") or (pts[0] == "192" and pts[1] == "168") or (pts[0] == "172" and 16 <= int(pts[1]) <= 31):
+            return ""
+        return f"{int(pts[0])}.{int(pts[1])}.{int(pts[2])}"
+    if ":" in s:
+        try:
+            addr = ipaddress.ip_address(s)
+            return "" if (addr.is_loopback or addr.is_private or addr.is_link_local) else ":".join(f"{int(g, 16):x}" for g in addr.exploded.split(":")[:3])
+        except ValueError:
+            gs = [g for g in s.lower().split(":") if g][:3]
+            return ":".join(f"{int(g, 16):x}" for g in gs) if (len(gs) == 3 and all(all(c in "0123456789abcdef" for c in g) for g in gs)) else ""
+    return ""
+
+def prefix3_to_cidr(pfx: str) -> str:
+    return f"{pfx}.0/24" if "." in str(pfx) else (f"{pfx}::/48" if ":" in str(pfx) else str(pfx))
+
+def ip_to_subnet(ip_str: str) -> str:
+    pfx = ip_to_prefix3(ip_str)
+    return prefix3_to_cidr(pfx) if pfx else ""
 
 def mint_canary_url(actor: str) -> int:
     slug = re.sub(r"[^a-z0-9_-]+", "", actor.strip().lower())[:24]
@@ -103,33 +121,48 @@ def fetch_honeybot_candidates(host: str, days: int = 30) -> dict:
         raise RuntimeError((res.stderr or res.stdout or "SSH query failed").strip())
     return json.loads(res.stdout.strip())
 
+def sanitize_ptr(ptr_raw: str) -> str:
+    s = str(ptr_raw or "").strip().rstrip(".")
+    return "" if (not s or s == "no-ptr" or ";" in s or " " in s or "#" in s or "timed" in s.lower()) else s[:28]
+
 def normalize_operator_label(asn: str, org_raw: str, ptr_dom: str, ua_sample: str) -> str:
     a_num = str(asn or "").upper().removeprefix("AS").strip()
-    hay = f"{org_raw} {ptr_dom} {ua_sample}".lower()
+    hay = f"{org_raw} {sanitize_ptr(ptr_dom)} {ua_sample}".lower()
     for rule_asn, pat, lbl in OPERATOR_RULES:
         if (rule_asn and a_num == rule_asn) or re.search(pat, hay):
             return lbl
-    cleaned = re.sub(r"^[A-Z]{2}-[A-Z0-9]+-(?=[A-Z])|^[A-Z]{2}-", "", str(org_raw or "").split(",")[0].strip())
-    cleaned = re.sub(r"-\d{6,}$|\b(?:AS|INC|LLC|LTD|CORP|SAS|GMBH|BV|TELECOM|INTERNET|NETWORKS?)\b", "", cleaned, flags=re.IGNORECASE)
-    tok = " ".join(cleaned.replace("_", " ").strip(" -.").split())
-    return tok[:12].rstrip() if tok else (f"AS{a_num}" if a_num else "StealthNet")
+    head = str(org_raw or "").split(",")[0].strip()
+    if " - " in head:
+        lhs, rhs = [x.strip() for x in head.split(" - ", 1)]
+        head = rhs if len(rhs) >= 3 else lhs
+    head = re.sub(r"^[A-Z0-9_]+-(?:AS|AP|RIPE|ARIN)(?:-[A-Z]{2})?\s+", "", head)
+    head = re.sub(r"^[A-Z]{2}-[A-Z0-9]+-(?=[A-Z])|^[A-Z]{2}-", "", head)
+    head = re.sub(r"-(?:AS|AP|RIPE|ARIN)(?:-[A-Z]{2})?\b|-\d+\b", "", head, flags=re.IGNORECASE)
+    head = re.sub(r"\b(?:AS|INC|LLC|LTD|CORP|CO|SAS|GMBH|BV|SRO|AG|PLC|COMMUNICATIONS?|TELECOM(?:MUNICATIONS?)?|HOLDINGS?|INTERNET|NETWORKS?|HOSTING|SOLUTIONS|SERVICES)\b", "", head, flags=re.IGNORECASE)
+    tok = " ".join(head.replace("_", " ").strip(" -.,").split())
+    if tok.isupper() and len(tok.replace(" ", "")) >= 5:
+        tok = tok.title()
+    return tok[:14].rstrip(" -.") if tok else (f"AS{a_num}" if a_num else "StealthNet")
 
 def lookup_subnet_intel(sample_ip: str, asn_cache: dict, lock: threading.Lock) -> tuple[str, str, str, str]:
     dig = shutil.which("dig")
-    cc, asn, org_raw, ptr_tail = "", "", "", "no-ptr"
+    cc, asn, org_raw, ptr_tail = "", "", "", ""
     if dig:
-        rp = subprocess.run([dig, "+short", "+time=1", "+tries=1", "-x", sample_ip], capture_output=True, text=True, timeout=3, check=False).stdout.strip().splitlines()
-        if rp and rp[0].strip("."):
-            ptr_tail = re.sub(r"\d{2,}", "N", ".".join(rp[0].strip(".").lower().rsplit(".", 3)[-3:]))
+        def _dig_lines(d_args: list[str], t_sec: int) -> list[str]:
+            out = subprocess.run([dig, "+short", *d_args], capture_output=True, text=True, timeout=t_sec, check=False).stdout
+            return [ln.strip().strip('"') for ln in out.splitlines() if ln.strip() and not ln.lstrip().startswith(";")]
+        rp = [ln.rstrip(".") for ln in _dig_lines(["+time=1", "+tries=1", "-x", sample_ip], 3) if " " not in ln]
+        if rp and rp[0]:
+            ptr_tail = sanitize_ptr(re.sub(r"\d{2,}", "N", ".".join(rp[0].lower().rsplit(".", 3)[-3:])))
         try:
             q_host = ipaddress.ip_address(sample_ip).reverse_pointer.replace(".in-addr.arpa", ".origin.asn.cymru.com").replace(".ip6.arpa", ".origin6.asn.cymru.com")
-            pts = [x.strip() for x in subprocess.run([dig, "+short", "+time=2", "+tries=2", "TXT", q_host], capture_output=True, text=True, timeout=5, check=False).stdout.strip().strip('"').split("|")]
-            if len(pts) >= 3 and pts[0]:
+            pts = [x.strip() for x in (_dig_lines(["+time=2", "+tries=2", "TXT", q_host], 5) or [""])[0].split("|")]
+            if len(pts) >= 3 and pts[0] and pts[0].split()[0].isdigit():
                 asn, cc = pts[0].split()[0], pts[2][:2].upper()
                 with lock:
                     cached = asn_cache.get(asn)
                 if cached is None:
-                    apts = [x.strip() for x in subprocess.run([dig, "+short", "+time=2", "+tries=2", "TXT", f"AS{asn}.asn.cymru.com"], capture_output=True, text=True, timeout=5, check=False).stdout.strip().strip('"').split("|")]
+                    apts = [x.strip() for x in (_dig_lines(["+time=2", "+tries=2", "TXT", f"AS{asn}.asn.cymru.com"], 5) or [""])[0].split("|")]
                     cached = (apts[-1] if len(apts) >= 2 else "", apts[1][:2].upper() if len(apts) >= 3 else "")
                     with lock:
                         asn_cache[asn] = cached
@@ -153,21 +186,42 @@ def save_and_sync_map(state: dict, no_sync: bool = False) -> bool:
     r2 = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", REMOTE_HOST, f"mv -f {REMOTE_MAP_PATH}.tmp {REMOTE_MAP_PATH}"], env=_sys_env(), timeout=8, check=False) if r1.returncode == 0 else r1
     return r2.returncode == 0
 
-def print_scoreboard(data: dict, added: int = 0, synced: bool = False) -> None:
+def format_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_keys: list[str] | None = None, show_top: bool = False) -> str:
     nets = data.get("nets") or {}
     can_n = sum(1 for v in nets.values() if v.get("source") == "canary")
     cov_md = sum(int(v.get("md_hits") or 0) for v in nets.values())
     tot_md = max(int(data.get("total_qual_md") or cov_md or 1), 1)
-    sync_s = " · synced -> Honeybot :10.0" if synced else ""
-    print(f"🕵️  Uncloak Sonar Map: {len(nets)} subnet(s) (+{added} new, {can_n} 🎯 canary) | Zero-JS .md coverage: {cov_md:,}/{tot_md:,} ({min(100.0, 100.0 * cov_md / tot_md):.1f}%){sync_s}")
-    top = sorted(nets.items(), key=lambda kv: (kv[1].get("source") == "canary", int(kv[1].get("md_hits") or 0) + int(kv[1].get("html_hits") or 0)), reverse=True)[:12]
-    for idx, (cidr, v) in enumerate(top, 1):
+    q_rem = max(0, int(data.get("unmapped_after", max(0, int(data.get("total_qual_nets") or 0) - len(nets)))))
+    sync_s = "synced -> Honeybot :10.0" if synced else "local cache"
+    lines = [
+        "\n🕵️  UNCLOAK SONAR SCOREBOARD (3-Octet /24 Map -> Honeybot O(1) RAM)",
+        "─" * 74,
+        f"  • Unmapped Queue (30d)  : {q_rem + int(added or 0):,} -> {q_rem:,} subnet(s) remaining",
+        f"  • Active /24 Rules      : {max(0, len(nets) - int(added or 0)):,} -> {len(nets):,} (+{added} new, {can_n} 🎯 canary | {sync_s})",
+        f"  • Zero-JS .md Coverage  : {cov_md:,}/{tot_md:,} ({min(100.0, 100.0 * cov_md / tot_md):.1f}%)",
+        "─" * 74,
+    ]
+    if newly_keys is not None and not show_top:
+        if not newly_keys:
+            return "\n".join([*lines, f"  ✨ Queue is clean: 0 new unmapped subnets in this window ({len(nets):,} /24 rules active NOW)."])
+        rows = [(k, nets[k]) for k in newly_keys if k in nets]
+        lines.append(f"  🎭 Newly Uncloaked Subnets (+{len(rows)} shaken this run):")
+    else:
+        rows = sorted(nets.items(), key=lambda kv: (kv[1].get("source") == "canary", int(kv[1].get("md_hits") or 0) + int(kv[1].get("html_hits") or 0)), reverse=True)[:12]
+        lines.append(f"  🏆 Top All-Time Uncloaked Subnets (showing {len(rows)} of {len(nets):,}):")
+    for idx, (cidr, v) in enumerate(rows[:32], 1):
+        disp_c = cidr if "/" in str(cidr) else prefix3_to_cidr(cidr)
         tag = f"{v.get('flag', '🌐')} {'🎯' if v.get('source') == 'canary' else ''}{v.get('label', 'Net')}"
-        print(f"  {idx:2d}. {cidr:<18} | {tag:<15} | {str(v.get('asn') or '-'):<9} | md={int(v.get('md_hits') or 0):5d} html={int(v.get('html_hits') or 0):4d} | ptr={str(v.get('ptr') or 'no-ptr'):<22}")
+        lines.append(f"  {idx:2d}. {disp_c:<18} | {tag:<16} | {str(v.get('asn') or '-'):<9} | md={int(v.get('md_hits') or 0):5d} html={int(v.get('html_hits') or 0):4d} | ptr={(sanitize_ptr(v.get('ptr', '')) or '-'):<22}")
+    return "\n".join(lines)
+
+def print_scoreboard(data: dict, added: int = 0, synced: bool = False, newly_keys: list[str] | None = None, show_top: bool = False) -> None:
+    print(format_scoreboard(data, added=added, synced=synced, newly_keys=newly_keys, show_top=show_top))
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Passive & Active Sonar BGP/RDAP country-flag scraper uncloaker.")
     ap.add_argument("--status", action="store_true", help="Print local uncloak_map.json scoreboard.")
+    ap.add_argument("--top", action="store_true", help="Show all-time top 12 subnets instead of newly uncloaked rows.")
     ap.add_argument("--batch", type=int, default=32, help="Max unmapped /24 subnets to enrich per run (default: 32).")
     ap.add_argument("--days", type=int, default=30, help="Lookback window in honeybot.db (default: 30 days).")
     ap.add_argument("--refresh", action="store_true", help="Re-query BGP/RDAP for top subnets even if cached.")
@@ -200,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     cands, canaries = hb.get("candidates") or {}, hb.get("canaries") or {}
     raw_q = [n for n in [*canaries, *cands] if (n in canaries and (args.refresh or nets.get(n, {}).get("source") != "canary")) or (n not in canaries and (args.refresh or n not in nets))]
     todo = list(dict.fromkeys(raw_q))[: max(1, args.batch)]
-    asn_cache, lock, added = {}, threading.Lock(), 0
+    asn_cache, lock, added_keys = {}, threading.Lock(), []
     if todo:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             jobs = [(n, (canaries.get(n) or cands.get(n) or {}).get("sample_ip", n.split("/")[0])) for n in todo]
@@ -208,12 +262,12 @@ def main(argv: list[str] | None = None) -> int:
                 cm, zm = canaries.get(net_k), cands.get(net_k) or {}
                 lbl = CANARY_NAMES.get(cm["actor"], cm["actor"].capitalize()[:12]) if cm else normalize_operator_label(asn, org_raw, ptr_t, zm.get("ua", ""))
                 nets[net_k] = {"cc": cc, "flag": cc_to_flag(cc), "asn": asn, "label": lbl, "org": org_raw, "ptr": ptr_t, "source": "canary" if cm else "bgp", "cloaked": True, "md_hits": int(zm.get("md") or 0), "html_hits": int(zm.get("ht") or (cm or {}).get("hits") or 0)}
-                added += 1
+                added_keys.append(net_k)
     for net_k, zm in cands.items():
         if net_k in nets:
             nets[net_k]["md_hits"], nets[net_k]["html_hits"] = int(zm.get("md") or 0), max(int(zm.get("ht") or 0), int(nets[net_k].get("html_hits") or 0))
     state.update({"updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "total_qual_nets": hb.get("total_qual_nets", 0), "total_qual_md": hb.get("total_qual_md", 0), "nets": nets})
-    print_scoreboard(state, added=added, synced=save_and_sync_map(state, args.no_sync))
+    print_scoreboard(state, added=len(added_keys), synced=save_and_sync_map(state, args.no_sync), newly_keys=added_keys, show_top=args.top)
     return 0
 
 if __name__ == "__main__":
