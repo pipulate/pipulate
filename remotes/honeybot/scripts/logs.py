@@ -2437,10 +2437,14 @@ class SonarApp(App):
             ip_st = "bold #ffd700" if highlight_player else "cyan"
             b_st = "bold black on #ffd700" if highlight_player else "cyan"
             if info and (info.get("label") or info.get("asn")):
-                fl_s = str(info.get("flag") or cc_to_flag(info.get("cc"))).strip()
+                cc_s = str(info.get("cc") or "").strip().upper()
+                fl_s = str(info.get("flag") or cc_to_flag(cc_s)).strip()
+                if not cc_s and len(fl_s) == 2 and all(0x1F1E6 <= ord(c) <= 0x1F1FF for c in fl_s):
+                    cc_s = "".join(chr(ord(c) - 127397) for c in fl_s)
+                geo_s = f"{cc_s} {fl_s}" if (len(cc_s) == 2 and cc_s.isalpha() and cc_s not in ("ZZ", "XX")) else fl_s
                 lb_s = str(info.get("label") or info.get("asn") or "Net").strip()[:14]
                 is_can = str(info.get("source") or "") == "canary"
-                b_txt = f"[{fl_s} 🎯{lb_s} · {h_dig}]" if is_can else f"[{fl_s} {lb_s} · {h_dig}]"
+                b_txt = f"[{geo_s} 🎯{lb_s} · {h_dig}]" if is_can else f"[{geo_s} {lb_s} · {h_dig}]"
                 return Text.assemble((masked, ip_st), " ", (b_txt, b_st))
             return Text.assemble((masked, ip_st), " ", (f"[{h_dig}]", b_st))
         except Exception:
